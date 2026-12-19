@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // A stand-in for the model in a scripted run of the whole demo: an HTTP server that speaks enough of the OpenAI
-// chat-completions API for pi's openai-completions provider (pi-ai 1.5.2, api/openai-completions.js) and answers each
+// chat-completions API for pi's openai-completions provider (pi-ai 1.10.0, api/openai-completions.js) and answers each
 // request with the next turn of a fixed script. It is not a model: it reads nothing in the request but the number of
 // assistant messages, so what the tools return never changes what it says next.
 
