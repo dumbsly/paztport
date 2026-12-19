@@ -4,5 +4,6 @@
   "workspaces": ["mock-github-mcp", "pi-extension", "eval", "demo-ui"],
   "scripts": {"test": "vitest run", "check": "tsc -p .", "setup-demo": "node scripts/setup-demo.ts", "verify": "node eval/src/verify-main.ts", "eval": "node eval/src/eval-main.ts", "demo": "node demo-ui/src/main.ts"},
   "engines": {"node": ">=22.19"},
+  "overrides": {"minimatch": "11.0.10", "semver": "7.8.6"},
   "devDependencies": {"@paztport/core": "file:../../poc-sdks/typescript/core", "@paztport/mcp": "file:../../poc-sdks/typescript/mcp", "@paztport/policy-tool": "file:../../poc-sdks/typescript/policy-tool", "typescript": "5.9.3", "vitest": "4.1.12", "@types/node": "22.18.0"}
 }
