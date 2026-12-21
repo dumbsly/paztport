@@ -610,9 +610,10 @@ does not
   Ed25519 signatures, whose security rests on discrete log on Curve25519, and
   integrity (binding, replay, the tree) rests on SHA-256's preimage and collision
   resistance. Against a quantum attacker, Grover gives only a quadratic speedup
-  against preimage search, while Shor breaks Ed25519 outright, which is why the
-  post-quantum plan ([Where this could go](docs/directions.md)) keeps the Merkle
-  tree and swaps only the signatures.
+  against preimage search, while Shor breaks Ed25519 outright. The wire format
+  names no other signature algorithm, so replacing Ed25519, with another curve or
+  with a post-quantum scheme, takes a new wire version
+  ([Where this could go](docs/directions.md)); the Merkle tree stays as it is.
 - Fail closed. Any parse error, missing header, unknown key, or expired stamp is a
   rejection; stripping the header must never become an escape hatch.
 - One byte form, read strictly. Every Paztport object travels as its canonical JSON

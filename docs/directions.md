@@ -6,16 +6,35 @@ terms.
 
 These are design directions, except where a bullet says what is built.
 
-- **Post-quantum.** Keep the Merkle tree and swap Ed25519 stamps for hash-based
-  signatures. SLH-DSA (FIPS 205) is stateless, but at ~8–50 KB per signature, one
-  stamp as `X-Path-Chain` encodes it, with any parameter set, is larger than
-  Tomcat's default 8 KB header limit, and two stamps with the smallest are larger
-  than Node's default 16 KiB; those limits can be raised. XMSS and LMS are smaller
-  but stateful, and reusing a key is catastrophic. Signing isn't behind a swap
-  interface yet. Making it swappable would take a `StampSigner` / `StampVerifier`
-  interface, an algorithm tag in `keyring.json` and alongside each `sig`, and, for
-  XMSS or LMS, a signer with persisted key state. The interface is cheap; managing
-  stateful keys and living with the header sizes is the real work.
+- **Post-quantum, and other signature algorithms.** Every signed object (stamps,
+  roots, keyrings, reply certificates, session replies, events) carries an Ed25519
+  signature, and the wire format can name no other algorithm. Ed25519 is not
+  post-quantum, and it is in neither of the NSA's suites: CNSA 1.0 names P-384
+  among curves, and CNSA 2.0 names ML-DSA-87, with LMS and XMSS for firmware. The
+  Merkle tree needs no change. Replacing the signatures takes three things.
+  - *A name for the algorithm.* A suite tag written with every key, in
+    `keyring.json`, the pins and the key files, so that the policy key signs each
+    service's algorithm along with its key and a stamp cannot choose its own.
+    Signing isn't behind a swap interface yet; that would be a `StampSigner` /
+    `StampVerifier` pair.
+  - *A chain that carries each signature once.* A stamp's `prev` is the previous
+    stamp's whole `sig`, and the chain is base64url-encoded again as a header, so
+    a chain of n stamps carries 2n−1 copies of a signature at 16/9 of its size.
+    With Ed25519 a copy is about 0.1 KB. With ML-DSA-44 (FIPS 204, 2,420 bytes) it
+    is 4.3 KB, so a two-stamp `X-Path-Chain` is about 13 KB, larger than Tomcat's
+    default 8 KB header limit; with ML-DSA-87 (4,627 bytes) it is about 25 KB,
+    larger than Node's default 16 KiB. Writing `prev` as a hash of the signature
+    leaves one copy per stamp. Past that, those limits can be raised, or the chain
+    needs a more compact carrier than base64url inside base64url.
+  - *The algorithm, with a rule as strict as
+    [the Ed25519 one](../poc-sdks/spec/wire.md#signatures).* ML-DSA is the
+    lattice-based standard. Hash-based signatures rest on the hash alone: SLH-DSA
+    (FIPS 205) is stateless, at ~8–50 KB per signature, which suits a key that
+    signs rarely, such as the offline policy key, better than a stamp; XMSS and
+    LMS are smaller but stateful, so the signer must persist key state, and
+    reusing it is catastrophic. A hybrid, an Ed25519 and a post-quantum signature
+    over the same bytes with both required, holds for as long as either algorithm
+    does.
 - **AI agents and MCP.** For an agent, a path is a sequence of steps
   (`user → orchestrator → subagent → tool`, or
   `read_inbox → summarize → send_email`), and the agent *runtime*, not the model,
