@@ -1515,8 +1515,8 @@ One-shot job, `keygen <outDir> <service>... [--tls-only name...] --org <name>`:
   services mount (each service mounts only its own files, one by one);
 - `tls/ca.crt`, and `tls/<name>.crt` and `.key` for every service and every TLS-only
   name (those after `--tls-only`; none if it is left out), which get a certificate
-  but no stamp key, so they never enter the keyring. Certificates are ECDSA P-256
-  with `CN` and a DNS `SAN` of the name, subject and authority key identifiers, and
+  but no stamp key, so they never enter the keyring. Certificates are ECDSA P-384,
+  signed with SHA-384, with `CN` and a DNS `SAN` of the name, subject and authority key identifiers, and
   are valid as both server and client;
 - `boundary.key`, the egress's boundary key (32 random bytes as base64url), written
   only when it does not exist: every other key is new on each run, but a new

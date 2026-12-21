@@ -36,7 +36,7 @@ import org.bouncycastle.operator.OperatorCreationException;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 
 /**
- * Issues the mTLS identities: one certificate authority per organisation and a P-256 certificate per service.
+ * Issues the mTLS identities: one certificate authority per organisation and a P-384 certificate per service.
  * The stamp keys prove what a request passed through; these certificates prove who is on the other end of the
  * connection, so the receiver can bind a stamp to its real peer. A leaf is valid as both server and client
  * because every mesh member plays both roles. The CA is constrained to path length 0, so it can sign leaves but
@@ -138,7 +138,7 @@ public final class TlsIssuer {
 
     private static KeyPair newKeyPair() throws GeneralSecurityException {
         KeyPairGenerator g = KeyPairGenerator.getInstance("EC");
-        g.initialize(new ECGenParameterSpec("secp256r1"), RANDOM);
+        g.initialize(new ECGenParameterSpec("secp384r1"), RANDOM);
         return g.generateKeyPair();
     }
 
@@ -151,7 +151,7 @@ public final class TlsIssuer {
 
     private static X509Certificate sign(X509v3CertificateBuilder b, PrivateKey signer)
             throws OperatorCreationException, GeneralSecurityException {
-        ContentSigner cs = new JcaContentSignerBuilder("SHA256withECDSA").build(signer);
+        ContentSigner cs = new JcaContentSignerBuilder("SHA384withECDSA").build(signer);
         return new JcaX509CertificateConverter().getCertificate(b.build(cs));
     }
 

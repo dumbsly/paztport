@@ -70,7 +70,7 @@ class TlsFixtureExportTest {
      */
     private static TlsIssuer.Issued nameless(TlsIssuer.Ca ca) throws Exception {
         KeyPairGenerator g = KeyPairGenerator.getInstance("EC");
-        g.initialize(new ECGenParameterSpec("secp256r1"));
+        g.initialize(new ECGenParameterSpec("secp384r1"));
         KeyPair keys = g.generateKeyPair();
         Instant now = Instant.now();
         BigInteger serial = new BigInteger(127, new SecureRandom()).add(BigInteger.ONE);
@@ -82,7 +82,7 @@ class TlsFixtureExportTest {
         b.addExtension(Extension.keyUsage, true, new KeyUsage(KeyUsage.digitalSignature));
         b.addExtension(Extension.extendedKeyUsage, false, new ExtendedKeyUsage(KeyPurposeId.id_kp_clientAuth));
         X509Certificate cert = new JcaX509CertificateConverter().getCertificate(
-                b.build(new JcaContentSignerBuilder("SHA256withECDSA").build(ca.keys().getPrivate())));
+                b.build(new JcaContentSignerBuilder("SHA384withECDSA").build(ca.keys().getPrivate())));
         return new TlsIssuer.Issued(cert, keys);
     }
 

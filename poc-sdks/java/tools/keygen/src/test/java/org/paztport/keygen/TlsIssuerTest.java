@@ -68,6 +68,17 @@ class TlsIssuerTest {
     }
 
     @Test
+    void keysAreP384AndSignaturesUseSha384() {
+        TlsIssuer.Ca ca = TlsIssuer.newCa("shop", VALID);
+        TlsIssuer.Issued leaf = TlsIssuer.issue(ca, "orders", VALID);
+        for (java.security.cert.X509Certificate cert : List.of(ca.cert(), leaf.cert())) {
+            java.security.interfaces.ECPublicKey key = (java.security.interfaces.ECPublicKey) cert.getPublicKey();
+            assertEquals(384, key.getParams().getCurve().getField().getFieldSize());
+            assertEquals("SHA384withECDSA", cert.getSigAlgName());
+        }
+    }
+
+    @Test
     void pemUsesTheStandardArmour() {
         TlsIssuer.Ca ca = TlsIssuer.newCa("shop", VALID);
 
