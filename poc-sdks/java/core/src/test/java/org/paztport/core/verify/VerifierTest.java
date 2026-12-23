@@ -1029,7 +1029,6 @@ class VerifierTest {
     /** What a service that acts on no extension is handed: nothing under any name, verified. */
     private static final HandOver NOTHING = new HandOver(true, List.of(), List.of(), ExtensionSettings.NONE);
     private static final VerifyResult OK_PI = new VerifyResult(ReasonCode.OK, "pi", "i", NOTHING);
-    /** With no peer an unproven route names no one: no stamp covers the proof. */
     /** A call's unproven route, with no peer: it names the last signer, whose stamp committed to the proof. */
     private static final VerifyResult DENIED = new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, "pi", "i", null);
     private static final VerifyResult UNSIGNED = new VerifyResult(ReasonCode.BAD_SIGNATURE, "", "", null);

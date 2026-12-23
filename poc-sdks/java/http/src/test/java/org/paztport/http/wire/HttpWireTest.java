@@ -42,7 +42,7 @@ import org.paztport.core.verify.Verifier;
 import org.paztport.core.verify.VerifyResult;
 
 /**
- * Version 4 over HTTP end to end: a real stamper feeds the encoders, and the real verifier reads what the decoders
+ * Version 5 over HTTP end to end: a real stamper feeds the encoders, and the real verifier reads what the decoders
  * give.
  */
 class HttpWireTest {
