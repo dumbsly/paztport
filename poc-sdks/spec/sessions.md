@@ -33,9 +33,9 @@ as `MALFORMED_REPLY`, as it takes a reply that does not read ([its check](#the-c
 | Field | Type | Meaning |
 |---|---|---|
 | `clientRoot` | signed root, or `null` | The client's [signed root](wire.md#the-signed-root), whole: its `notAfter` travels inside it. `null` asks for an unsafe session. |
-| `clientPolicyKey` | string | The client's policy public key. |
-| `clientKeyring` | object | The client's services: name to public key. |
-| `clientKeyringSig` | non-empty string | The client policy key's signature over the keyring: the `sig` of its [signed keyring](wire.md#the-signed-keyring), over `"paztport-keyring\n" ‖ JCS({ notAfter: clientKeyringNotAfter, policy: clientPolicyKey, services: clientKeyring })`. |
+| `clientPolicyKey` | string | The client's policy public key, a [key text](wire.md#suites). |
+| `clientKeyring` | object | The client's services: name to public key, each a key text. |
+| `clientKeyringSig` | non-empty string | The client policy key's signature over the keyring: the `sig` of the [signed keyring](wire.md#the-signed-keyring) `{ notAfter: clientKeyringNotAfter, policy: clientPolicyKey, services: clientKeyring }`, over that keyring's signed bytes. |
 | `clientKeyringNotAfter` | integer | The keyring's `notAfter`. |
 | `nonce` | string | 16 fresh random bytes, base64url. |
 
@@ -48,12 +48,16 @@ has exactly a [signed root's](wire.md#the-signed-root) members. Over MCP it is r
 `request`. A server MUST answer a request that does not read, or that is not an object, has a member the table
 does not list, or whose `clientRoot` is neither `null` nor an object of exactly string `rootId`, `root` and `sig`
 and an integer `notAfter`, whose `clientKeyring` is not an object of strings or names a service that is not a [route
-node](wire.md#routes), whose `clientPolicyKey` or `nonce` is not a string, whose `clientKeyringSig` is missing,
-`null`, not a string or empty, or whose `clientKeyringNotAfter` or `clientRoot.notAfter` is missing or not an
-integer in [0, 2^53 − 1] (`null` included), with JSON-RPC error `-32602` (Invalid params), and open no session. It
-MUST also open none when the nonce is not 16 bytes or the client root's `sig` is not 64, and MUST answer that with a
-JSON-RPC error other than `-32601`, so the client takes its replacement path
-([below](#the-clients-check-of-the-reply)). A request that opens no session leaves the connection's current session,
+node](wire.md#routes), whose `clientPolicyKey` or `nonce` is not a string, whose `clientPolicyKey`, or a value of
+whose `clientKeyring`, is a malformed [key text](wire.md#suites), whose `clientKeyringSig` is missing, `null`, not a
+string or empty, or whose `clientKeyringNotAfter` or `clientRoot.notAfter` is missing or not an integer in
+[0, 2^53 − 1] (`null` included), with JSON-RPC error `-32602` (Invalid params), and open no session. A key text in
+a suite the server does not implement is not malformed: the request reads, and the key verifies nothing
+([Status](#status)). It MUST also open none when the nonce is not 16 bytes or the client root's `sig` is not
+canonical base64url, and MUST answer that with a JSON-RPC error other than `-32601`, so the client takes its
+replacement path ([below](#the-clients-check-of-the-reply)). The length of a root's `sig` is not checked here: one
+of the wrong length for its key's suite is a signature that does not verify
+([The session id](#the-session-id)). A request that opens no session leaves the connection's current session,
 if any, in place: the TypeScript server fails before it replaces it.
 
 A `clientKeyringSig` that is a string but does not verify is no malformed request: the session is unsafe live, and
@@ -68,9 +72,9 @@ is missing, `null`, empty or a number, one with no `clientKeyringNotAfter`, one 
 | Field | Type | Meaning |
 |---|---|---|
 | `serverRoot` | signed root, or `null` | The server's signed root, whole, its `notAfter` inside it. |
-| `serverPolicyKey` | string | The server's policy public key. |
-| `serverKeyring` | object | The server's services: name to public key. |
-| `serverKeyringSig` | string, entry-key form only | The server policy key's signature over the keyring: the `sig` of its [signed keyring](wire.md#the-signed-keyring), over `"paztport-keyring\n" ‖ JCS({ notAfter: serverKeyringNotAfter, policy: serverPolicyKey, services: serverKeyring })`. |
+| `serverPolicyKey` | string | The server's policy public key, a [key text](wire.md#suites). |
+| `serverKeyring` | object | The server's services: name to public key, each a key text. |
+| `serverKeyringSig` | string, entry-key form only | The server policy key's signature over the keyring: the `sig` of the [signed keyring](wire.md#the-signed-keyring) `{ notAfter: serverKeyringNotAfter, policy: serverPolicyKey, services: serverKeyring }`, over that keyring's signed bytes. |
 | `serverKeyringNotAfter` | integer, entry-key form only | The `notAfter` that `serverKeyringSig` was made over, present exactly when `serverKeyringSig` is. |
 | `serverReplyCert` | object, entry-key form only | A [reply certificate](wire.md#the-reply-certificate) from the server policy key for the server's entry service and its key. |
 | `nonce` | string | 16 fresh random bytes from the server, base64url. |
@@ -85,7 +89,8 @@ the entry-key form each only when present; a non-null `serverRoot` has exactly a
 [signed root's](wire.md#the-signed-root) members, and a `serverReplyCert` exactly a
 [reply certificate's](wire.md#the-reply-certificate). Over MCP it is read from the token in the result's `reply`.
 A reply without `extensions`, or whose `extensions` is not an array of extension names, sorted, with no name twice,
-does not read (`MALFORMED_REPLY`).
+does not read (`MALFORMED_REPLY`). Nor does one whose `serverPolicyKey`, or a value of whose `serverKeyring`, is a
+malformed [key text](wire.md#suites).
 
 A reply is in one of two forms, told apart only by which fields are present:
 
@@ -101,12 +106,13 @@ the entry-key form, so that its policy private key can stay offline. Either way 
 The reply's signed bytes are:
 
 ```
-utf8( "paztport-session-reply\n" ‖ JCS(reply without its "sig" field) )
+utf8( "paztport-session-reply\n" ) ‖ utf8( suite ) ‖ 0x0A ‖ utf8( JCS(reply without its "sig" field) )
 ```
 
-That is the reply as read, every member but `sig`: `serverKeyringSig`, `serverKeyringNotAfter` and
-`serverReplyCert` included when present. A reply reads only from its canonical bytes, so these are the JCS bytes of
-the object received, less its `sig`.
+with `suite` the [suite](wire.md#suites) of the key that signs: the entry service's key in the entry-key form, the
+server policy key in the policy-key form. The body is the reply as read, every member but `sig`: `serverKeyringSig`,
+`serverKeyringNotAfter` and `serverReplyCert` included when present. A reply reads only from its canonical bytes, so
+these are the JCS bytes of the object received, less its `sig`.
 
 That one signature covers the server's root, keyring, nonce, session id, status, disabled list and extensions.
 In the policy-key form the keyring is therefore signed by the policy key through the reply. In the entry-key form
@@ -123,7 +129,8 @@ the outcome:
 
 1. The reply reads, with exactly the members above; `serverKeyringSig`, when present, is a string beside a
    `serverKeyringNotAfter`; `serverKeyringNotAfter`, when present, and the `notAfter` of a non-null `serverRoot` are
-   integers in [0, 2^53 − 1]; every name in `serverKeyring` is a [route node](wire.md#routes);
+   integers in [0, 2^53 − 1]; every name in `serverKeyring` is a [route node](wire.md#routes), and every value in
+   it, and `serverPolicyKey`, a [key text](wire.md#suites);
    `serverReplyCert`, when present, is a [reply certificate](wire.md#the-reply-certificate) with exactly its
    members; and `extensions` is an array of extension names, sorted, with no name twice. A field whose value is
    `null` is present (`MALFORMED_REPLY`).
@@ -140,7 +147,8 @@ the outcome:
 
    Then, in both forms: an `"attested"` reply has both roots non-null; `sess` equals the session id the client
    derives from its own request and the reply; and `serverRoot`, when present, verifies under the pinned key and
-   `now <= serverRoot.notAfter`.
+   `now <= serverRoot.notAfter`. A server root whose `sig` is not canonical base64url gives no session id, so the
+   reply fails here. The length of that `sig` is not checked apart: one of the wrong length does not verify.
 4. `status` is `"attested"`: the session is attested. Otherwise it is unsafe (`UNSAFE`).
 5. When the session is attested and the client's configuration requires extensions of this server, each of them
    is in `extensions` (`EXTENSION_REQUIRED`).
@@ -188,7 +196,8 @@ lifetime ([wire.md](wire.md#the-reply-certificate)).
 **Domain separation.** Each kind of signed message starts with its own prefix, so that no signature can be read
 as another kind: session replies `"paztport-session-reply\n"`, reply certificates `"paztport-reply-cert\n"`,
 roots `"paztport-root\n"`, keyrings `"paztport-keyring\n"`, responder events `"paztport-event\n"`, and stamps
-`"paztport-stamp\n"`.
+`"paztport-stamp\n"`. The name of the signing key's suite follows each prefix, so that no signature can be read as
+one made under another suite ([wire.md](wire.md#suites)).
 
 After an outcome from 1 to 3, or a JSON-RPC error or timeout, the server may have opened an attested session
 the client can't use, so every unstamped call would be refused. The client SHOULD replace it: it sends the same
@@ -225,14 +234,14 @@ unsafe reply.
 
 ### Over HTTP
 
-The Java and Go SDKs carry the handshake over HTTP, in version 4
+The Java and Go SDKs carry the handshake over HTTP, in version 5
 ([conformance](README.md#conformance)). The request and the reply are the same JSON objects, and the session is
 the same.
 
 | Part | Rule |
 |---|---|
 | Endpoint | `POST /paztport/session`. The body is the request's JCS bytes, with `Content-Type: application/json`, and a `200` returns the signed reply's JCS bytes. |
-| A body that does not read as a request: bytes that are not its JCS bytes (another member order, or a newline after them, as a file an editor saved ends), and a request [above](#the-request) refuses (a `clientKeyringSig` that is missing, `null`, not a string or empty, a `clientKeyring` naming a service that is not a route node, and a `clientKeyringNotAfter` or `clientRoot.notAfter` that is missing or not an integer in [0, 2^53 − 1], included) | `400 {"error":"INVALID_PARAMS"}`. The server reads at most the [wire limit](wire.md#limits), 256 KiB, and answers more than that the same way. |
+| A body that does not read as a request: bytes that are not its JCS bytes (another member order, or a newline after them, as a file an editor saved ends), and a request [above](#the-request) refuses (a `clientKeyringSig` that is missing, `null`, not a string or empty, a `clientKeyring` naming a service that is not a route node, a `clientPolicyKey` or a `clientKeyring` value that is a malformed key text, and a `clientKeyringNotAfter` or `clientRoot.notAfter` that is missing or not an integer in [0, 2^53 − 1], included) | `400 {"error":"INVALID_PARAMS"}`. The server reads at most the [wire limit](wire.md#limits), 256 KiB, and answers more than that the same way. |
 | A request that opens no session | `400 {"error":"NO_SESSION"}`: the checks of [The request](#the-request), or no client certificate, or one that names no single service or no issuer. |
 | `404` | The server has no Paztport. The Java and Go clients cannot tell this from any other failed handshake, so they send the replacement anyway; that is answered `404` too, and the call fails. |
 
@@ -289,23 +298,33 @@ A refusal is `403 {"reason":"UNSAFE_SESSION"}` and the handler does not run.
 The session id binds both roots, both nonces and the client's policy key and keyring:
 
 ```
-sess = b64url( H( 0x02 ‖ flags ‖ clientRootSig ‖ serverRootSig ‖ clientNonce ‖ serverNonce ‖ keysHash ) )
+sess = b64url( H( 0x02 ‖ flags ‖ H(clientRootSig) ‖ H(serverRootSig) ‖
+                  clientNonce ‖ serverNonce ‖ keysHash ) )
 ```
 
 | Part | Bytes | Value |
 |---|---|---|
 | `0x02` | 1 | A fixed domain byte. |
 | `flags` | 1 | `0x01` when the client root is present, plus `0x02` when the server root is present. |
-| `clientRootSig` | 64, or 0 | The client root's `sig`, decoded. Omitted when `clientRoot` is `null`. |
-| `serverRootSig` | 64, or 0 | The server root's `sig`, decoded. Omitted when `serverRoot` is `null`. |
+| `H(clientRootSig)` | 32, or 0 | The hash of the client root's `sig`, decoded. Omitted when `clientRoot` is `null`. |
+| `H(serverRootSig)` | 32, or 0 | The hash of the server root's `sig`, decoded. Omitted when `serverRoot` is `null`. |
 | `clientNonce` | 16 | The request's `nonce`, decoded. |
 | `serverNonce` | 16 | The reply's `nonce`, decoded. |
 | `keysHash` | 32 | `H(utf8(JCS({ "clientPolicyKey": clientPolicyKey, "clientKeyring": clientKeyring })))` |
 
-Each decoded value MUST have exactly the length shown, or there is no session id. `flags` says which roots are
-present, so input without a root can't be read as input with one. `v4.json` pins the layout in `deriveSessionId`.
+Each nonce MUST decode to exactly 16 bytes, and each root's `sig` that is present MUST be canonical base64url, or
+there is no session id. A root's `sig` may decode to any number of bytes: the id takes its hash, so every part has
+a fixed length whatever suite the root's key is in. `flags` says which roots are present, so input without a root
+can't be read as input with one. `v4.json` pins the layout in `deriveSessionId`.
 It does not cover `clientKeyringSig` or `clientKeyringNotAfter`: it binds the keyring itself, and the server
 checks the signature, over that window, before it attests.
+
+**A root signature of the wrong length.** No part of the handshake looks at the length of a root's `sig`. The id
+exists for a signature of any length, so a client root whose `sig` is not the length its key's suite gives is
+simply a root whose signature does not verify, and by [Status](#status) the session is unsafe. That is where the
+client would end in any case: a request that opens no session sends it to its replacement, which is unsafe. The
+rule is the same whatever suite the key is in, and whether or not the server implements it. A client treats the
+server root's `sig` the same way ([its check](#the-clients-check-of-the-reply)).
 
 Every stamp in the session carries `sess`, so a chain made for one session fails in any other.
 
@@ -321,6 +340,10 @@ A server opens an **attested** session only when all of these hold, and an **uns
 - both keyrings and both roots are current at the handshake, at the server's time `now`:
   `now <= clientRoot.notAfter` and `now <= clientKeyringNotAfter`, and the same for the server's own root and
   keyring.
+
+`clientPolicyKey` is compared with the pinned keys as text. A key in a suite the server does not implement, or
+whose bytes are not a key of its suite, verifies nothing ([wire.md](wire.md#suites)), so a pinned client key the
+server cannot use opens that client's sessions unsafe.
 
 A server with no pinned client keys MUST open every session unsafe. Without the pin, anyone could make a policy
 key, sign a root and keyring with it, and be attested. Without the keyring signature, the keyring would be the
@@ -404,7 +427,7 @@ When a request crosses from one organisation to another, the receiving organisat
 the sender's internal chain, which is the map the protocol keeps private. A boundary attestation crosses
 instead. The Java SDK implements this section over HTTP, in `BoundaryClient` for the sender and in partner mode
 for the partner, and the Go SDK in `boundary.Egress` for the sender and `paztporthttp.Sessions` for the partner,
-both in version 4 ([conformance](README.md#conformance)); the TypeScript SDK does not. Implementations
+both in version 5 ([conformance](README.md#conformance)); the TypeScript SDK does not. Implementations
 that bridge two organisations MUST follow it.
 
 **The sender's egress service.** The sender's last internal hop before the boundary is its egress service. It
@@ -424,6 +447,7 @@ MUST:
    - `rcv`: the partner's entry service;
    - `bind`: the binding of the request it sends;
    - `ext`: the commitment to the boundary stamp's [block](wire.md#blocks), the one it sends (step 3);
+   - `proof`: the [commitment](wire.md#the-proof-commitment) to the proof it sends (step 3);
    - `prev`: `""`.
 
    A boundary stamp MUST have a non-empty `sess`, so it is never valid inside a mesh, where `sess` is `""`.

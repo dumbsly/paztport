@@ -17,10 +17,10 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as descr
 
 ## The protocol
 
-The protocol is version 4: a stamp carries `"v": 4`, and signs the bytes of `"paztport-stamp\n"` then the JCS bytes
-of the stamp without its `sig` ([wire.md](wire.md#fields-and-signed-bytes)). Versions 1 to 3 were earlier
-revisions, and a verifier takes none of them. It travels over MCP and over HTTP; which SDK speaks which version is
-under [Conformance](#conformance).
+The protocol is version 5: a stamp carries `"v": 5`, and signs the bytes of `"paztport-stamp\n"`, the name of its
+key's signature suite and `\n`, then the JCS bytes of the stamp without its `sig`
+([wire.md](wire.md#fields-and-signed-bytes)). Versions 1 to 4 were earlier revisions, and a verifier takes none of
+them. It travels over MCP and over HTTP; which SDK speaks which version is under [Conformance](#conformance).
 
 The **core** attests the path a request took: stamps and the chains they form, routes and the operations on them,
 freshness, the binding of each stamp to what its hop sent and to the hop it was handed to, and replay. A

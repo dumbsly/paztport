@@ -21,10 +21,10 @@ Contents: [Encodings](#encodings) · [JSON](#json) · [Keys and files](#keys-and
 |---|---|
 | Text | Every string that is hashed or signed is encoded as UTF-8. A string that holds a lone surrogate has no UTF-8 form, so it MUST be rejected wherever this spec says so, and MUST NOT be signed. |
 | Binary values | **base64url without padding** (RFC 4648 §5). Encoders MUST NOT emit `=`. Decoders MUST accept only the canonical encoding of RFC 4648 §3.5, and so MUST reject `=`, any character outside `A–Z a–z 0–9 - _` (whitespace included), a length that is 1 more than a multiple of 4, and non-zero unused bits in the last character. `json.json`'s `base64url` section pins each case. |
-| Canonical encoding | Where this spec compares encoded values, it compares the text, so a value with two encodings matches only one of them. This covers every base64url value that is decoded (a token, a `sig`, a `nonce`, a key, a salt, a root, a Merkle sibling, an event payload), not only `sig`; a value that is only compared as text, such as a stamp's `bind` and `ext`, is not decoded and not checked. A stamp whose `sig` is not canonical does not parse (see [Stamp field rules](#stamp-field-rules)). |
+| Canonical encoding | Where this spec compares encoded values, it compares the text, so a value with two encodings matches only one of them. This covers every base64url value that is decoded (a token, a `sig`, a `nonce`, the bytes of a [key text](#suites), a salt, a root, a Merkle sibling, an event payload), not only `sig`; a value that is only compared as text, such as a stamp's `bind` and `ext`, is not decoded and not checked. A stamp whose `sig` is not canonical does not parse (see [Stamp field rules](#stamp-field-rules)). |
 | Canonical JSON | **JCS**, RFC 8785: object keys sorted by their UTF-16 code units, no whitespace, numbers in the ECMAScript shortest form, strings escaped as RFC 8785 §3.2.2.2 says ([Canonical bytes](#canonical-bytes)). JCS MUST fail on a lone surrogate, a non-finite number, or anything that is not plain JSON. Arrays keep their order. |
 | Hash | SHA-256. `H(x)` below is SHA-256 of the bytes `x`. |
-| Signatures | Ed25519 (RFC 8032), pure, with no pre-hash and no context. A signature is 64 bytes. A verifier MUST refuse a signature unless it passes the five rules of [Signatures](#signatures). |
+| Signatures | By a named [suite](#suites), which fixes the algorithm, the encodings of its keys, the length of a signature and the rule a verifier holds a signature to. A key's text names its suite, and a signature is made and checked by the suite of its key. One suite exists, [`ed25519`](#the-ed25519-suite). No rule outside a suite's own names an algorithm or a signature's length. |
 | Integers | `ts` is a number of milliseconds since the Unix epoch, a [protocol integer](#the-grammar): an integer in [0, 2^53 − 1], decided from its text. In signed bytes it is written in decimal, with no leading zeros, no `+` and no exponent. |
 
 `b64url(x)` is the base64url text of `x`, and `utf8(s)` the UTF-8 bytes of `s`. `‖` is byte concatenation,
@@ -33,16 +33,90 @@ and `\n` is the single byte `0x0A`.
 **Domain prefixes.** Each kind of signed message opens with its own prefix, so that no signature can be read as
 another kind: roots `"paztport-root\n"`, keyrings `"paztport-keyring\n"`, reply certificates
 `"paztport-reply-cert\n"`, session replies `"paztport-session-reply\n"`, responder events `"paztport-event\n"`,
-and stamps `"paztport-stamp\n"`.
+and stamps `"paztport-stamp\n"`. The name of the signing key's suite and `\n` follow the prefix, before the
+message's own bytes ([Suites](#suites)).
 
-### Signatures
+### Suites
+
+A **suite** is a fixed, named set: a signature algorithm, the encodings of its public and private keys, the exact
+length of a signature, and the rule a verifier holds a signature to. A key belongs to one suite for its whole life,
+and its text names that suite. There is no negotiation and no choice per message: a signature is checked by the
+suite of the key it is checked under, and a service's key comes from a signed keyring, so a signer cannot choose
+another. This version defines one suite, [`ed25519`](#the-ed25519-suite).
+
+**Names.** A suite name matches `[a-z0-9]+(-[a-z0-9]+)*` and is at most 32 characters.
+
+**Key text.** A key is written as its **key text**: its suite's name, then `.`, then the canonical base64url
+([Encodings](#encodings)) of at least one byte, which is the key as its suite encodes it. For example,
+`ed25519.MCowBQYDK2VwAyEA…`. A suite name holds no `.` and base64url has none, so a key text reads one way. Anything
+else is **malformed**: a key with no suite, as earlier wire versions wrote it, is.
+
+Every signature key, public or private, is key text wherever it is written: a keyring's `policy` and each value of
+its `services`, a reply certificate's `key` and `policy`, the handshake's `clientPolicyKey` and `serverPolicyKey`
+and each value of its `clientKeyring` and `serverKeyring`, the pins `policy.pub` and `<side>-policy.pub`, and the
+key files `<svc>.key` and `policy.key` ([Keys and files](#keys-and-files)). `boundary.key` is not a signature key:
+it keys a MAC ([influence.md](influence.md#blinded-influence)), so it names no suite and stays bare base64url.
+
+Key texts are compared as text, as a keyring's `policy` is with a pin. Two texts that hold the same bytes under
+different suites are different keys. A verifier that finds one key for a service in two keyrings, and tries it
+once, compares the text.
+
+**Reading a key text.** A reader checks a key text's grammar and nothing more, so a reader that implements a suite
+and one that does not agree on which objects read:
+
+| Key text | Outcome |
+|---|---|
+| Malformed | The object that holds it does not read: a keyring, a reply certificate, a session request or reply, a pin or a key file. Each is refused as its own section says of one that is malformed. |
+| Well formed, in a suite the reader does not implement | The object reads. The key verifies nothing. |
+| Well formed, in a suite the reader implements, with bytes that are not a key of that suite | The object reads. The key verifies nothing: its suite's rule refuses it (for `ed25519`, rule 1). |
+
+A key that verifies nothing is still its service's key, so the service is known and its signature fails. A stamp by
+a service whose only keys verify nothing is `BAD_SIGNATURE`, as under a wrong key. An event by such a signer is
+`BAD_SIGNATURE`, not `UNKNOWN_SIGNER` ([verification.md](verification.md#receiving-an-event)). A root, keyring,
+reply certificate or session reply under a pin that verifies nothing does not verify. No code says that a suite is
+unknown. A process MAY refuse to start over a pin it cannot use, and MUST NOT accept anything under one. A process's
+own private key in a suite it does not implement, or with bytes that are not a private key of its suite, is an error
+at startup.
+
+Why: a keyring that gives a service a key in a newer suite can then be pinned beside the current one while the
+suite is rolled out ([Proof bundles](#proof-bundles-and-who-holds-what) has the overlap). A verifier that does not
+implement the suite accepts nothing it cannot check, and still verifies every other service the keyring names.
+
+**Signed bytes.** Every signature is over:
+
+```
+utf8( domain prefix ) ‖ utf8( suite ) ‖ 0x0A ‖ body
+```
+
+with `suite` the name of the suite of the key that signs or verifies, and `body` the bytes the message's own section
+gives. A stamp under an `ed25519` key signs `paztport-stamp\ned25519\n{"bind":…,"v":5}`. This holds for all six
+kinds of signed message: a stamp, a root, a keyring, a reply certificate, a session reply and an event. The suite's
+algorithm then signs those bytes.
+
+Why: the suite's name is signed so that a signature made under one suite is never one under another, even where
+two suites share an algorithm. A suite that paired two algorithms could otherwise have one half of its signature
+offered as a whole signature of the suite that uses that algorithm alone, under the same key bytes. For the same
+reason a keygen MUST make fresh key material for each suite, and MUST NOT write one key's bytes under two suite
+names.
+
+<a id="signatures"></a>
+
+### The `ed25519` suite
+
+The suite `ed25519` is pure Ed25519 (RFC 8032), with no pre-hash and no context, over the [signed bytes](#suites).
+
+| Part | Bytes |
+|---|---|
+| Public key | The X.509 SubjectPublicKeyInfo DER of the Ed25519 key: 44 bytes, starting `302a300506032b6570032100`. |
+| Private key | The PKCS#8 DER of the Ed25519 key: 48 bytes, `302e020100300506032b657004220420` ‖ the 32-byte seed. |
+| Signature | 64 bytes. |
 
 A verifier MUST refuse a signature unless all five of these rules hold. Each 32-byte value is read as a
 little-endian integer; `p = 2^255 − 19` is the field prime and `B` the base point.
 
-1. **Lengths.** The signature is 64 bytes, and the public key is exactly 44 bytes: the Ed25519 SubjectPublicKeyInfo
-   prefix `302a300506032b6570032100` ([Keys and files](#keys-and-files)), then the 32-byte key `A`. Other bytes
-   that hold the same `A`, such as a DER length in long form or a trailing byte, are refused.
+1. **Lengths.** The signature is 64 bytes, and the public key, the bytes after `ed25519.` in its key text, is
+   exactly 44 bytes: the Ed25519 SubjectPublicKeyInfo prefix `302a300506032b6570032100`, then the 32-byte key `A`.
+   Other bytes that hold the same `A`, such as a DER length in long form or a trailing byte, are refused.
 2. **S below L.** `S`, the signature's last 32 bytes, is below
    `L = 2^252 + 27742317777372353535851937790883648493`, the order of `B`.
 3. **Canonical points.** `R`, the signature's first 32 bytes, and `A` are canonical: for each, `y`, its 32 bytes
@@ -54,7 +128,7 @@ little-endian integer; `p = 2^255 − 19` is the field prime and `B` the base po
    the sign bit ignored, also refuses the two encodings of `x = 0` that set the sign bit.
 5. **The equation.** `R` and `A` decode to points of the curve (RFC 8032 §5.1.3), and `[S]B = R + [k]A`, with no
    multiplication by the cofactor. `k` is the 64-byte SHA-512 digest of `R ‖ A ‖ M`, over `R` and `A` as written
-   and the message `M`, read as a little-endian integer and reduced mod `L`.
+   and the message `M`, the signed bytes, read as a little-endian integer and reduced mod `L`.
 
 This is stricter than RFC 8032 requires. Rules 2 and 3 are the RFC's own (§5.1.7 decodes `S` as an integer below
 `L`, and §5.1.3 refuses a `y` at or above `p`), but the RFC lets a verifier check `[8][S]B = [8]R + [8][k]A` or the
@@ -68,7 +142,8 @@ Rules 1 to 4 read only bytes. Paztport's three SDKs check them themselves, in fr
 Ed25519 verify, even where that library would refuse the same bytes, so the SDKs' answers to rules 1 to 4 do not
 depend on the library. Rule 5 is the library's: no check in front can correct a library that checks another
 equation, and each SDK's replay of `ed25519.json` ([its cases](README.md#ed25519json)), which pins the whole rule,
-fails on one that does.
+fails on one that does. Its cases give a key as the bytes after `ed25519.` and a message whole, so they hold the
+five rules alone, whatever bytes a message signs.
 
 ## JSON
 
@@ -119,7 +194,7 @@ A reader reads an object from bytes in four steps, and refuses it at the first s
 4. **Schema.** The value is the object its section defines: every member it requires is present and of its type,
    every integer is in the range the section gives, and there is no other member. A member whose value is a map by
    definition, such as a keyring's `services`, holds data, not schema: its names are checked by the rules its
-   section gives, and its values by type.
+   section gives, and its values by type and by those rules.
 
 Steps 1 to 3 are the same for every object, and step 4 is each object's own section. The parse takes a JSON value
 of any type; the schema says which type each object is.
@@ -133,7 +208,7 @@ the parent's answer.
 | An event's envelope | The responder ([Receiving an event](verification.md#receiving-an-event)) | `MALFORMED_ENVELOPE` |
 | An event | The responder, from the envelope's `payload` ([Receiving an event](verification.md#receiving-an-event)) | `MALFORMED_EVENT`; an event whose only fault is an absent or `null` `eventId` is `NO_EVENT_ID` |
 | A chain | A verifier, live or offline ([check 1](verification.md#the-live-order)), from an HTTP header or MCP `_meta` | `CHAIN_MISSING` |
-| A proof | A verifier, live or offline ([check 12](verification.md#the-live-order)) | None: no proof, so the route is not proven (`PATH_NOT_ALLOWED`) |
+| A proof | A verifier, live or offline ([checks 8b and 12](verification.md#the-live-order)) | None: no proof was received, so a stamp that commits to one fails check 8b (`PROOF_MISMATCH`), and otherwise the route is not proven (`PATH_NOT_ALLOWED`) |
 | The blocks | A verifier, live or offline ([check 9a](verification.md#the-live-order)), from an HTTP header or MCP `_meta`; and over HTTP every service about to serve a request it did not verify, which applies check 9a itself ([A service never serves a request whose blocks fail check 9a](verification.md#http-requests-and-responses)) | `EXTENSION_MISMATCH` |
 | A response attestation | A client, from an HTTP header or MCP `_meta` ([HTTP](verification.md#http-requests-and-responses), [MCP](verification.md#the-mcp-server-and-client)) | `CHAIN_MISSING` |
 | A verdict (MCP profile) | A client, from MCP `_meta` ([the verdict rule](verification.md#the-mcp-server-and-client)) | `UNKNOWN`, a refusal |
@@ -245,15 +320,19 @@ exactly sees two.
 
 ## Keys and files
 
-| Key | Encoding |
+Every signature key, public or private, is written as its [key text](#suites), in a file as in a message:
+
+| Key | Text |
 |---|---|
-| Public key | The X.509 SubjectPublicKeyInfo DER of the Ed25519 key (44 bytes, starting `302a300506032b6570032100`), as base64url. |
-| Private key | The PKCS#8 DER of the Ed25519 key (48 bytes: `302e020100300506032b657004220420` ‖ the 32-byte seed), as base64url. |
+| Public key | Its suite's name, `.`, then the base64url of the public key as the suite encodes it. For [`ed25519`](#the-ed25519-suite), `ed25519.` then the SubjectPublicKeyInfo DER. |
+| Private key | Its suite's name, `.`, then the base64url of the private key as the suite encodes it. For `ed25519`, `ed25519.` then the PKCS#8 DER. |
 
 The policy tools write these files, except the pins of the other side of a session, which whoever onboards that side
 writes (in the agents demo, its setup script). A key file holds one value, and readers trim surrounding whitespace: the
 space, horizontal tab, line feed and carriage return of JSON (RFC 8259), and no other character. A key surrounded by any
-other character, a no-break space or a byte order mark included, is not that key and is refused. Each JSON file
+other character, a no-break space or a byte order mark included, is not that key and is refused. A key file or a pin
+whose value is not key text is malformed, and its reader refuses it and names the file; one written for an earlier
+wire version, whose key names no suite, is such a file. Each JSON file
 (`keyring.json`, `reply-cert.json`, `root.json`, `proofs-<svc>.json` and `ops-<svc>.json`) is written in the
 [file format](#files), and read as [Files](#files) says: strictly, in any member order and spacing.
 
@@ -267,7 +346,7 @@ other character, a no-break space or a byte order mark included, is not that key
 | `proofs-<svc>.json` | [A proof bundle](#proof-bundles-and-who-holds-what) | no, but it reveals its own routes |
 | `ops-<svc>.json` | [An operation table](#operations), copied by the policy tool from beside `paths.yaml` | no |
 | `policy.pub` | The policy public key that a mesh's own services pin, written by the Java keygen | no |
-| `boundary.key` | An egress's boundary key, as base64url: an extension's file, whose rules are in [influence.md](influence.md#blinded-influence) | yes |
+| `boundary.key` | An egress's boundary key, as bare base64url: it keys a MAC, not a signature, so it is not key text and names no suite. It is an extension's file, whose rules are in [influence.md](influence.md#blinded-influence) | yes |
 | `<side>-policy.pub` | A pinned policy public key (`server-policy.pub`, `client-policy.pub`) | no |
 
 **Expiry.** The policy key stays offline, so a root or keyring it once signed can't be withdrawn, only left to
@@ -286,13 +365,13 @@ order, whatever order they are shown in here.
 ### Fields and signed bytes
 
 ```json
-{ "v": 4, "svc": "...", "inst": "...", "rid": "...", "ts": 0, "sess": "...", "rcv": "...",
-  "bind": "...", "ext": "...", "prev": "...", "sig": "<b64url>" }
+{ "v": 5, "svc": "...", "inst": "...", "rid": "...", "ts": 0, "sess": "...", "rcv": "...",
+  "bind": "...", "ext": "...", "proof": "...", "prev": "...", "sig": "<b64url>" }
 ```
 
 | Field | Type | Meaning |
 |---|---|---|
-| `v` | the number `4` | Version. |
+| `v` | the number `5` | Version. |
 | `svc` | string | The signing service. The verifier looks its key up by this name, and rebuilds the route from it. |
 | `inst` | string | The signer's instance, as the signer reports it. Signed, but only the signer vouches for it. |
 | `rid` | string | The request id, minted at the origin and carried unchanged by every stamp. An origin MUST NOT reuse a `rid`: the [HTTP nonce key](verification.md#freshness-and-replay) names a request tree by it, so two trees with one `rid` would spend each other's keys. It SHOULD carry at least 122 random bits from a cryptographic random source, as a random UUID (RFC 9562, version 4) does, so that an origin's replicas need no coordination. |
@@ -301,26 +380,51 @@ order, whatever order they are shown in here.
 | `rcv` | string | The receiver this stamp was signed for: the next stamp's `svc`, or for the last stamp, the receiver of the chain. Over HTTP it may also name the [operation](#operations) the stamp invokes there. See [Receivers](#receivers). |
 | `bind` | string | The binding of what this hop sent. See [Bindings](#bindings). |
 | `ext` | string | The commitment to this stamp's [block](#blocks), the claims its signer attaches: `""` for the empty block `{"items":{},"requires":[]}`, otherwise `b64url(H(utf8(JCS(block))))`. |
-| `prev` | string | The previous stamp's `sig`, exactly as written, or `""` at the origin. |
-| `sig` | string | `b64url` of the Ed25519 signature, by `svc`'s key, over the signed bytes. |
+| `proof` | string | The commitment to the route proof its signer sends with it: `""` when it sends none, otherwise `b64url(H(utf8(JCS(proof object))))`. See [the proof commitment](#the-proof-commitment). |
+| `prev` | string | `""` at the origin, otherwise the hash of the stamp before it: `b64url(H(utf8("paztport-prev\n") ‖ sigBytes))`, with `sigBytes` that stamp's `sig`, decoded. See [Chains](#chains). |
+| `sig` | string | `b64url` of the signature, by `svc`'s key and that key's [suite](#suites), over the signed bytes. |
 
 The signed bytes are:
 
 ```
-utf8( "paztport-stamp\n" ) ‖ utf8( JCS( the stamp without sig ) )
+utf8( "paztport-stamp\n" ) ‖ utf8( suite ) ‖ 0x0A ‖ utf8( JCS( the stamp without sig ) )
 ```
 
-That is the stamp's [domain prefix](#encodings), then the [canonical bytes](#canonical-bytes) of an object holding
-the stamp's ten members other than `sig`, `v` included. JCS writes each value in one form and escapes every
-string, so two different stamps never share signed bytes, whatever their fields hold. For example, the stamp
-`{ v: 4, svc: "pi", inst: "pi-é", rid: "rid-1", ts: 1767225600000, sess: "", rcv: "local:read", bind: "bind-2", ext: "", prev: "prev-2" }`
+That is the stamp's [domain prefix](#encodings), then the name of the [suite](#suites) of `svc`'s key and `\n`,
+then the [canonical bytes](#canonical-bytes) of an object holding the stamp's eleven members other than `sig`, `v`
+included. JCS writes each value in one form and escapes every string, so two different stamps never share signed
+bytes, whatever their fields hold. For example, under an `ed25519` key the stamp
+`{ v: 5, svc: "pi", inst: "pi-é", rid: "rid-1", ts: 1767225600000, sess: "", rcv: "local:read", bind: "bind-2", ext: "", proof: "", prev: "prev-2" }`
 signs the bytes of
-`paztport-stamp\n{"bind":"bind-2","ext":"","inst":"pi-é","prev":"prev-2","rcv":"local:read","rid":"rid-1","sess":"","svc":"pi","ts":1767225600000,"v":4}`,
-with `\n` the byte `0x0A` and `é` as `c3 a9`.
+`paztport-stamp\ned25519\n{"bind":"bind-2","ext":"","inst":"pi-é","prev":"prev-2","proof":"","rcv":"local:read","rid":"rid-1","sess":"","svc":"pi","ts":1767225600000,"v":5}`,
+with each `\n` the byte `0x0A` and `é` as `c3 a9`.
 
 `v4.json` pins the signed bytes of three stamps in `signingBytes`, among them this example and a stamp whose strings
 hold a quote, a newline and a `|`, and the signatures of an origin stamp, a call's stamp and a response stamp in
 `signatures`.
+
+### The proof commitment
+
+A stamp's `proof` commits to the route proof its signer sends with it, the proof for the [route](#routes) that ends
+at the stamp's own `rcv`. It is `""` when the signer sends no proof, and otherwise
+`b64url(H(utf8(JCS(proof object))))`, the form of `ext`. A [proof object](#proof-object) is read as wire bytes, so
+its JCS bytes are exactly the bytes its token decodes to.
+
+- **A stamp that commits:** an HTTP caller's or origin's, an MCP call's, an egress's boundary stamp, a local step's
+  whose route is listed, and in an MCP response chain the stamp that hands to the last signer, the entry service's
+  in a server of two hops, beside which the server sends the proof for its own route.
+- **A stamp that holds `""`:** every response stamp, over HTTP and MCP, a run's origin stamp, which the MCP profile
+  mints with no proof, and a local step's whose route is not listed.
+
+[Carrying a chain](#carrying-a-chain) says it for each transport. A signer MUST NOT send a proof with a stamp that
+does not commit to it.
+
+Why: a proof travels beside the chain, as the blocks do. Without the commitment whoever carried a request could drop
+or alter its proof, and the verifier, which holds no route list, could not tell that from a signer that sent a route
+the policy does not hold. With it a receiver judges a route only on the proof, or the absence of one, that the
+signer signed for ([check 8b](verification.md#the-live-order)). A verifier compares one stamp's `proof` alone, that
+of the stamp whose `rcv` ends the route. An earlier stamp committed to the proof for a shorter route, which a later
+hop never sees and cannot check; it is there because each signer signs what it sent.
 
 ### Stamp field rules
 
@@ -328,13 +432,16 @@ These hold for every stamp. A signer MUST NOT sign a stamp that breaks them, and
 that does, with the code in brackets.
 
 - The chain is a non-empty JSON array of objects (`CHAIN_MISSING`).
-- `v` is exactly `4` (`CHAIN_MISSING`).
+- `v` is exactly `5` (`CHAIN_MISSING`). Versions 1 to 4 are refused as any other value is.
 - `ts` is a [protocol integer](#the-grammar) in [0, 2^53 − 1], by text (`CHAIN_MISSING`), so every
   implementation reads and prints it the same way: `1.0`, `1e3` and `-1` are not protocol integers.
-- Every string field (`svc`, `inst`, `rid`, `sess`, `rcv`, `bind`, `ext`, `prev`, `sig`) is a JSON
+- Every string field (`svc`, `inst`, `rid`, `sess`, `rcv`, `bind`, `ext`, `proof`, `prev`, `sig`) is a JSON
   string (`CHAIN_MISSING`). None holds a lone surrogate or a noncharacter, since [the grammar](#the-grammar)
   refuses both (`CHAIN_MISSING`).
-- `sig` is canonical base64url, as [Encodings](#encodings) requires of every decoded value (`CHAIN_MISSING`).
+- `sig` is canonical base64url, as [Encodings](#encodings) requires of every decoded value (`CHAIN_MISSING`). A
+  reader does not check its length: its key's suite does, when the signature is verified.
+- A reader does not check the length of `prev` or of `proof`, which are compared as text and never decoded: a
+  value of another length matches nothing.
 - A stamp without `rcv` does not read (`CHAIN_MISSING`).
 
 A stamp with any other member does not read (`CHAIN_MISSING`).
@@ -347,8 +454,11 @@ A chain is an array of stamps, **origin first**. It travels as its JCS bytes and
 
 - **Origin.** The first stamp has `prev = ""`. Its `svc` MUST be one of the verifier's allowed origins: only an
   entry point holds an origin key, so an inner service can't start a chain.
-- **Links.** Stamp *i* (for *i* ≥ 1) has `prev` equal to stamp *i − 1*'s `sig`. Because each signature covers
-  `prev`, removing, reordering or inserting a stamp breaks a signature or a link.
+- **Links.** Stamp *i* (for *i* ≥ 1) has `prev` equal to `b64url(H(utf8("paztport-prev\n") ‖ sigBytes))`, with
+  `sigBytes` the bytes stamp *i − 1*'s `sig` decodes to. A `sig` reads only in its canonical encoding, so those
+  bytes are the only ones. Because each signature covers `prev`, removing, reordering or inserting a stamp breaks a
+  signature or a link. `prev` is a hash so that a chain holds each signature once, whatever length its suite gives
+  it, and the prefix keeps that hash apart from every other hash in this spec.
 - **Shared values.** Every stamp carries the origin's `rid`. Every stamp carries the session's `sess`.
 - **Receivers.** Stamp *i*'s `rcv` MUST be stamp *i + 1*'s `svc`, or that `svc`, then `#`, then an
   [operation](#operations) name, which is a route node that holds no `#`, as an operation table's `name` is. The
@@ -357,6 +467,8 @@ A chain is an array of stamps, **origin first**. It travels as its JCS bytes and
 - **The last stamp** is the one whose `bind` the receiver checks: it describes what was actually sent.
 - **Blocks.** Each stamp's `ext` commits to its own signer's block, and the blocks travel beside the chain
   ([Blocks](#blocks)).
+- **Proofs.** Each stamp's `proof` commits to the route proof its own signer sent with it, or is `""`
+  ([the proof commitment](#the-proof-commitment)).
 
 ### Receivers
 
@@ -516,7 +628,7 @@ token, the base64url of the object's JCS bytes, read as [wire bytes](#reading), 
 | `_meta` key | Value |
 |---|---|
 | `paztport/chain` | The chain's token: a JSON array of stamps, the run's origin, then the calling hop's stamp. |
-| `paztport/proof` | The token of the proof for the call's route, a [proof object](#proof-object). |
+| `paztport/proof` | The token of the proof for the call's route, a [proof object](#proof-object). The calling hop's stamp, the chain's last, [commits to it](#the-proof-commitment); the run's origin stamp was minted with no proof and holds `""`. |
 | `paztport/extensions` | The token of the call's [blocks](#blocks): a JSON array of blocks, one per stamp of the chain, in chain order. Absent means every block is empty. |
 | `paztport/callId` | The call id, a string, which the `tools/call` binding covers. |
 
@@ -535,7 +647,10 @@ array of [blocks](#blocks), and its `proof` as a [proof object](#proof-object). 
 member, one whose `blocks` does not read as an array of blocks, or one whose bytes are not its canonical bytes,
 does not read (`CHAIN_MISSING`). `blocks` holds one block per stamp of `chain`, in chain order: a `blocks` with
 another count than the chain's stamps, or a block that does not match its stamp's `ext`, reads, and is refused
-by [check 9a](verification.md#the-live-order) (`EXTENSION_MISMATCH`). A refusal carries the token of its verdict in
+by [check 9a](verification.md#the-live-order) (`EXTENSION_MISMATCH`). The attestation's `proof` is for the server's
+own route, which ends at the response chain's last signer, so the stamp that hands to that signer
+[commits to it](#the-proof-commitment): the entry service's stamp, in a server of two hops. The response stamp, the
+chain's last, sends no proof and carries `""`. A refusal carries the token of its verdict in
 `result._meta["paztport/verdict"]` instead: `{ "reason": "<code>" }`, or `{ "reason": "<code>", "audit": true }`
 when an audit-mode server ran the call anyway. A verdict is a wire object with exactly a string `reason` and,
 optionally, an `audit` that is `true`; one with another member, or an `audit` of any other value, does not read. A
@@ -551,7 +666,7 @@ A request carries Paztport in three headers, each a token, the base64url of the 
 | Header | Value |
 |---|---|
 | `X-Path-Chain` | The chain, as a JSON array of stamps, origin first. The last stamp's `rcv` is the receiving service, or the operation it is sent to as `<service>#<operation>`, and its `bind` the [HTTP binding](#bindings) of the request sent. |
-| `X-Path-Proof` | The [proof object](#proof-object) for the full route, receiving service included. |
+| `X-Path-Proof` | The [proof object](#proof-object) for the full route, receiving service included. The last stamp's `proof` [commits to it](#the-proof-commitment). |
 | `X-Path-Extensions` | The token of the request's [blocks](#blocks): a JSON array of blocks, one per stamp of the chain, in chain order. An absent header means every block is empty. |
 | `X-Path-Session` | The [session id](sessions.md#the-session-id), as plain text, on a call made in a session opened by [the handshake over HTTP](sessions.md#over-http). Inside a mesh, which has no handshake, it is absent. An absent header means no session; one that names no live session opened by the peer is refused `SESSION_UNKNOWN`. |
 
@@ -580,14 +695,15 @@ A response carries the answering service's attestation in one header, also a tok
 | `X-Path-Response` | The JSON object `{ "block": <block>, "stamp": <stamp> }`, with exactly those two members: the response stamp and its own [block](#blocks). A header that does not read as that, a `block` that does not read as a block included, is `CHAIN_MISSING`. |
 
 The response stamp is one more stamp on the request chain the answering service received, so it needs no proof
-of its own: the caller already holds the proof for the request's route. For the same reason it carries only its
+of its own: the caller already holds the proof for the request's route. Its `proof` is `""`, and the stamp that
+commits to that proof is the one before it, the caller's own request stamp. For the same reason it carries only its
 own block: the caller already holds the blocks of the chain it sent. Because it is shaped like a request stamp,
 a service attests only a chain that verified there, and an origin never attests
 ([verification.md](verification.md#http-requests-and-responses) has the rule).
 
 | Field | Value |
 |---|---|
-| `v` | `4`. |
+| `v` | `5`. |
 | `svc` | The answering service. |
 | `inst` | The answering service's instance, as it reports it. |
 | `rcv` | The caller: the request's last `svc`. |
@@ -595,11 +711,12 @@ a service attests only a chain that verified there, and an origin never attests
 | `ts` | When the answering service signed it. |
 | `bind` | The [response binding](#bindings) of `resultHash` (the [HTTP result](#bindings) binding of the status and body sent), with the request's `rid` as the call id. |
 | `ext` | The commitment to the response's block, as for any stamp ([Blocks](#blocks)). |
-| `prev` | The request's last `sig`. |
+| `proof` | `""`: a response sends no proof. |
+| `prev` | The hash of the request's last `sig`, as for any stamp after the origin ([Chains](#chains)). |
 | `sig` | The answering service's signature over the stamp's [signed bytes](#fields-and-signed-bytes), as for any stamp. |
 
 [verification.md](verification.md#http-requests-and-responses) says how each side checks these. The Java and Go SDKs
-speak version 4 over HTTP, and `http-v4.json` pins it ([conformance](README.md#conformance)).
+speak version 5 over HTTP, and `http-v4.json` pins it ([conformance](README.md#conformance)).
 
 ## The Merkle tree
 
@@ -807,17 +924,18 @@ on the next hop, which that hop confirms in turn.
 { "notAfter": <integer>, "root": "<b64url, 32 bytes>", "rootId": "...", "sig": "<b64url>" }
 ```
 
-`sig` is the policy key's Ed25519 signature over:
+`sig` is the policy key's signature, by that key's [suite](#suites), over:
 
 ```
-utf8( "paztport-root\n" ‖ JCS({ "notAfter": notAfter, "root": root, "rootId": rootId }) )
+utf8( "paztport-root\n" ) ‖ utf8( suite ) ‖ 0x0A ‖
+utf8( JCS({ "notAfter": notAfter, "root": root, "rootId": rootId }) )
 ```
 
-with `root` as its base64url text. When it is valid is set out under [Expiry](#keys-and-files). A widened policy
-can't be swapped in without the policy private key. A verifier MUST check the signature against the pinned policy
-key before using the root. A root is read as a [file](#files), as a [token](#reading) (a record that holds it keeps
-it so), or as part of a session message's [wire bytes](#reading), and a reader refuses one with any member but these
-four.
+with `suite` the policy key's and `root` as its base64url text. When it is valid is set out under
+[Expiry](#keys-and-files). A widened policy can't be swapped in without the policy private key. A verifier MUST check
+the signature against the pinned policy key before using the root. A root is read as a [file](#files), as a
+[token](#reading) (a record that holds it keeps it so), or as part of a session message's [wire bytes](#reading), and
+a reader refuses one with any member but these four.
 
 The policy owner MUST sign a root only over a tree whose routes it currently allows; `notAfter` is when it stops
 vouching for them. Renewing a root signs the same `root` text under the same `rootId` again, with a new
@@ -842,17 +960,22 @@ its value is the integer its signature is over.
 { "notAfter": <integer>, "policy": "<policy public key>", "services": { "<svc>": "<public key>", ... }, "sig": "<b64url>" }
 ```
 
-`sig` is the policy key's Ed25519 signature over:
+`sig` is the policy key's signature, by that key's [suite](#suites), over:
 
 ```
-utf8( "paztport-keyring\n" ‖ JCS({ "notAfter": notAfter, "policy": policy, "services": services }) )
+utf8( "paztport-keyring\n" ) ‖ utf8( suite ) ‖ 0x0A ‖
+utf8( JCS({ "notAfter": notAfter, "policy": policy, "services": services }) )
 ```
+
+with `suite` the suite `policy` names.
 
 When it is valid is set out under [Expiry](#keys-and-files). A keyring is read as a [file](#files) or as a
 [token](#reading) (a record that holds it keeps it so), and a reader refuses one with any member but these four.
 `services` is a map: each name in it is a service, held to the [route node](#routes) rules, and each value a
-string. The rule holds wherever a keyring is read, as a file or as the `clientKeyring` and `serverKeyring` of the
-session handshake, and a signer MUST refuse to sign a keyring with a name the rule refuses.
+[key text](#suites), as `policy` is. The rules hold wherever a keyring is read, as a file or as the `clientKeyring`
+and `serverKeyring` of the session handshake, and a signer MUST refuse to sign a keyring with a name or a key they
+refuse. A reader refuses a keyring that holds a malformed key text, and keeps every other key: one in a suite it
+does not implement, or whose bytes are not a key of its suite, stays in the keyring and verifies nothing.
 
 A keyring verifies under a pinned policy key only when its `policy` equals that key and `sig` verifies under it.
 The prefix keeps a keyring signature from being read as any other message the policy key signs. Without the
@@ -881,17 +1004,21 @@ key sign what the policy key would otherwise have to sign online, a
 { "key": "<that service's public key>", "notAfter": <integer>, "policy": "<policy public key>", "sig": "<b64url>", "svc": "<service>" }
 ```
 
-`sig` is the policy key's Ed25519 signature over:
+`sig` is the policy key's signature, by that key's [suite](#suites), over:
 
 ```
-utf8( "paztport-reply-cert\n" ‖ JCS({ "key": key, "notAfter": notAfter, "policy": policy, "svc": svc }) )
+utf8( "paztport-reply-cert\n" ) ‖ utf8( suite ) ‖ 0x0A ‖
+utf8( JCS({ "key": key, "notAfter": notAfter, "policy": policy, "svc": svc }) )
 ```
+
+with `suite` the suite `policy` names.
 
 `notAfter` is an integer number of milliseconds since the Unix epoch, in [0, 2^53 − 1], and is written as plain
 decimal digits in the signed bytes. A writer MUST write it in the file as plain decimal digits too. A certificate
 is read as a [file](#files), or as part of a session reply's [wire bytes](#reading), and a reader MUST refuse one
-that is not a JSON object, whose `policy`, `svc`, `key` or `sig` is missing or not a string, whose `notAfter` is
-missing or not a [protocol integer](#the-grammar), so `1.0` and `1e3` are refused, or that has any other member.
+that is not a JSON object, whose `policy`, `svc`, `key` or `sig` is missing or not a string, whose `policy` or
+`key` is not a [key text](#suites), whose `notAfter` is missing or not a [protocol integer](#the-grammar), so `1.0`
+and `1e3` are refused, or that has any other member.
 
 A certificate verifies under a pinned policy key only when its `policy` equals that key and `sig` verifies
 under it. It is valid at time `t`, in milliseconds since the Unix epoch, when `t <= notAfter`. Verifying it says
@@ -939,20 +1066,20 @@ signed it. [verification.md](verification.md#receiving-an-event) says how the re
 |---|---|---|
 | `signer` | string | The service that signed the event. The responder looks its key up by this name. |
 | `payload` | string | `b64url` of [the event](#the-event)'s JCS bytes. |
-| `sig` | string | `b64url` of the Ed25519 signature, by `signer`'s key, over the signed bytes. |
+| `sig` | string | `b64url` of the signature, by `signer`'s key and that key's [suite](#suites), over the signed bytes. |
 
 The signed bytes are:
 
 ```
-utf8( "paztport-event\n" ‖ payload )
+utf8( "paztport-event\n" ) ‖ utf8( suite ) ‖ 0x0A ‖ utf8( payload )
 ```
 
-with `payload` the base64url text exactly as sent. The signature covers that text, so the responder verifies the
-bytes it was given, and MUST read the event from the payload it verified, never from a form written again.
-`signer` is not signed, but a name other than the signer's own looks up another key, and the signature fails. The
-body is the envelope's JCS bytes ([Canonical bytes](#canonical-bytes)), read as [wire bytes](#reading), and the
-envelope has exactly these three members, each a string. The prefix keeps an event signature from being read as a
-stamp, or as anything else the same key signs ([Encodings](#encodings)).
+with `suite` the suite of `signer`'s key and `payload` the base64url text exactly as sent. The signature covers that
+text, so the responder verifies the bytes it was given, and MUST read the event from the payload it verified, never
+from a form written again. `signer` is not signed, but a name other than the signer's own looks up another key, and
+the signature fails. The body is the envelope's JCS bytes ([Canonical bytes](#canonical-bytes)), read as [wire
+bytes](#reading), and the envelope has exactly these three members, each a string. The prefix keeps an event signature
+from being read as a stamp, or as anything else the same key signs ([Encodings](#encodings)).
 
 `events.json` pins the signed bytes and signatures in `envelope`: an attributed refusal, an audit event that
 names no one, and one with non-ASCII text.
@@ -984,11 +1111,12 @@ event is attributable when all of these hold:
 
 - `audit` is `false`. An audit-mode verifier is measuring its rules, not refusing.
 - `suspectSvc` and `suspectInst` are both non-empty. A result that names no one does so by design: the name would
-  be unsigned, the genuine stamp would belong to another request, or, for an unproven route with no peer, no stamp
-  covers the proof, so acting on it would let a forged chain, or a proof dropped on the way, point at anyone.
+  be unsigned, the genuine stamp would belong to another request, or, with no peer, the proof is not the one its
+  stamp signed for, or the route is a response's, whose last signer did not commit to its proof. Acting on it would
+  let a forged chain, or a proof dropped or altered on the way, point at anyone.
 - `reason` is one of the codes that report what the sender did: `CHAIN_MISSING`, `BAD_ORIGIN`, `BAD_SIGNATURE`,
-  `BROKEN_LINK`, `EXPIRED`, `RID_MISMATCH`, `BINDING_MISMATCH`, `REPLAY`, `PATH_NOT_ALLOWED`, `SESSION_UNKNOWN`,
-  `CLIENT_PATH_NOT_ALLOWED`, `EXTENSION_MISMATCH` and `PEER_MISMATCH`.
+  `BROKEN_LINK`, `EXPIRED`, `RID_MISMATCH`, `BINDING_MISMATCH`, `PROOF_MISMATCH`, `REPLAY`, `PATH_NOT_ALLOWED`,
+  `SESSION_UNKNOWN`, `CLIENT_PATH_NOT_ALLOWED`, `EXTENSION_MISMATCH` and `PEER_MISMATCH`.
 
 No other reason is attributable. `POLICY_EXPIRED` is the verifier's own policy running out, which every honest
 caller meets. `INFLUENCE_DENIED` and `UNSAFE_SESSION` refuse a sound chain because of what shaped it: an honest

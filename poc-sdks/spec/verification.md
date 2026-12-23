@@ -25,11 +25,11 @@ request.
 | `stamps` | The chain as received. |
 | `expectedBind` | The binding the receiver computed for what it received ([wire.md](wire.md#bindings)). |
 | `blocks` | The [blocks](wire.md#blocks) received with the chain. For a request, their token's bytes, read by check 9a; an absent token is one empty block per stamp. For a response, as its section says ([MCP](#the-mcp-server-and-client), [HTTP](#http-requests-and-responses)). |
-| `proof` | The route proof received with the chain. |
+| `proof` | The route proof received with the chain, or none: an absent proof, or one that does not read ([wire.md](wire.md#reading)). |
 | `receiver` | What the last stamp's `rcv` must name: the receiver's own name, or for a response, the calling client's `svc`. |
 | `receiverInRoute` | Whether the route ends at `receiver`: true for a call, false for a response. |
 | `peer` | Optional; null is the same as absent. The sender the transport authenticated, `{ svc, inst }`: its service name and its network address, for example from an mTLS certificate. |
-| `keyrings` | One or more keyrings, each verified against its policy key ([wire.md](wire.md#the-signed-keyring)): service name to public key. Only those current are used. A key is looked up by own name only: inherited or default entries MUST NOT match. |
+| `keyrings` | One or more keyrings, each verified against its policy key ([wire.md](wire.md#the-signed-keyring)): service name to public key, a [key text](wire.md#suites). Only those current are used. A key is looked up by own name only: inherited or default entries MUST NOT match. A key in a suite the verifier does not implement, or whose bytes are not a key of its suite, is the service's key still, and verifies nothing. Keys are compared as text. |
 | `roots` | One or more pinned signed roots, each with its `rootId`, verified against its policy key ([wire.md](wire.md#the-signed-root)). Only those current are used. |
 | `policyNotAfter` | The last moment the policy owner vouches for some keyring and some root: the earlier of the latest keyring `notAfter` and the latest root `notAfter`. |
 | `allowedOrigins` | The services that may sign an origin stamp. |
@@ -57,14 +57,15 @@ gives, cases that fail two checks at once among them.
 | # | Check | Fails with |
 |---|---|---|
 | 0 | `now` is at most `policyNotAfter`. A missing `policyNotAfter`, or one that is not an integer in [0, 2<sup>53</sup> − 1], fails. A non-finite `now` is left to check 7. | `POLICY_EXPIRED` |
-| 1 | The chain reads from its bytes ([wire.md](wire.md#chains)): the JCS bytes of a non-empty array of version 4 stamps, each with exactly a stamp's members ([field rules](wire.md#stamp-field-rules)). A stamp whose `v` is not 4, or that has any other member, does not read. | `CHAIN_MISSING` |
+| 1 | The chain reads from its bytes ([wire.md](wire.md#chains)): the JCS bytes of a non-empty array of version 5 stamps, each with exactly a stamp's members ([field rules](wire.md#stamp-field-rules)). A stamp whose `v` is not 5, a stamp of versions 1 to 4 included, or that has any other member, does not read. | `CHAIN_MISSING` |
 | 2 | The origin's `svc` is in `allowedOrigins`. | `BAD_ORIGIN` |
-| 3 | For each stamp in order: its `svc` has a key in a current keyring, and its signature verifies under one of the keys the current keyrings give it (`BAD_SIGNATURE`), and its `prev` is `""` for the origin and the previous stamp's `sig` otherwise (`BROKEN_LINK`). | `BAD_SIGNATURE`, `BROKEN_LINK` |
+| 3 | For each stamp in order: its `svc` has a key in a current keyring, and its signature verifies, by the key's [suite](wire.md#suites), under one of the keys the current keyrings give it (`BAD_SIGNATURE`), and its `prev` is `""` for the origin and the hash of the stamp before it otherwise ([wire.md](wire.md#chains)) (`BROKEN_LINK`). A key that cannot be used verifies nothing, so a service with no other key fails as under a wrong key. | `BAD_SIGNATURE`, `BROKEN_LINK` |
 | 4 | Only after the whole chain passes check 3: each stamp's `rcv` is the next stamp's `svc`, or that `svc` then `#` and an operation ([wire.md](wire.md#chains)), and the last stamp's `rcv` is `receiver`. | `BINDING_MISMATCH` |
 | 5 | Every stamp carries the origin's `rid`. | `RID_MISMATCH` |
 | 6 | Every stamp carries `sess`. | `SESSION_UNKNOWN` |
 | 7 | Freshness: the last stamp's `ts` is within `CALL_MAX_AGE_MS` of `now`, either way; the origin's `ts` is at most `RUN_MAX_AGE_MS` before `now` and at most `CALL_MAX_AGE_MS` after it. A non-finite `now` or limit fails. | `EXPIRED` |
 | 8 | The last stamp's `bind` equals `expectedBind`. | `BINDING_MISMATCH` |
+| 8b | The stamp whose `rcv` is the route's last node, the last stamp when `receiverInRoute` and otherwise the one before it, has a `proof` equal to the [commitment](wire.md#the-proof-commitment) of the `proof` received, or `""` when none was received. A chain with no such stamp fails. | `PROOF_MISMATCH` |
 | 9a | `blocks` reads as an array of [blocks](wire.md#blocks), for a request from its token's bytes, with one block per stamp, and each block's commitment equals its stamp's `ext`. | `EXTENSION_MISMATCH` |
 | 9b | When `allowedExtensions` is set, every name in any block's `items` or `requires` is in it. | `EXTENSION_NOT_ALLOWED` |
 | 9c | Every name in the last block's `requires` is in `actsOn`. | `EXTENSION_REQUIRED` |
@@ -114,6 +115,11 @@ Why this order:
   another receiver is bound to another request, exactly as a chain spliced onto another body is.
 - **A block is matched to its stamp before any name in it is believed.** Check 9a runs before 9b and 9c, so every
   name they read is one that its block's signer committed to, not one a later hop put there.
+- **The proof is matched to its stamp before the route is judged, and before the peer and the nonce.** Check 8b
+  comes once the chain is known to be signed, for this receiver, fresh and bound to this request, so the `proof` it
+  reads is one its signer committed to. Check 12 then judges the route on exactly the proof, or the absence of one,
+  that the signer signed for. Only one stamp's `proof` is compared: an earlier stamp committed to the proof for a
+  shorter route, which this verifier never sees ([wire.md](wire.md#the-proof-commitment)).
 - **The peer after the signatures.** Check 10 is a string comparison and check 3 is a signature per stamp, but
   running check 10 first would save that work only on a request that fails it. Under mutual TLS only a sender
   holding a valid certificate reaches the verifier, and such a sender can name itself as the last signer and fail
@@ -123,7 +129,9 @@ Why this order:
 - **The peer before the nonce, and the route after it.** A nonce key is recorded only once the sender is known to
   be the signer, and before the route is judged. A request from any other peer that passes checks
   1 to 9c is `PEER_MISMATCH` before the nonce is touched, so a captured request sent again by someone else spends
-  nothing and blames no signer; only the right peer's request reaches checks 11 and 12.
+  nothing and blames no signer; only the right peer's request reaches checks 11 and 12. Nor does a request whose
+  proof was dropped or altered on the way spend a key: it fails check 8b, before the nonce is touched, so the
+  genuine request arriving after it is not `REPLAY`.
 - **The cache is checked before it is spent.** A cache that forgets sooner than the run window and the call window
   together could forget a key while its origin is still accepted, so it fails closed before recording anything
   ([Freshness and replay](#freshness-and-replay) says why it is those two together).
@@ -231,23 +239,29 @@ goes to the verifier's own logs and to its [events](wire.md#events), never to th
   `suspectSvc = peer.svc` and `suspectInst = peer.inst`. The transport authenticated that sender, so it is the
   party that really sent this request, whatever the chain says. The MCP wrappers' own pre-checks, below, run
   before the live order and name no one.
-- **Without a peer**, only `OK` names a suspect: `suspectSvc` is the last stamp's `svc`
-  and `suspectInst` its `inst`. By then every check has held, so that service's key really signed this request
-  for this receiver. Every other result leaves both
-  empty, because the name would be unsigned, or the genuine stamp would belong to another request (a replayed
-  or altered capture).
-- **`PATH_NOT_ALLOWED` is attributable, though without a peer it names no one.** The last signer's key did sign
-  this request for this receiver, but no stamp covers the proof: it travels beside the chain, as the blocks do, and
-  unlike a block nothing in a stamp commits to it. Whoever carried the request, or sent a captured one again, could
-  have dropped or altered the proof, and the verifier, which holds no route list, cannot tell that from a signer
-  that sent a route the policy does not hold. With a peer the transport says who sent the request as it arrived,
-  proof included, so the result names that peer.
+- **Without a peer**, only `OK` and a call's `PATH_NOT_ALLOWED` name a suspect: `suspectSvc` is the last stamp's
+  `svc` and `suspectInst` its `inst`. By then the signatures, links, receivers, times, binding, proof commitment,
+  blocks and replay checks have held, so that service's key really signed this request for this receiver, with
+  this proof. Every other result leaves both empty, because the name would be unsigned, or the genuine stamp would
+  belong to another request (a replayed or altered capture).
+- **`PATH_NOT_ALLOWED` is attributable. Without a peer a call's names the last signer, and a response's names no
+  one.** A call (`receiverInRoute`) reaches check 12 only with exactly the proof, or the absence of one, that its
+  last stamp committed to (check 8b). So no one who carried the request, or sent a captured one again, can have
+  dropped or altered the proof: the last signer sent a route the policy does not hold, or sent it with no proof. On
+  a response the stamp that committed is not the last: over HTTP it is the caller's own request stamp, and over MCP
+  the stamp that hands to the last signer. The last signer of a response signed for no proof, so its unproven route
+  names no one. With a peer the result names that peer, as every result of checks 1 to 12 does.
+- **`PROOF_MISMATCH` is attributable, though without a peer it names no one.** The proof received is not the one
+  its stamp signed for, and a proof travels beside the chain, as the blocks do: whoever carried the request, or
+  sent a captured one again, could have dropped or altered it, so no signer is at fault. With a peer the transport
+  says who sent the request as it arrived, proof included, so the result names that peer.
 - Without a peer, `suspectInst` is the signing service's own claim. Its key proves the service, not the
   instance.
-- **`EXTENSION_MISMATCH` is attributable**, though without a peer it names no one, as above: an honest sender
-  forwards the blocks unchanged, and every hop that serves a request over HTTP, where hops forward the blocks
-  they receive, has matched each block to its stamp first ([HTTP requests](#http-requests-and-responses)), so a
-  block that does not match its stamp was altered or dropped by the sender.
+- **`EXTENSION_MISMATCH` is attributable**, though without a peer it names no one, as `PROOF_MISMATCH` does: an
+  honest sender forwards the blocks unchanged, and every hop that serves a request over HTTP, where hops forward
+  the blocks they receive, has matched each block to its stamp first
+  ([HTTP requests](#http-requests-and-responses)), so a block that does not match its stamp was altered or dropped
+  by the sender.
   **`EXTENSION_NOT_ALLOWED` and `EXTENSION_REQUIRED` never are** ([attributable](wire.md#the-event)): like
   `POLICY_EXPIRED`, they report configuration, and two honest services can hold different settings. With a peer
   they name the peer, as every result of checks 1 to 12 does.
@@ -304,6 +318,9 @@ service as the client's own configuration names it (`["mcp-entry"]` in the agent
 4. The live order, 0 to 12, with `expectedBind` = the [response binding](wire.md#bindings) of `resultHash` and
    the call id, and `policyNotAfter` the server root's `notAfter`, or in the entry-key form the earlier of it and
    `serverKeyringNotAfter`. In the policy-key form the keyring carries no signature of its own, only the reply's.
+   The route leaves the receiver off, so check 8b reads the stamp before the last: that stamp, the entry
+   service's in a server of two hops, commits to the attestation's `proof`, and the response stamp's own `proof`
+   is not compared.
 
 What a response's blocks hold counts for the client only when the whole response verifies. A response that fails
 check 9c is refused, and the call fails ([the live order](#the-live-order)).
@@ -316,12 +333,12 @@ result or an audit note. A verdict's `reason` is server data that can reach a mo
 when it is one of these codes, and MUST replace anything else, `OK` included, with `UNKNOWN`:
 
 `CHAIN_MISSING`, `BAD_ORIGIN`, `BAD_SIGNATURE`, `BROKEN_LINK`, `EXPIRED`, `RID_MISMATCH`, `BINDING_MISMATCH`,
-`REPLAY`, `PATH_NOT_ALLOWED`, `SESSION_UNKNOWN`, `EXTENSION_MISMATCH`, `EXTENSION_NOT_ALLOWED`,
+`PROOF_MISMATCH`, `REPLAY`, `PATH_NOT_ALLOWED`, `SESSION_UNKNOWN`, `EXTENSION_MISMATCH`, `EXTENSION_NOT_ALLOWED`,
 `EXTENSION_REQUIRED`, `CLIENT_PATH_NOT_ALLOWED`, `INFLUENCE_MISMATCH`, `INFLUENCE_DENIED`, `UNSAFE_SESSION`,
 `SCOPE_DENIED`, `UNCHECKABLE`, `PEER_MISMATCH`, `POLICY_EXPIRED`.
 
 That is every [reason code](#reason-codes) except `OK`; the offline-only `TIME_MISMATCH`, `PROMPT_MISMATCH`,
-`OUTSIDE_SESSION`, `PROOF_MISMATCH`, `RULES_MISMATCH` and `VERDICT_MISMATCH`; and `INTENT_MISMATCH`, `INTENT_MISSING`
+`OUTSIDE_SESSION`, `RULES_MISMATCH` and `VERDICT_MISMATCH`; and `INTENT_MISMATCH`, `INTENT_MISSING`
 and `INTENT_DENIED`, which are given over HTTP only ([intent.md](intent.md)).
 
 ## HTTP requests and responses
@@ -338,7 +355,8 @@ then, when the last stamp's `rcv` names an operation, `#` and the operation the 
 `nonceKey` = the request's key from the table above, with the key value it read when the operation it supplies has
 a `key`. A header that is present but does not decode is left to the check that reads it: an unreadable chain is
 `CHAIN_MISSING`, unreadable blocks are `EXTENSION_MISMATCH`, and an unreadable proof is no proof, so
-`PATH_NOT_ALLOWED`. Whatever it verifies, it never serves a request whose blocks fail check 9a (below).
+`PROOF_MISMATCH` where the last stamp commits to one (check 8b) and `PATH_NOT_ALLOWED` where it holds `""`.
+Whatever it verifies, it never serves a request whose blocks fail check 9a (below).
 
 **A service never serves a request whose blocks fail check 9a.** A hop that extends the chain MUST send the
 blocks it received unchanged, then its own ([wire.md](wire.md#blocks)), whether or not it verifies: a service that
@@ -393,18 +411,17 @@ ran. So where a hop serves a request it does not refuse (in `audit` mode, or wit
 another operation than the one that hop dispatched to travels on, and later hops accept it, where a chain signed for
 another receiver fails check 4 at every later hop.
 
-**At a partner, in an attested session.** The verifier is the session's own: its config is the keyring and root
-the client presented in the handshake, pinned under the client policy key the partner pinned, with `sess` = the
-session id, the client's allowed origins, and the partner's own windows and nonce cache. A keyring or root past
-its `notAfter` at the handshake makes the session unsafe
-([sessions.md](sessions.md#status)), so no verifier is built on it; and once the
-session's material expires, every call in it is `POLICY_EXPIRED`. The inputs are the same as above, with
-`receiver` = the partner's entry service, `receiverInRoute = true` and `peer` the authenticated client, who MUST
-be the boundary stamp's signer. The chain is one stamp, `prev` is `""`, and `expectedBind` and `blocks` are of
-the request received. The session is the one `X-Path-Session` names, and only when the peer it was
-opened by, the certificate's issuer and name, is this call's
-([sessions.md](sessions.md#over-http)). In an unsafe session there is no verifier and
-nothing is verified. A replica's sessions share its one in-memory nonce cache, keyed as above.
+**At a partner, in an attested session.** The verifier is the session's own: its config is the keyring and root the
+client presented in the handshake, pinned under the client policy key the partner pinned, with `sess` = the session
+id, the client's allowed origins, and the partner's own windows and nonce cache. A keyring or root past its `notAfter`
+at the handshake makes the session unsafe ([sessions.md](sessions.md#status)), so no verifier is built on it; and once
+the session's material expires, every call in it is `POLICY_EXPIRED`. The inputs are the same as above, with
+`receiver` = the partner's entry service, `receiverInRoute = true` and `peer` the authenticated client, who MUST be
+the boundary stamp's signer. The chain is one stamp, `prev` is `""`, its `proof` commits to the proof received (check
+8b), and `expectedBind` and `blocks` are of the request received. The session is the one `X-Path-Session` names, and
+only when the peer it was opened by, the certificate's issuer and name, is this call's
+([sessions.md](sessions.md#over-http)). In an unsafe session there is no verifier and nothing is verified. A replica's
+sessions share its one in-memory nonce cache, keyed as above.
 
 **The peer under mTLS.** When the request came with a client certificate the TLS layer verified, the receiver
 passes it as `peer`: `peer.svc` is the certificate subject's common name when it has exactly one, and `""`
@@ -484,8 +501,8 @@ This holds whether or not the service refuses requests that fail: one that does 
 order before it attests, and a failure there withholds the attestation. A request whose blocks fail check 9a is not
 served at all, at a service that runs the live order only to attest as at any other: there it is answered
 `400 {"reason":"EXTENSION_MISMATCH"}` ([above](#http-requests-and-responses)). A response stamp is shaped like a
-request stamp, so attesting a chain nobody checked would let anyone mint stamps under the service's key: on a forged
-one-stamp chain with an empty `sig`, the response is a valid origin stamp from the answering service. So a service
+request stamp, so attesting a chain nobody checked would let anyone have stamps signed under the service's key: on
+a forged chain, the response stamp's `rid`, `sess`, `rcv` and `prev` are all the forger's choice. So a service
 with nothing to verify with never attests, and an origin, which starts each request tree afresh, never attests. Nor
 is a refusal the service writes in place of the handler's answer attested, or a request that failed in audit mode; a
 handler's own answer is, a refusal it makes itself included, such as `INFLUENCE_DENIED` or `INTENT_DENIED`. Where a
@@ -505,7 +522,9 @@ names an operation with a `key`, and no peer. In order:
    (`BINDING_MISMATCH`).
 3. The live order with no peer, with `expectedBind` = that binding. The sent chain's last `rcv` is the target, or
    an operation of it, so check 4 requires the response stamp to be the target's; the route is the request's own,
-   so the proof the caller sent proves it.
+   so the proof the caller sent proves it. Check 8b reads the stamp before the response stamp, the caller's own
+   request stamp, against the proof the caller sent, so it holds unless the caller is at fault; the response
+   stamp's own `proof` is not compared.
 
 No peer is passed, because TLS hostname verification already authenticated the server as the target, and the
 receiver check ties the stamp to it. What a response's blocks hold counts for the caller only when the whole
@@ -557,7 +576,7 @@ suspect is usually the caller itself, and telling it would tip it off before the
 
 | Transport | A refusal |
 |---|---|
-| HTTP | Status `403` for a refusal by verification, the codes of checks 9a to 9c included; or `400` with `EXTENSION_MISMATCH` for a request whose blocks fail check 9a where verification has not refused it first ([HTTP requests](#http-requests-and-responses)); or, for a code an extension gives, the status its extension gives it. In each case with `Content-Type: application/json`, which MUST carry no parameters, and the body `{"reason":"<code>"}`, sent as UTF-8: one JSON object whose only member is `reason`, a string, written with no whitespace, so that every implementation sends the same bytes for the same code. A reader MUST ignore any media-type parameter, `charset` included, and read the body as its [wire bytes](wire.md#reading), which are UTF-8 as [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259#section-8.1) §8.1 requires of JSON exchanged between systems; the `application/json` registration defines no `charset` parameter (§11). A body that does not read, or has any member but `reason`, gives no reason. The handshake endpoint's own errors, `400 {"error":"<code>"}` ([sessions.md](sessions.md#over-http)), answer a handshake, not a call, and are not refusals. |
+| HTTP | Status `403` for a refusal by verification, the codes of checks 8b and 9a to 9c included; or `400` with `EXTENSION_MISMATCH` for a request whose blocks fail check 9a where verification has not refused it first ([HTTP requests](#http-requests-and-responses)); or, for a code an extension gives, the status its extension gives it. In each case with `Content-Type: application/json`, which MUST carry no parameters, and the body `{"reason":"<code>"}`, sent as UTF-8: one JSON object whose only member is `reason`, a string, written with no whitespace, so that every implementation sends the same bytes for the same code. A reader MUST ignore any media-type parameter, `charset` included, and read the body as its [wire bytes](wire.md#reading), which are UTF-8 as [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259#section-8.1) §8.1 requires of JSON exchanged between systems; the `application/json` registration defines no `charset` parameter (§11). A body that does not read, or has any member but `reason`, gives no reason. The handshake endpoint's own errors, `400 {"error":"<code>"}` ([sessions.md](sessions.md#over-http)), answer a handshake, not a call, and are not refusals. |
 | MCP ([profile](README.md#the-mcp-profile)) | A result with `isError: true` and `_meta["paztport/verdict"]` the token of `{ "reason": "<code>" }` ([wire.md](wire.md#mcp)). An audit verdict adds `"audit": true`, and is not a refusal: the tool ran. |
 
 ## Offline verification
@@ -571,6 +590,7 @@ The offline verifier runs the live checks in the live order, with these differen
 | 2, 3 | With `signers`, for a chain that never leaves one process (a local step, [MCP profile](README.md#the-mcp-profile)): the origin MUST report the expected instance (`BAD_ORIGIN`), and each stamp MUST be by the expected service and instance (`BAD_SIGNATURE`). |
 | 5 | Every stamp carries the `rid` the record files it under, which defaults to the origin's (`RID_MISMATCH`). |
 | 7 | In place of freshness: the last stamp's `ts` equals the time recorded with it (a record with no recorded time fails), and when the run's records give start times, the origin's `ts` is one of them (`TIME_MISMATCH`). The last stamp is at most `RUN_MAX_AGE_MS` after the origin and the origin at most `CALL_MAX_AGE_MS` after the last stamp (`EXPIRED`), with the limits the live verifier used, each its default unless the deployment set it. Then the origin binds the run's recorded prompt (`PROMPT_MISMATCH`); a run with no prompt, or a disputed one, fails. |
+| 8b | Runs as it does live, on the proof recorded with the chain. A chain recorded with no proof is one that received none. |
 | 9 | Check 9a runs, and check 9b when the offline verifier is given an `allowedExtensions` of its own; 9b is not offered for a recorded local step, whose blocks are the client's own. Check 9c is live only: a recorded call or response was checked against `actsOn` live, which a record does not hold. An offline verifier that acts on an extension also applies that extension's reading of the items in the recorded blocks, as that extension says ([Reason codes](#reason-codes)); a core-only offline verifier reads no item, and a recorded local step's check always applies the reading of `influence`, on which the MCP profile's local steps act. The extension's reading runs once the offline order gives `OK`, before a recorded call is held to its session's limits, so a call past them that holds an item that does not read gets the extension's code, not `OUTSIDE_SESSION`. For a recorded local step it runs after the chain check, whether or not the step's route is proven, and before the step's `POLICY_EXPIRED` check. |
 | 10 | There is no peer offline. |
 | 11 | The nonce key has not been spent anywhere in the record set (`REPLAY`). A live cache that forgets after its window can't show that. |
@@ -583,8 +603,10 @@ Each kind of record is checked this way:
 - **A recorded call**: the server-side call check above, with the offline chain verifier, the age limits and the time
   the calling hop recorded stamping it. Its keyring and root are the client keyring and root of the recorded request
   of the session it was made in, with no window of their own, since the session's limits judge them. The client policy
-  key signed their text, so a key there that does not parse can stand in a signed request: it is left out, so a stamp
-  under it is `BAD_SIGNATURE`, and a root that does not decode proves no route. A chain that verifies but names a
+  key signed their text, so a key there that cannot be used can stand in a signed request: it is kept and verifies
+  nothing, so a stamp under it is `BAD_SIGNATURE`, and a root that does not decode proves no route. A malformed key
+  is another matter: the request that holds one does not read ([sessions.md](sessions.md#recorded-handshakes)), so
+  the record is refused. A chain that verifies but names a
   different call id from the record's is `RID_MISMATCH`. The call counts in its session only up to the session's
   limits, judged at the last stamp's `ts` (see the handshake below). A call that otherwise verifies, in a session
   whose recorded handshake is attested, but whose last stamp's `ts` is past one of the session's limits
@@ -604,7 +626,8 @@ Each kind of record is checked this way:
   step's; a decision that does not read, or one for another call, is `BINDING_MISMATCH`, as is a binding that
   differs from the one the stamp signed. Then the offline chain verifier with `signers`
   (the origin service then the client hop, both on the client's one instance), `sess = ""`, the client's root and
-  keyring, the age limits, and `nonceKey = JCS([rid, callId, "local"])`. Then, whether or not the chain proved the
+  keyring, the age limits, and `nonceKey = JCS([rid, callId, "local"])`; its check 8b holds the step's stamp to
+  the proof recorded for the step, `""` where none is (`PROOF_MISMATCH`). Then, whether or not the chain proved the
   step's route, the reading of `influence` (row 9 above) of the items in the step's blocks: an item under `influence`
   that does not read is `INFLUENCE_MISMATCH` ([influence.md](influence.md#entries)). Then, at the step's `ts`, the
   client's root and keyring are no later than their `notAfter` (`POLICY_EXPIRED`). Then the route verdict and proof
@@ -632,11 +655,12 @@ relies on every recorded time. No edit to a record moves a `notAfter`, because t
 | `OK` | live, offline | Every check held. |
 | `CHAIN_MISSING` | live, offline | No chain, or one that does not read, or a malformed transport field around it, a response attestation that does not read included. |
 | `BAD_ORIGIN` | live, offline | The origin is not an allowed origin (or, offline, not the expected instance). |
-| `BAD_SIGNATURE` | live, offline | A key is unknown, or a signature fails. |
-| `BROKEN_LINK` | live, offline | A `prev` does not match. |
+| `BAD_SIGNATURE` | live, offline | A service has no key in a current keyring, or a signature verifies under none of its keys: a wrong key, or one that cannot be used ([wire.md](wire.md#suites)). |
+| `BROKEN_LINK` | live, offline | A `prev` does not match: the origin's is not `""`, or a later stamp's is not the hash of the stamp before it. |
 | `EXPIRED` | live, offline, client local | Outside the freshness window, or offline, outside the age limits. Client local: the local gate's refusal of a step on an origin outside the age limits. |
 | `RID_MISMATCH` | live, offline | The stamps don't share the `rid`, or name another request. |
 | `BINDING_MISMATCH` | live, offline | A `rcv` names the wrong hop, or the binding does not match what was received. |
+| `PROOF_MISMATCH` | live, offline | The proof is not the one its stamp signed for: the `proof` of the stamp whose `rcv` ends the route is not the commitment of the proof received, or is not `""` when none was. Offline, a recorded local step ([MCP profile](README.md#the-mcp-profile)) whose recorded route verdict or proof disagrees with what its chain proves is an instance of it. |
 | `REPLAY` | live, offline | The nonce key was seen before. |
 | `PATH_NOT_ALLOWED` | live, offline, client local | The route is not proven against a current pinned root. Also the local gate's verdict for a tool its route list doesn't have. |
 | `SESSION_UNKNOWN` | live, offline | A stamp names another session. Over HTTP, also a call whose `X-Path-Session` names no live session opened by the sending peer. |
@@ -648,7 +672,6 @@ relies on every recorded time. No edit to a record moves a `notAfter`, because t
 | `TIME_MISMATCH` | offline only | A stamp's time is not the one recorded with it, or no time is recorded. |
 | `PROMPT_MISMATCH` | offline only | The origin does not bind the run's recorded prompt. |
 | `OUTSIDE_SESSION` | offline only | A recorded call that otherwise verifies, in a session whose recorded handshake is attested, but whose last stamp's `ts` is past one of the session's limits ([recorded handshakes](sessions.md#recorded-handshakes)). |
-| `PROOF_MISMATCH` | offline only | A recorded local step ([MCP profile](README.md#the-mcp-profile)) whose recorded route verdict or proof disagrees with what its chain proves. |
 | `RULES_MISMATCH` | offline only | A recorded local step ([MCP profile](README.md#the-mcp-profile)) whose signed `rulesHash` is not the client's. |
 | `VERDICT_MISMATCH` | offline only | A recorded local step ([MCP profile](README.md#the-mcp-profile)) whose decision, re-derived from the signed rules, differs from the one it signed. |
 | `CLIENT_PATH_NOT_ALLOWED` | server decision | An MCP server's name ([MCP profile](README.md#the-mcp-profile)) for `PATH_NOT_ALLOWED` against the client's policy. |
@@ -676,7 +699,7 @@ configuration, never from the event:
 | Input | Meaning |
 |---|---|
 | `allowedSigners` | The services that may send it events. |
-| `keyrings` | One or more keyrings: service name to public key. A key is looked up by own name only, as for the live order. |
+| `keyrings` | One or more keyrings: service name to public key, a [key text](wire.md#suites). A key is looked up by own name only, as for the live order. |
 | `now` | The responder's clock, in ms since the Unix epoch. |
 | `seen` | The ids it has accepted, each with the `now` it was accepted at. |
 
@@ -687,8 +710,8 @@ and changes nothing, `seen` included.
 |---|---|---|
 | 1 | The body is the JCS bytes of an object whose `signer`, `payload` and `sig` are strings and which has no other member, read as [wire bytes](wire.md#reading) ([the envelope](wire.md#the-envelope)). | `MALFORMED_ENVELOPE` |
 | 2 | `signer` is in `allowedSigners`. | `SIGNER_NOT_ALLOWED` |
-| 3 | Some keyring has a key for `signer`. | `UNKNOWN_SIGNER` |
-| 4 | `sig` decodes as base64url, and verifies under one of the keys they give it over the signed bytes. | `BAD_SIGNATURE` |
+| 3 | Some keyring has a key for `signer`, whether or not the responder can use it. | `UNKNOWN_SIGNER` |
+| 4 | `sig` decodes as base64url, and verifies, by the key's [suite](wire.md#suites), under one of the keys they give it over the signed bytes. A key that cannot be used verifies nothing. | `BAD_SIGNATURE` |
 | 5 | `payload` decodes as base64url to [an event](wire.md#the-event): the JCS bytes of an object with each of the event's members of its type and no other member, read as [wire bytes](wire.md#reading), so an overlong form, an encoded surrogate or whitespace around the object is malformed. The one exception is an absent or `null` `eventId`, which is left to check 6; an `eventId` that is present otherwise MUST be a string. | `MALFORMED_EVENT` |
 | 6 | `eventId` is present, and is neither `null` nor `""`. Any other string is an id. | `NO_EVENT_ID` |
 | 7 | `ts` is at most `EVENT_WINDOW_MS` from `now`, either way: \|`now` − `ts`\| ≤ `EVENT_WINDOW_MS`, computed exactly, with no overflow. | `OUTSIDE_WINDOW` |
@@ -723,7 +746,7 @@ responder's own log; the sender is told only that the event was refused
 | `MALFORMED_ENVELOPE` | The body is not an envelope. |
 | `SIGNER_NOT_ALLOWED` | The signer is not one the responder takes events from. |
 | `UNKNOWN_SIGNER` | The signer is allowed, but no keyring has a key for it. |
-| `BAD_SIGNATURE` | The signature does not decode, or does not verify. |
+| `BAD_SIGNATURE` | The signature does not decode, or does not verify: a signer whose only keys cannot be used gets this, not `UNKNOWN_SIGNER`. |
 | `MALFORMED_EVENT` | The signed payload is not an event. |
 | `NO_EVENT_ID` | The event has no id. |
 | `OUTSIDE_WINDOW` | The event's `ts` is more than `EVENT_WINDOW_MS` from `now`. |
@@ -768,7 +791,8 @@ A responder acts on rejections, for example by isolating the named instance.
   and two honest services can hold different settings. An extension's own refusal names no one either:
   `INFLUENCE_DENIED` because it refuses a sound chain for what shaped it, as above, and `INFLUENCE_MISMATCH`, an
   item that does not read, because its sender may be a hop that passed a block along and could not have read the
-  item. `EXTENSION_MISMATCH`, which reports a block that does not match its stamp, is attributable.
+  item. `EXTENSION_MISMATCH`, which reports a block that does not match its stamp, is attributable, as is
+  `PROOF_MISMATCH`, which reports a proof that does not match its stamp.
 - **Act only on a named suspect.** A result with empty suspect fields names no one, by design: acting on it
   would let a forged chain point at anyone.
 - **Under mTLS, `suspectInst` is the transport peer's address.** The responder resolves it to an instance on
