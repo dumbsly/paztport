@@ -89,9 +89,26 @@ describe("policy-tool CLIs", () => {
     const out = tmp();
     const r = run(policy, policyArgs(out, "--keyring", path));
     expect(r.status).toBe(2);
-    expect(r.stderr).toContain(`${path} is missing or not a keyring`);
+    expect(r.stderr).toContain(`${path} is not a keyring: member services holds a value that is not a key text`);
     expect(r.stderr).toContain("make new keys");
     for (const needle of ["MCow", bare(ring.policy), ring.policy]) expect(r.stdout + r.stderr).not.toContain(needle);
+    expect(readdirSync(out)).toEqual([]);
+  });
+
+  it("policyTellsAMissingKeyringFromOneThatIsNotJsonAndFromOneOfAnEarlierVersion", () => {
+    const { policyArgs } = certWorld();
+    const out = tmp();
+    const missing = join(tmp(), "keyring.json");
+    const absent = run(policy, policyArgs(out, "--keyring", missing));
+    expect(absent.status).toBe(2);
+    expect(absent.stderr).toContain(`${missing} is missing or cannot be read`);
+    expect(absent.stderr).not.toContain("make new keys");
+    const broken = join(tmp(), "keyring.json");
+    writeFileSync(broken, '{"services": ');
+    const notJson = run(policy, policyArgs(out, "--keyring", broken));
+    expect(notJson.status).toBe(2);
+    expect(notJson.stderr).toContain(`${broken} is not a keyring: `);
+    expect(notJson.stderr).not.toContain("make new keys");
     expect(readdirSync(out)).toEqual([]);
   });
 
@@ -99,12 +116,28 @@ describe("policy-tool CLIs", () => {
     const { keys, policyArgs } = certWorld();
     const keyFile = join(keys, "policy.key");
     const keyText = readKey(keyFile);
-    // well formed, in a suite the tool does not implement
-    writeFileSync(keyFile, `mldsa44.${keyText.slice("ed25519.".length)}`);
+    const bytes = keyText.slice("ed25519.".length);
     const out = tmp();
-    const r = run(policy, policyArgs(out, "--keyring", join(keys, "keyring.json")));
-    expect(r.status).toBe(2);
-    for (const needle of ["MC4CAQAw", keyText.slice("ed25519.".length), keyText]) expect(r.stdout + r.stderr).not.toContain(needle);
+    // well formed, and not a key the tool can sign with: the fault is in the key file, which the refusal names,
+    // not in the keyring
+    for (const [text, why] of [
+      [`mldsa44.${bytes}`, "the private key is in a signature suite this SDK does not implement"],
+      ["ed25519.AAAA", "the private key is not an ed25519 private key"],
+      [ringAt(join(keys, "keyring.json")).policy, "the private key is not an ed25519 private key"],
+    ] as const) {
+      writeFileSync(keyFile, text);
+      const r = run(policy, policyArgs(out, "--keyring", join(keys, "keyring.json")));
+      expect(r.status, text).toBe(2);
+      expect(r.stderr, text).toContain(`policy: refused: ${keyFile}: ${why}`);
+      expect(r.stderr, text).not.toContain("keyring is not signed");
+      for (const needle of ["MC4CAQAw", bytes, keyText]) expect(r.stdout + r.stderr, text).not.toContain(needle);
+      expect(readdirSync(out), text).toEqual([]);
+    }
+    // another keyring's real policy key is usable, and is still refused as not this keyring's
+    writeFileSync(keyFile, generateKeyPair().privateKey);
+    const other = run(policy, policyArgs(out, "--keyring", join(keys, "keyring.json")));
+    expect(other.status).toBe(2);
+    expect(other.stderr).toContain("keyring is not signed by this policy key");
     expect(readdirSync(out)).toEqual([]);
   });
 
@@ -345,7 +378,7 @@ describe("policy-tool CLIs", () => {
     const out = tmp();
     const r = run(policy, policyArgs(out, "--reply-cert-svc", "orders", "--keyring", path));
     expect(r.status).toBe(2);
-    expect(r.stderr).toContain(`${path} is missing or not a keyring`);
+    expect(r.stderr).toContain(`${path} is not a keyring: no member notAfter`);
     expect(readdirSync(out)).toEqual([]);
   });
 
@@ -597,7 +630,7 @@ describe("policy-tool CLIs", () => {
     const noRingWindow = { services: ring.services, policy: ring.policy, sig: encode(rawSign(priv, utf8("paztport-keyring\ned25519\n" + ringBody))) };
     for (const [name, file, bad, why] of [
       ["root", join(out, "root.json"), noRootWindow, "is missing or not a signed root"],
-      ["keyring", join(keys, "keyring.json"), noRingWindow, "is missing or not a keyring"],
+      ["keyring", join(keys, "keyring.json"), noRingWindow, "is not a keyring: no member notAfter"],
     ] as const) {
       writeFileSync(join(out, "root.json"), rootFile);
       writeFileSync(file, JSON.stringify(bad));

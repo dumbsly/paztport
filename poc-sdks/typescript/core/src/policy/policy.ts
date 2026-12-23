@@ -1,7 +1,7 @@
 // Copyright 2026 The Paztport Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buildTree, parseProof, SALT_BYTES } from "./merkle.ts";
+import { buildTree, parseProof, proofBytes, SALT_BYTES } from "./merkle.ts";
 import type { MerkleProof } from "./merkle.ts";
 import { randomInt } from "node:crypto";
 import { randomBytes } from "../crypto/crypto.ts";
@@ -90,8 +90,10 @@ function isRoute(route: string): boolean {
 
 /**
  * Reads `proofs-<svc>.json` in any member order and spacing: exactly a string `service`, a string `rootId` and a
- * `proofs` object, each of whose names is a route and each of whose values a proof object. MalformedJson for bytes
- * that do not read, an Error naming the member for a bundle the schema refuses.
+ * `proofs` object, each of whose names is a route and each of whose values a proof object, held to those of its
+ * checks that need no root (wire.md, Proof bundles): step 1, that it reads, and step 3, a salt of 16 bytes and
+ * siblings of 32. MalformedJson for bytes that do not read, an Error naming the member for a bundle the schema
+ * refuses.
  */
 export function readProofBundleFile(bytes: Uint8Array): ProofBundle {
   const o = object(readFile(bytes));
@@ -100,7 +102,9 @@ export function readProofBundleFile(bytes: Uint8Array): ProofBundle {
   const proofs: Record<string, MerkleProof> = Object.create(null);
   for (const route of Object.keys(byRoute)) {
     if (!isRoute(route)) throw new Error("member proofs holds a name that is not a route");
-    proofs[route] = parseProof(byRoute[route]);
+    const proof = parseProof(byRoute[route]);
+    proofBytes(proof);
+    proofs[route] = proof;
   }
   return { service: str(o, "service"), rootId: str(o, "rootId"), proofs };
 }

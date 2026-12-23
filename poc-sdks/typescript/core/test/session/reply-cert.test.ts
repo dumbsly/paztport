@@ -78,6 +78,14 @@ describe("reply certificate", () => {
       sig: encode(rawSign(POLICY.privateKey, replyCertSigningBytes(relabelled, c.svc, c.key, c.notAfter, "mldsa44"))),
     };
     expect(verifyReplyCert(forged, relabelled)).toBe(false);
+    // and its signature over the bytes that name ed25519: dropping the key's suite name and verifying as ed25519
+    // would verify it
+    const stripped = {
+      ...forged, sig: encode(rawSign(POLICY.privateKey, replyCertSigningBytes(relabelled, c.svc, c.key, c.notAfter, "ed25519"))),
+    };
+    expect(verifyReplyCert(stripped, relabelled)).toBe(false);
+    const genuine = { ...c, sig: encode(rawSign(POLICY.privateKey, replyCertSigningBytes(c.policy, c.svc, c.key, c.notAfter, "ed25519"))) };
+    expect(verifyReplyCert(genuine, POLICY.publicKey)).toBe(true);
     for (const key of [...UNUSABLE_KEYS, ...MALFORMED_KEYS]) {
       expect(verifyReplyCert({ ...c, policy: key }, key), key).toBe(false);
       expect(verifyReplyCert(c, key), key).toBe(false);

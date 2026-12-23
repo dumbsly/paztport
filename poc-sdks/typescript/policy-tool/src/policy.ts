@@ -6,7 +6,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  buildPolicy, DEFAULT_DEPTH, describeNotAfter, issueReplyCert, parseLocalRules, readKeyringFile, readRootFile,
+  buildPolicy, DEFAULT_DEPTH, describeNotAfter, issueReplyCert, parseLocalRules, privateKeyProblem, readKeyringFile,
+  readRootFile,
   renewKeyring, renewRoot, requireValidNode, rulesHash, rulesRouteNodes,
 } from "@paztport/core";
 import type { SignedKeyring, SignedRoot } from "@paztport/core";
@@ -48,13 +49,22 @@ function checked<T>(file: string, step: () => T): T {
  * has been retired since is the policy owner's to ensure. Refuses, writing nothing, when any check fails.
  */
 function renewedKeyring(keyringPath: string, notAfter: number, privateKey: string): SignedKeyring {
+  let bytes: Uint8Array;
+  try {
+    bytes = readFileSync(keyringPath);
+  } catch {
+    return refuse(`${keyringPath} is missing or cannot be read`);
+  }
   let ring: SignedKeyring;
   try {
-    ring = readKeyringFile(readFileSync(keyringPath));
-  } catch {
-    return refuse(
-      `${keyringPath} is missing or not a keyring; one written for an earlier wire version holds keys that name no signature suite, so make new keys`,
-    );
+    ring = readKeyringFile(bytes);
+  } catch (e) {
+    // core's message names a member or a byte offset, never a value the file holds
+    const why = (e as Error).message;
+    const earlier = why.includes("not a key text")
+      ? "; a key that names no signature suite was written for an earlier wire version, so make new keys"
+      : "";
+    return refuse(`${keyringPath} is not a keyring: ${why}${earlier}`);
   }
   // read whole, so the signature is checked over its notAfter
   return checked(keyringPath, () => renewKeyring(ring, notAfter, privateKey));
@@ -161,6 +171,9 @@ function main(): void {
     // a missing file's own message names it; the tool's says what is wrong with one that is there
     return refuse((e as Error).message);
   }
+  // the tool's own private key, checked before anything is signed: the fault is in the key file, not the keyring
+  const unusable = privateKeyProblem(privateKey);
+  if (unusable !== null) refuse(`${keyFile}: ${unusable}`);
   // Everything is checked before anything is written, so a refusal leaves no partial output.
   const ring = renewedKeyring(keyringPath, policyNotAfter, privateKey);
   const cert = certSvc === undefined ? undefined : checked(keyringPath, () => issueReplyCert(ring, certSvc, certNotAfter, privateKey));

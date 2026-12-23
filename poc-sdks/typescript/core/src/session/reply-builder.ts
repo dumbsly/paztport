@@ -32,17 +32,23 @@ export type ReplyRules = {
 };
 
 /**
+ * Thrown for a request that reads and opens no session (spec sessions.md, The request): a server answers it with a
+ * JSON-RPC error other than -32601 and -32602, over HTTP `400 NO_SESSION`, and keeps its current session.
+ */
+export class NoSession extends Error {}
+
+/**
  * The reply to a handshake, in the entry-key form and signed by the entry's key. "attested" is said only after
  * sessionStatus's checks at `now`: an expired client root or keyring makes the session unsafe, and so does
  * this server's own root or keyring once it has expired, so a server left running past its material degrades to
- * unattested sessions rather than stopping. The session id binds both nonces; the server's is fresh. Throws, opening
- * no session, for a request that opens none (`opensSession`): a nonce that is not 16 bytes, or a client root whose
+ * unattested sessions rather than stopping. The session id binds both nonces; the server's is fresh. Throws NoSession,
+ * opening no session, for a request that opens none (`opensSession`): a nonce that is not 16 bytes, or a client root whose
  * `sig` is not canonical base64url. A client root signature of the wrong length is no such request: it does not
  * verify, and the session is unsafe.
  */
 export function buildSessionReply(source: ReplySource, request: SessionRequest, rules: ReplyRules, now: number): SessionReply {
   if (!opensSession(request)) {
-    throw new Error("the request opens no session: its nonce is not 16 bytes, or its client root's sig is not canonical base64url");
+    throw new NoSession("the request opens no session: its nonce is not 16 bytes, or its client root's sig is not canonical base64url");
   }
   const status = sessionStatus(request, source.signedRoot, source.keyringNotAfter, source.policyPublicKey, rules.pinnedClientKeys, now);
   const serverNonce = newNonce();

@@ -7,7 +7,6 @@
 // refuses, so on these bytes their answers do not depend on the library. spec/vectors/ed25519.json pins them.
 
 import { createPublicKey, verify as nodeVerify } from "node:crypto";
-import { decode } from "../encoding/b64url.ts";
 
 /** 32 little-endian bytes from hex written most significant digit first, so the constants read as the numbers they are. */
 function littleEndian(hex: string): Uint8Array {
@@ -69,14 +68,14 @@ export function ed25519PublicKey(bytes: Uint8Array): Buffer | null {
 }
 
 /**
- * The five rules over a message as given: `spki` is the base64url of the key's bytes, what follows `ed25519.` in its
- * key text, and `message` the bytes signed, whole. The key is an Ed25519 SPKI and the encodings pass strictEncodings,
+ * The five rules over a message as given: `spki` is the key's bytes, what the text after `ed25519.` in its key text
+ * decodes to, and `message` the bytes signed, whole. The key is an Ed25519 SPKI and the encodings pass strictEncodings,
  * then the library checks the equation. Returns false (never throws) on any failure. Only crypto.ts's verify, which
  * builds the signed bytes, and the replay of ed25519.json call it.
  */
-export function verifyStrict(spki: string, message: Uint8Array, signature: Uint8Array): boolean {
+export function verifyStrict(spki: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean {
   try {
-    const key = ed25519PublicKey(decode(spki));
+    const key = ed25519PublicKey(spki);
     if (key === null || !strictEncodings(key.subarray(SPKI_PREFIX.length), signature)) return false;
     return nodeVerify(null, message, createPublicKey({ key, format: "der", type: "spki" }), signature);
   } catch {

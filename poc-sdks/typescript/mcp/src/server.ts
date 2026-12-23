@@ -23,6 +23,8 @@ import {
   NonceCache,
   NONCE_TTL_MS,
   prevOf,
+  privateKeyProblem,
+  proofMembers,
   provesPath,
   readSessionRequest,
   signStamp,
@@ -187,8 +189,18 @@ export function readSessionParams(params: unknown): SessionRequest {
 }
 
 /**
+ * A server's own private key it cannot sign with is an error at start-up (spec wire.md, Suites), told apart from a
+ * key that is not its keyring key: the message names the setting and why, and never the key.
+ */
+function refuseUnusable(svc: string, privateKey: unknown): void {
+  const problem = typeof privateKey === "string" ? privateKeyProblem(privateKey) : null;
+  if (problem !== null) throw new Error(`server policy refused: signingKeys[${svc}] cannot be used: ${problem}`);
+}
+
+/**
  * Throws an Error naming the fault unless `policy` can serve at `now`: the keyring is signed by `policyPublicKey`
- * over `keyringNotAfter`, and current; `signingKeys[hops[0]]` is the entry's keyring key; `replyCert` verifies under
+ * over `keyringNotAfter`, holds only key texts, and is current; each of `signingKeys[hops[0]]` and
+ * `signingKeys[hops[1]]` is a private key this SDK can sign with; `signingKeys[hops[0]]` is the entry's keyring key; `replyCert` verifies under
  * `policyPublicKey`, is for `hops[0]` and that key, and has not expired; the root is signed by `policyPublicKey` over
  * its `notAfter`, and current; the keyring has its own key for `hops[1]` and `signingKeys[hops[1]]` matches
  * it; `clientOrigins` names at least one origin service, each a non-empty string; and `routeProof` proves
@@ -214,6 +226,7 @@ export function checkServerPolicy(policy: ServerPolicy, now: number): void {
   }
   const entryKey = policy.keyring[entry]!;
   const signingKey = Object.hasOwn(policy.signingKeys, entry) ? policy.signingKeys[entry] : undefined;
+  refuseUnusable(entry, signingKey);
   if (typeof signingKey !== "string" || !keyPairMatches(signingKey, entryKey)) {
     throw new Error(`server policy refused: signingKeys[${entry}] is not the entry's keyring key`);
   }
@@ -236,6 +249,7 @@ export function checkServerPolicy(policy: ServerPolicy, now: number): void {
     throw new Error(`server policy refused: the keyring has no key for the tools hop ${tools}`);
   }
   const toolsKey = Object.hasOwn(policy.signingKeys, tools) ? policy.signingKeys[tools] : undefined;
+  refuseUnusable(tools, toolsKey);
   if (typeof toolsKey !== "string" || !keyPairMatches(toolsKey, policy.keyring[tools]!)) {
     throw new Error(`server policy refused: signingKeys[${tools}] is not the tools hop's keyring key`);
   }
@@ -378,7 +392,9 @@ export class McpServerSession {
    * Handles a paztport/session handshake, whose params are read by readSessionParams, and answers with the reply's
    * token as `{reply}`. There is one session per connection: a new handshake replaces the current session (its
    * keyring, nonces and served classes), so calls signed for the old session are refused afterwards. Malformed params
-   * throw InvalidParams and leave the current session in place. The reply is in the entry-key form, signed by the
+   * throw InvalidParams (JSON-RPC -32602), and a request that reads and opens no session throws core's NoSession,
+   * which the host answers with a JSON-RPC error other than -32601 and -32602; each leaves the current session in
+   * place. The reply is in the entry-key form, signed by the
    * entry's key. "attested" is said only after sessionStatus's checks, at `now()`: an expired client root or keyring
    * makes the session unsafe, and so does this server's own root or keyring once it has expired, so a server left
    * running past its material degrades to unattested sessions rather than stopping. A request whose client root or
@@ -485,11 +501,13 @@ export class McpServerSession {
     const resultHash = bindResult(result);
     const base = { rid: call.rid, ts: this.now(), inst: this.policy.inst, sess: session.sess };
     const took = bindMcpCall(call.name, call.callId, call.args);
+    // the proof's four members: the ones sent in the attestation and the ones the entry's stamp commits to
+    const proof = proofMembers(this.policy.routeProof);
     const answered = bindResponse(resultHash, call.callId);
     const s0 = signStamp(
       {
         ...base, svc: entry, rcv: tools, bind: took, ext: commitBlock(blocks[0]),
-        proof: commitProof(this.policy.routeProof), prev: "",
+        proof: commitProof(proof), prev: "",
       },
       this.policy.signingKeys[entry]!,
     );
@@ -497,7 +515,7 @@ export class McpServerSession {
       { ...base, svc: tools, rcv: call.caller, bind: answered, ext: commitBlock(blocks[1]), proof: "", prev: prevOf(s0.sig) },
       this.policy.signingKeys[tools]!,
     );
-    const attestation: ResponseAttestation = { blocks, chain: [s0, s1], proof: this.policy.routeProof, resultHash };
+    const attestation: ResponseAttestation = { blocks, chain: [s0, s1], proof, resultHash };
     const token = writeToken(attestation as unknown as JsonValue);
     return { ...result, _meta: { ...result._meta, [META_ATTESTATION]: token } };
   }

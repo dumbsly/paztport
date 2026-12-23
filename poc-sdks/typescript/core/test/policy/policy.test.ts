@@ -101,3 +101,47 @@ describe("readProofBundleFile", () => {
 
   it("is exported from the core", () => expect("readProofBundleFile" in core).toBe(true));
 });
+
+// wire.md, Proof bundles: "each value a proof object, held to those of its checks that need no root": step 1, and
+// step 3, a salt of exactly 16 bytes and siblings of exactly 32. A service refuses its own bundle at start-up,
+// naming the member and never a value, where a received proof with the same fault reads and proves nothing.
+describe("readProofBundleFile holds each proof to the checks that need no root", () => {
+  const bundle = () => buildPolicy(demo, 8, generateKeyPair().privateKey, NOT_AFTER).bundles.gateway!;
+  const file = (b: unknown) => utf8(printFile(b as never));
+  const withProof = (edit: (p: core.MerkleProof) => unknown) => {
+    const b = bundle();
+    const route = Object.keys(b.proofs)[0]!;
+    return file({ ...b, proofs: { ...b.proofs, [route]: edit(b.proofs[route]!) } });
+  };
+  const short = (text: string, n: number) => core.encode(decode(text).subarray(0, n));
+
+  it("a bundle as the policy tool writes it reads", () => {
+    const b = bundle();
+    expect(readProofBundleFile(file(b))).toEqual({ ...b, proofs: { ...b.proofs } });
+  });
+  it("a salt that is not 16 bytes is refused, naming the member", () => {
+    expect(() => readProofBundleFile(withProof((p) => ({ ...p, leafSalt: short(p.leafSalt, 15) })))).toThrow(new Error("member leafSalt is not 16 bytes of base64url"));
+    expect(() => readProofBundleFile(withProof((p) => ({ ...p, leafSalt: "AB" })))).toThrow(new Error("member leafSalt is not 16 bytes of base64url"));
+  });
+  it("a sibling that is not 32 bytes, or not canonical base64url, is refused, naming the member", () => {
+    const why = new Error("member siblings holds a value that is not 32 bytes of base64url");
+    expect(() => readProofBundleFile(withProof((p) => ({ ...p, siblings: [short(p.siblings[0]!, 31), ...p.siblings.slice(1)] })))).toThrow(why);
+    expect(() => readProofBundleFile(withProof((p) => ({ ...p, siblings: [...p.siblings.slice(0, -1), "AB"] })))).toThrow(why);
+  });
+  it("a proof that fails step 1 is refused as before", () => {
+    expect(() => readProofBundleFile(withProof((p) => ({ ...p, dirs: p.dirs.slice(1) })))).toThrow("member dirs is not one L or R per sibling");
+    expect(() => readProofBundleFile(withProof((p) => ({ ...p, note: "n" })))).toThrow("a member the object does not define");
+  });
+  it("proofBytes gives the salt and the siblings, and proofMembers exactly a proof's four members", () => {
+    const b = bundle();
+    const p = Object.values(b.proofs)[0]!;
+    const bytes = core.proofBytes(p);
+    expect([bytes.salt.length, bytes.siblings.length, ...new Set(bytes.siblings.map((s) => s.length))]).toEqual([16, 8, 32]);
+    const more = { ...p, note: "not a proof's" } as core.MerkleProof;
+    expect(core.proofMembers(more)).toEqual(p);
+    // the token and the commitment are of the same four members, so the proof sent is the one committed to
+    expect(core.encodeProof(more)).toBe(core.encodeProof(p));
+    expect(core.commitProof(more)).toBe(core.commitProof(p));
+    expect(core.commitProof(core.readProof(core.encodeProof(more)))).toBe(core.commitProof(more));
+  });
+});

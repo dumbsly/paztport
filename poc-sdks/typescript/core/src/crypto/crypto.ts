@@ -79,8 +79,9 @@ export function suiteOf(keyText: string): string {
 
 /**
  * True when this SDK implements the key text's suite and its bytes are a public key of that suite: for `ed25519`,
- * exactly the 44-byte SPKI. A key of small order passes, as it does in the Java and Go SDKs, though no signature
- * verifies under it. False (never throws) for anything else, malformed text and a non-string included.
+ * exactly the 44-byte SPKI, rule 1 of the suite's rule and no more. A key of small order passes, though no
+ * signature verifies under it (rules 3 and 4). False (never throws) for anything else, malformed text and a
+ * non-string included.
  */
 export function isUsablePublicKey(keyText: unknown): boolean {
   const parts = keyTextParts(keyText);
@@ -108,20 +109,39 @@ export function generateKeyPair(): { publicKey: string; privateKey: string } {
   };
 }
 
-/**
- * Signs `body` as a message of `domain`, by the suite of `privateKey`, over signedBytes. Throws, never quoting the
- * key, on a malformed key text, a suite this SDK does not implement, or bytes that are not a private key of the suite.
- */
-export function sign(privateKey: string, domain: string, body: Uint8Array): Uint8Array {
+/** The PKCS#8 bytes of an `ed25519` private key's text, or why this SDK cannot sign with the text. */
+function ed25519PrivateKey(privateKey: unknown): { der: Buffer } | { problem: string } {
   const parts = keyTextParts(privateKey);
-  if (parts === null) throw new Error("the private key is not a key text: it names no signature suite");
-  if (parts.suite !== ED25519) throw new Error("the private key is in a signature suite this SDK does not implement");
+  if (parts === null) return { problem: "the private key is not a key text: it names no signature suite" };
+  if (parts.suite !== ED25519) return { problem: "the private key is in a signature suite this SDK does not implement" };
   const der = Buffer.from(parts.bytes);
   const prefix = ED25519_PKCS8_PREFIX.length;
   if (der.length !== prefix + ED25519_SEED_BYTES || !der.subarray(0, prefix).equals(ED25519_PKCS8_PREFIX)) {
-    throw new Error("the private key is not an ed25519 private key");
+    return { problem: "the private key is not an ed25519 private key" };
   }
-  const key = createPrivateKey({ key: der, format: "der", type: "pkcs8" });
+  return { der };
+}
+
+/**
+ * Why this SDK cannot sign with `privateKey`, or null when it can: the text is malformed, as a key an earlier wire
+ * version wrote is, it names a suite this SDK does not implement, or its bytes are not a private key of its suite.
+ * A process checks its own private keys with this at start-up (spec wire.md, Suites), and names the file or setting
+ * itself: the message quotes nothing. Never throws.
+ */
+export function privateKeyProblem(privateKey: unknown): string | null {
+  const key = ed25519PrivateKey(privateKey);
+  return "problem" in key ? key.problem : null;
+}
+
+/**
+ * Signs `body` as a message of `domain`, by the suite of `privateKey`, over signedBytes. Throws, never quoting the
+ * key, with `privateKeyProblem`'s message for a key it cannot use: a malformed key text, a suite this SDK does not
+ * implement, or bytes that are not a private key of the suite.
+ */
+export function sign(privateKey: string, domain: string, body: Uint8Array): Uint8Array {
+  const parsed = ed25519PrivateKey(privateKey);
+  if ("problem" in parsed) throw new Error(parsed.problem);
+  const key = createPrivateKey({ key: parsed.der, format: "der", type: "pkcs8" });
   return new Uint8Array(nodeSign(null, signedBytes(domain, ED25519, body), key));
 }
 
@@ -134,7 +154,7 @@ export function verify(publicKey: string, domain: string, body: Uint8Array, sign
   try {
     const parts = keyTextParts(publicKey);
     if (parts === null || parts.suite !== ED25519) return false;
-    return verifyStrict(encode(parts.bytes), signedBytes(domain, ED25519, body), signature);
+    return verifyStrict(parts.bytes, signedBytes(domain, ED25519, body), signature);
   } catch {
     return false;
   }

@@ -223,7 +223,13 @@ describe("verifyRecordedLocalStep", () => {
   it("policyExpiredComesAfterTheChainAndBeforeTheProof", () => {
     const w = world();
     expect(w.check(w.step({}, { key: w.session.privateKey }), w.client({ rootNotAfter: 0 })).reason).toBe("BAD_SIGNATURE");
-    expect(w.check(w.step({ routeAllowed: false }), w.client({ rootNotAfter: 0 })).reason).toBe("POLICY_EXPIRED");
+    // "before the proof": a step proven but recorded as not listed is PROOF_MISMATCH for its route verdict, and
+    // POLICY_EXPIRED first when the client's root has expired. Its stamp commits to the proof recorded, so check 8b
+    // holds.
+    const read = w.tree.proofFor("session/pi/local:read");
+    const provenNotListed = () => w.step({ routeAllowed: false }, { stamped: read });
+    expect(w.check(provenNotListed()).reason).toBe("PROOF_MISMATCH");
+    expect(w.check(provenNotListed(), w.client({ rootNotAfter: 0 })).reason).toBe("POLICY_EXPIRED");
   });
 
   // "its check 8b holds the step's stamp to the proof recorded for the step, "" where none is (PROOF_MISMATCH)"
@@ -289,7 +295,12 @@ describe("verifyRecordedLocalStep", () => {
 
   it("theFirstFailureIsTheResult", () => {
     const w = world();
-    expect(w.check(w.step({ rulesHash: null }, { proof: null })).reason).toBe("PROOF_MISMATCH");
+    // The route verdict before the rules hash: the step's stamp commits to another route's proof, which is the one
+    // recorded, so check 8b holds and the chain proves no route; the step says its route is listed, and signed no
+    // rules hash. The same step with its own route's proof fails at the rules hash alone.
+    const other = w.tree.proofFor("session/pi/local:write");
+    expect(w.check(w.step({ rulesHash: null }, { stamped: other })).reason).toBe("PROOF_MISMATCH");
+    expect(w.check(w.step({ rulesHash: null })).reason).toBe("RULES_MISMATCH");
     expect(w.check(w.step({ rulesHash: null, verdict: "SCOPE_DENIED" })).reason).toBe("RULES_MISMATCH");
   });
 

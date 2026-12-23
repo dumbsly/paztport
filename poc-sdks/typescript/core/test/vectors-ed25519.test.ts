@@ -90,7 +90,8 @@ describe("ed25519.json", () => {
   });
 
   it.each(vectors.cases)("$name", (c) => {
-    expect(verifyStrict(c.publicKey, decode(c.message), decode(c.signature))).toBe(c.valid);
+    // The case gives the key as the text after `ed25519.` in its key text; every case's is canonical base64url.
+    expect(verifyStrict(decode(c.publicKey), decode(c.message), decode(c.signature))).toBe(c.valid);
   });
 
   it("theLibraryAloneDisagreesOnlyWhereTheCheckIsNeeded", () => {

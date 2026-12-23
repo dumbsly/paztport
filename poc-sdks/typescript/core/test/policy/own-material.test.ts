@@ -132,3 +132,26 @@ describe("expiryWarnings", () => {
     expect(expiryWarnings(bare, 1)).toHaveLength(2);
   });
 });
+
+// A keyring whose policy key or a service's key is no key text is one no reader takes (wire.md, The signed
+// keyring), whoever signed it, so a service refuses it as its own at start-up.
+describe("checkOwnMaterial refuses a keyring holding a malformed key text", () => {
+  it("names the keyring, before its signature, for a service's key and for the policy key", () => {
+    const { m, policyPrivateKey } = material();
+    const bare = m.keyring.a!.slice("ed25519.".length);
+    const services = { ...m.keyring, legacy: bare };
+    const body = canonicalize({ notAfter: m.keyringNotAfter, policy: m.policyPublicKey, services });
+    const signedOverIt = { ...m, keyring: services, keyringSig: encode(rawSign(policyPrivateKey, utf8("paztport-keyring\ned25519\n" + body))) };
+    expect(checkOwnMaterial(signedOverIt, 1)).toEqual([{ subject: "keyring", kind: "MALFORMED_KEY" }]);
+    expect(checkOwnMaterial(signedOverIt, 1).map(describeOwnMaterialProblem)).toEqual([
+      "the keyring holds a key that is not a key text (<suite>.<base64url>), which no reader takes",
+    ]);
+    const barePolicy = checkOwnMaterial({ ...m, policyPublicKey: m.policyPublicKey.slice("ed25519.".length) }, 1);
+    expect(barePolicy[0]).toEqual({ subject: "keyring", kind: "MALFORMED_KEY" });
+  });
+  it("takes a keyring holding a key in a suite it does not implement", () => {
+    const { m, policyPrivateKey } = material();
+    const ring = signKeyring({ ...m.keyring, next: "mldsa44.AAAA" }, m.policyPublicKey, policyPrivateKey, FAR);
+    expect(checkOwnMaterial({ ...m, keyring: ring.services, keyringSig: ring.sig }, 1)).toEqual([]);
+  });
+});

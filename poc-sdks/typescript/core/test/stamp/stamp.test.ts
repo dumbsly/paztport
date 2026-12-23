@@ -41,13 +41,13 @@ describe("stamp", () => {
   });
   it("signStampSignsTheSignedBytesOfItsKeysSuite", () => {
     const bare = publicKey.slice("ed25519.".length);
-    expect(verifyStrict(bare, signingBytes(stamp, "ed25519"), decode(stamp.sig))).toBe(true);
-    expect(verifyStrict(bare, signingBytes(stamp, "mldsa44"), decode(stamp.sig))).toBe(false);
+    expect(verifyStrict(decode(bare), signingBytes(stamp, "ed25519"), decode(stamp.sig))).toBe(true);
+    expect(verifyStrict(decode(bare), signingBytes(stamp, "mldsa44"), decode(stamp.sig))).toBe(false);
     // the bytes of a stamp of version 4, with no suite line, are not the ones signed
     const unsuited = utf8(`paztport-stamp\n${canonicalize({ v: 5, ...F })}`);
-    expect(verifyStrict(bare, unsuited, decode(stamp.sig))).toBe(false);
+    expect(verifyStrict(decode(bare), unsuited, decode(stamp.sig))).toBe(false);
     expect(stamp.proof).toBe("proof-1");
-    expect(verifyStrict(bare, signingBytes({ ...stamp, proof: "" }, "ed25519"), decode(stamp.sig))).toBe(false);
+    expect(verifyStrict(decode(bare), signingBytes({ ...stamp, proof: "" }, "ed25519"), decode(stamp.sig))).toBe(false);
   });
   it("signingBytesLeaveTheSignatureOut", () => {
     expect(signingBytes(stamp, "ed25519")).toEqual(signingBytes({ v: 5, ...F }, "ed25519"));
@@ -55,7 +55,7 @@ describe("stamp", () => {
   it("aPipeInAFieldSigns", () => {
     const s = signStamp({ ...F, rid: "a|b" }, key);
     expect(s.rid).toBe("a|b");
-    expect(verifyStrict(publicKey.slice("ed25519.".length), signingBytes(s, "ed25519"), decode(s.sig))).toBe(true);
+    expect(verifyStrict(decode(publicKey.slice("ed25519.".length)), signingBytes(s, "ed25519"), decode(s.sig))).toBe(true);
   });
   it("prevOfIsTheHashOfThePrefixAndTheSignaturesBytes", () => {
     // wire.md, Chains, Links: b64url(H(utf8("paztport-prev\n") ‖ sigBytes))
@@ -117,7 +117,7 @@ describe("stamp", () => {
   it("readChain refuses a stamp of version 4, with its members or with these", () => {
     expect(() => readChain(writeToken([{ ...stamp, v: 4 }]))).toThrow("member v is not 5");
     const { proof: _p, ...v4 } = { ...stamp, v: 4 };
-    expect(() => readChain(writeToken([v4]))).toThrow();
+    expect(() => readChain(writeToken([v4]))).toThrow("no member proof");
   });
   it("readChain does not check the length of prev or proof, which are compared as text", () => {
     // wire.md, Stamp field rules: a value of another length matches nothing
@@ -161,5 +161,14 @@ describe("stamp", () => {
     // in stamp.ts itself, the only code lines that write a 3, a 4 or a 5 are the constant and the type's member
     const code = readFileSync(new URL("stamp/stamp.ts", src), "utf8").split("\n").filter((l) => !/^\s*(\/\/|\/\*\*?|\*)/.test(l));
     expect(code.filter((l) => /\b[345]\b/.test(l)).map((l) => l.trim())).toEqual(["export const STAMP_VERSION = 5;", "v: 5;"]);
+  });
+});
+
+describe("signStamp without a field", () => {
+  // A caller with no types, moving from version 4, gets the field's name, and nothing is signed.
+  it("names a string field that is missing or of another type", () => {
+    const { proof: _proof, ...version4 } = F;
+    expect(() => signStamp(version4 as typeof F, key)).toThrow(new Error("stamp field proof must be a string"));
+    expect(() => signStamp({ ...F, prev: 7 } as unknown as typeof F, key)).toThrow(new Error("stamp field prev must be a string"));
   });
 });

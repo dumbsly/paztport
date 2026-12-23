@@ -20,6 +20,7 @@ import {
   influenceBlock,
   makeBlock,
   NO_EXTENSIONS,
+  NoSession,
   prevOf,
   randomBytes,
   readAttestation,
@@ -151,7 +152,7 @@ describe("checkServerPolicy", () => {
     const inherited = { ...noEntry, keyring: Object.create({ "mcp-entry": cfg.keyring["mcp-entry"] }) };
     Object.assign(inherited.keyring, services);
     expect(() => checkServerPolicy(inherited, Date.now())).toThrow(/keyring/);
-    for (const key of [generateKeyPair().privateKey, cfg.signingKeys["github-tools"]!, "not-a-key"]) {
+    for (const key of [generateKeyPair().privateKey, cfg.signingKeys["github-tools"]!]) {
       const other = { ...cfg, signingKeys: { ...cfg.signingKeys, "mcp-entry": key } };
       expect(() => checkServerPolicy(other, Date.now())).toThrow("signingKeys[mcp-entry] is not the entry's keyring key");
       expect(() => new McpServerSession(other, RULES, ACTS, Date.now)).toThrow("signingKeys[mcp-entry] is not the entry's keyring key");
@@ -197,7 +198,9 @@ describe("checkServerPolicy", () => {
   it("refusesARootWithoutAWindowAsItRefusesOneThatIsNotAnInteger", () => {
     const { cfg, policyPrivateKey } = serverSetup();
     const { notAfter: _n, ...root } = cfg.signedRoot;
-    const noWindow = { ...root, sig: encode(rawSign(policyPrivateKey, utf8(`${root.rootId}|${root.root}`))) } as typeof cfg.signedRoot;
+    // signed over its root and rootId alone, in version 5's bytes, so only the missing window refuses it
+    const unwindowed = "paztport-root\ned25519\n" + canonicalize({ root: root.root, rootId: root.rootId });
+    const noWindow = { ...root, sig: encode(rawSign(policyPrivateKey, utf8(unwindowed))) } as typeof cfg.signedRoot;
     for (const signedRoot of [noWindow, { ...cfg.signedRoot, notAfter: 1.5 }]) {
       expect(() => checkServerPolicy({ ...cfg, signedRoot }, Date.now())).toThrow("the root is not signed by policyPublicKey");
     }
@@ -214,9 +217,55 @@ describe("checkServerPolicy", () => {
     const elsewhere = serverSetup(["mcp-entry", "other-tools"]).cfg.routeProof;
     expect(() => checkServerPolicy({ ...cfg, routeProof: elsewhere }, Date.now())).toThrow("the route proof for mcp-entry/github-tools does not prove against the root");
   });
+  // wire.md, Suites: "A process's own private key in a suite it does not implement, or with bytes that are not a
+  // private key of its suite, is an error at startup." It is told apart from a key that is not the keyring's, names
+  // the setting, and never quotes the key.
+  it("aSigningKeyTheServerCannotUseIsRefusedAtStartUpSayingWhy", () => {
+    const { cfg } = serverSetup();
+    for (const svc of ["mcp-entry", "github-tools"]) {
+      const own = cfg.signingKeys[svc]!;
+      const bytes = own.slice("ed25519.".length);
+      const cases: [string, string][] = [
+        [bytes, "the private key is not a key text: it names no signature suite"],
+        ["not-a-key", "the private key is not a key text: it names no signature suite"],
+        [`mldsa44.${bytes}`, "the private key is in a signature suite this SDK does not implement"],
+        ["ed25519.AAAA", "the private key is not an ed25519 private key"],
+        [cfg.keyring[svc]!, "the private key is not an ed25519 private key"],
+      ];
+      for (const [key, why] of cases) {
+        const bad = { ...cfg, signingKeys: { ...cfg.signingKeys, [svc]: key } };
+        let message = "";
+        try {
+          checkServerPolicy(bad, Date.now());
+        } catch (e) {
+          message = (e as Error).message;
+        }
+        expect(message, key).toBe(`server policy refused: signingKeys[${svc}] cannot be used: ${why}`);
+        for (const needle of ["MC4CAQAw", "MCow", bytes]) expect(message.includes(needle), key).toBe(false);
+        expect(() => new McpServerSession(bad, RULES, ACTS, Date.now), key).toThrow(`signingKeys[${svc}] cannot be used`);
+      }
+    }
+  });
+  // A keyring no reader takes is refused at start-up, though the policy key signed it: every reply would carry it,
+  // and every client's check would be MALFORMED_REPLY.
+  it("anOwnKeyringHoldingAMalformedKeyTextIsRefusedAtStartUp", () => {
+    const { cfg, policyPrivateKey } = serverSetup();
+    const bare = cfg.keyring["github-tools"]!.slice("ed25519.".length);
+    const services = { ...cfg.keyring, legacy: bare };
+    const body = canonicalize({ notAfter: cfg.keyringNotAfter, policy: cfg.policyPublicKey, services });
+    const keyringSig = encode(rawSign(policyPrivateKey, utf8("paztport-keyring\ned25519\n" + body)));
+    const bad = { ...cfg, keyring: services, keyringSig };
+    expect(() => checkServerPolicy(bad, Date.now())).toThrow("server policy refused: the keyring holds a key that is not a key text");
+    expect(() => new McpServerSession(bad, RULES, ACTS, Date.now)).toThrow("the keyring holds a key that is not a key text");
+    // the same keyring with the key in a suite the server does not implement is one every reader takes
+    const next = { ...cfg.keyring, next: `mldsa44.${bare}` };
+    const nextBody = canonicalize({ notAfter: cfg.keyringNotAfter, policy: cfg.policyPublicKey, services: next });
+    const good = { ...cfg, keyring: next, keyringSig: encode(rawSign(policyPrivateKey, utf8("paztport-keyring\ned25519\n" + nextBody))) };
+    expect(() => checkServerPolicy(good, Date.now())).not.toThrow();
+  });
   it("toolsKeyMismatch", () => {
     const { cfg } = serverSetup();
-    for (const key of [generateKeyPair().privateKey, cfg.signingKeys["mcp-entry"]!, "not-a-key"]) {
+    for (const key of [generateKeyPair().privateKey, cfg.signingKeys["mcp-entry"]!]) {
       const bad = { ...cfg, signingKeys: { ...cfg.signingKeys, "github-tools": key } };
       expect(() => checkServerPolicy(bad, Date.now())).toThrow("signingKeys[github-tools] is not the tools hop's keyring key");
     }
@@ -502,8 +551,18 @@ describe("session handshake", () => {
   });
   it("malformedSessionRequestThrows", () => {
     const srv = new McpServerSession(serverConfig(), RULES, ACTS, Date.now);
-    for (const bad of [null, "x", {}, { clientRoot: null, clientPolicyKey: 1, clientKeyring: {}, nonce: "n" }, { clientRoot: null, clientPolicyKey: "mldsa44.AAAA", clientKeyring: [], nonce: "n" }, { clientRoot: { rootId: "v" }, clientPolicyKey: "mldsa44.AAAA", clientKeyring: {}, nonce: "n" }]) {
+    for (const bad of [null, "x", {}]) {
       expect(() => handshake(srv, bad)).toThrow();
+    }
+    // each is a whole request but for the one member it alters, so it is refused for that member
+    const good = JSON.parse(JSON.stringify(makeClient().request())) as Record<string, unknown>;
+    const altered: [Record<string, unknown>, string][] = [
+      [{ ...good, clientPolicyKey: 1 }, "member clientPolicyKey is not a string"],
+      [{ ...good, clientKeyring: [] }, "member clientKeyring is not an object"],
+      [{ ...good, clientRoot: { rootId: "v" } }, "no member notAfter"],
+    ];
+    for (const [bad, why] of altered) {
+      expect(() => srv.openSession({ request: writeToken(bad as never) }), why).toThrow(new InvalidParams(why));
     }
     expect(srv.session()).toBeUndefined();
   });
@@ -581,6 +640,15 @@ describe("session handshake", () => {
     ];
     for (const request of none) {
       expect(() => handshake(srv, request), JSON.stringify([request.nonce, request.clientRoot?.sig])).toThrow("the request opens no session");
+      // its own class, so a host tells it from invalid params (-32602) and from a fault of its own
+      let thrown: unknown;
+      try {
+        handshake(srv, request);
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown).toBeInstanceOf(NoSession);
+      expect(thrown).not.toBeInstanceOf(InvalidParams);
       expect(srv.session()).toBe(current);
     }
     const fresh = new McpServerSession(serverConfig(), RULES, ACTS, Date.now);

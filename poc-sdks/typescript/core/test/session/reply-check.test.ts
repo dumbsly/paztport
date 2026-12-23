@@ -3,13 +3,17 @@
 
 import { describe, expect, it } from "vitest";
 import { decode, encode } from "../../src/encoding/b64url.ts";
+import { rawSign } from "../helpers/raw-sign.ts";
+import { rootSigningBytes } from "../../src/policy/root.ts";
 import { generateKeyPair, sign, utf8 } from "../../src/crypto/crypto.ts";
 import { writeToken, writeWire } from "../../src/encoding/jcs.ts";
 import type { JsonValue } from "../../src/encoding/json.ts";
 import { signKeyring } from "../../src/policy/keyring.ts";
 import { buildPolicy } from "../../src/policy/policy.ts";
 import { signReplyCert } from "../../src/session/reply-cert.ts";
-import { deriveSessionId, newNonce, readSessionReply, signSessionReply, type SessionReply, type SessionRequest } from "../../src/session/session.ts";
+import {
+  deriveSessionId, newNonce, readSessionReply, sessionReplySigningBytes, signSessionReply, type SessionReply, type SessionRequest,
+} from "../../src/session/session.ts";
 import { checkSessionReply, serverPolicyNotAfter } from "../../src/session/reply-check.ts";
 
 /** An entry-key-form reply whose root window is 20 and keyring window 10. */
@@ -88,7 +92,7 @@ describe("checkSessionReply", () => {
       },
       entry.privateKey,
     );
-    return { req, reply, pin: policy.publicKey, entry: entry.privateKey };
+    return { req, reply, pin: policy.publicKey, entry: entry.privateKey, policy: policy.privateKey };
   }
   /** The reply's token, as the SDK writes it, with its members changed by `edit`. */
   const token = (r: object, edit: Record<string, unknown> = {}): string => writeToken({ ...r, ...edit } as JsonValue);
@@ -175,10 +179,29 @@ describe("checkSessionReply", () => {
     }
   });
   it("nothingVerifiesUnderAPinTheClientCannotUse", () => {
-    // the reply names the pin as its policy key, text for text, so step 2 passes and step 3 fails
+    // The pin holds the server policy key's own bytes under another suite's name. The reply is in the policy-key
+    // form and names the pin text for text, so step 2 passes; its root and its own signature are the policy key's,
+    // over the bytes that name `suite`. Nothing else is wrong with it, so only the pin's suite refuses it: under
+    // the genuine key the same construction is attested.
     const h = handshake();
     const relabelled = `mldsa44.${h.pin.slice("ed25519.".length)}`;
-    for (const pin of [relabelled, "mldsa44.AAAA", "ed25519.AAAA"]) {
+    const underPin = (pin: string, suite: string): string => {
+      const root = { ...h.reply.serverRoot! };
+      root.sig = encode(rawSign(h.policy, rootSigningBytes(root.rootId, root.root, root.notAfter, suite)));
+      const { sig: _sig, serverKeyringSig: _ringSig, serverKeyringNotAfter: _window, serverReplyCert: _cert, ...rest } = h.reply;
+      const body = {
+        ...rest, serverRoot: root, serverPolicyKey: pin,
+        sess: deriveSessionId(h.req.clientRoot!.sig, root.sig, h.req.nonce, rest.nonce, h.req),
+      };
+      return token(body, { sig: encode(rawSign(h.policy, sessionReplySigningBytes(body, suite))) });
+    };
+    expect(checkSessionReply(underPin(h.pin, "ed25519"), h.req, h.pin, "mcp-entry", T)).toBe("ATTESTED");
+    // signed over the bytes naming the pin's suite: a verifier that tried the pin's bytes as an Ed25519 key under
+    // its own suite line would accept it
+    expect(checkSessionReply(underPin(relabelled, "mldsa44"), h.req, relabelled, "mcp-entry", T)).toBe("BAD_SIGNATURE");
+    // signed over the ed25519 bytes: a verifier that dropped the pin's suite name and verified as ed25519 would
+    expect(checkSessionReply(underPin(relabelled, "ed25519"), h.req, relabelled, "mcp-entry", T)).toBe("BAD_SIGNATURE");
+    for (const pin of ["mldsa44.AAAA", "ed25519.AAAA"]) {
       const reply = resigned(h.reply, h.entry, { serverPolicyKey: pin });
       expect(checkSessionReply(reply, h.req, pin, "mcp-entry", T), pin).toBe("BAD_SIGNATURE");
     }

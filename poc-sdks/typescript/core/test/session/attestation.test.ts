@@ -240,7 +240,7 @@ describe("verifyResponse", () => {
     for (const bad of unread) {
       const r = verifyResponse(tok({ ...att, proof: bad }), body, CALL, w.cfg());
       expect(r.reason, JSON.stringify(bad)).toBe("CHAIN_MISSING");
-      expect(() => readAttestation(tok({ ...att, proof: bad })), JSON.stringify(bad)).toThrow();
+      expect(() => readAttestation(tok({ ...att, proof: bad })), JSON.stringify(bad)).toThrow(/member|not an object/);
     }
     // nor does it read beside an entry stamp that commits to no proof
     const none = w.response(BLOCKS, "call-1", { entry: "" });

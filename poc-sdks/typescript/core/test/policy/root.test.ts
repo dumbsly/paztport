@@ -54,6 +54,10 @@ describe("signed root", () => {
     // Ed25519 key would verify it
     const forged = { ...r, sig: encode(rawSign(POLICY.privateKey, rootSigningBytes(r.rootId, r.root, r.notAfter, "mldsa44"))) };
     expect(verifyRoot(forged, `mldsa44.${bytes}`)).toBe(false);
+    // the genuine root, signed over the bytes that name ed25519: dropping the pin's suite name and verifying as
+    // ed25519 would verify it
+    expect(verifyRoot(r, POLICY.publicKey)).toBe(true);
+    expect(verifyRoot(r, `mldsa44.${bytes}`)).toBe(false);
     for (const key of ["mldsa44.AAAA", "ed25519.AAAA", `mldsa44.${bytes}`, bytes, "ed25519.", ""]) {
       expect(verifyRoot(r, key), key).toBe(false);
     }

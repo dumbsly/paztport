@@ -28,7 +28,8 @@ export function reject(reason: ReasonCode): ChainVerification {
 
 /**
  * What the reader gives for a token: its value, or undefined for no token (null) and for one that does not read.
- * Each check then refuses undefined as its own: CHAIN_MISSING, or not proven.
+ * Each check then takes undefined as its own: for a chain CHAIN_MISSING, and for a proof none received, which check
+ * 8b refuses PROOF_MISMATCH where the stamp commits to one and check 12 finds not proven where it holds "".
  */
 export function readOrUndefined(token: string | null): JsonValue | undefined {
   try {

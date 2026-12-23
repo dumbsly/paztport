@@ -68,6 +68,7 @@ export function prevOf(sig: string): string {
  */
 function stampBody(s: Omit<Stamp, "sig">): Uint8Array {
   for (const f of STRING_FIELDS) {
+    if (typeof s[f] !== "string") throw new Error(`stamp field ${f} must be a string`);
     if (!isProtocolText(s[f])) {
       throw new Error(`stamp field ${f} must not contain a lone surrogate or a noncharacter`);
     }

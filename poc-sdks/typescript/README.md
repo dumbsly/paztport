@@ -69,7 +69,8 @@ operation in an `rcv`.
   `verify(publicKey, domain, body, signature)` build the signed bytes themselves, the domain prefix, the suite's name
   and the body (`signedBytes`), so no caller joins a prefix to a message. A reader refuses an object that holds a
   malformed key text; a key in a suite the SDK does not implement reads, and verifies nothing. Key material from
-  version 4, a key with no suite, is refused: make new keys with the keygen.
+  version 4, a key with no suite, is refused: make new keys with the keygen. `privateKeyProblem` says why a private
+  key cannot sign, or null, for a process to check its own keys at start-up; the MCP server and the policy tool do.
 - **A stamp commits to its proof.** `commitProof(proof)` is the commitment a stamp's `proof` holds, `""` for none,
   and every writer sets it from the proof it sends: `stampToolCall` from the call's route proof, `stampLocalStep`
   from the step's recorded proof, `McpServerSession.attest` on the entry's stamp, and `""` on an origin and on a

@@ -77,7 +77,7 @@ describe("keyring", () => {
     for (const key of MALFORMED_KEYS) {
       expect(() => signKeyring({ pi: key }, POLICY.publicKey, POLICY.privateKey, NOT_AFTER), key).toThrow("a keyring holds key texts only");
       expect(() => signKeyring({ ...SERVICES, other: key }, POLICY.publicKey, POLICY.privateKey, NOT_AFTER), key).toThrow("a keyring holds key texts only");
-      expect(() => signKeyring(SERVICES, key, POLICY.privateKey, NOT_AFTER), key).toThrow();
+      expect(() => signKeyring(SERVICES, key, POLICY.privateKey, NOT_AFTER), key).toThrow("a keyring holds key texts only");
     }
     expect(() => signKeyring({ pi: 5 as unknown as string }, POLICY.publicKey, POLICY.privateKey, NOT_AFTER)).toThrow("a keyring holds key texts only");
   });
@@ -115,6 +115,13 @@ describe("keyring", () => {
     const forged = { ...k, policy: relabelled, sig: "" };
     forged.sig = encode(rawSign(POLICY.privateKey, keyringSigningBytes(relabelled, k.services, k.notAfter, "mldsa44")));
     expect(verifyKeyring(forged, relabelled)).toBe(false);
+    // and its signature over the bytes that name ed25519: dropping the key's suite name and verifying as ed25519
+    // would verify it
+    const stripped = { ...forged, sig: encode(rawSign(POLICY.privateKey, keyringSigningBytes(relabelled, k.services, k.notAfter, "ed25519"))) };
+    expect(verifyKeyring(stripped, relabelled)).toBe(false);
+    // the construction is sound: under the key's own text the same signature verifies
+    const genuine = { ...k, sig: encode(rawSign(POLICY.privateKey, keyringSigningBytes(k.policy, k.services, k.notAfter, "ed25519"))) };
+    expect(verifyKeyring(genuine, POLICY.publicKey)).toBe(true);
     for (const key of [...UNUSABLE_KEYS, ...MALFORMED_KEYS]) {
       expect(verifyKeyring({ ...k, policy: key }, key), key).toBe(false);
       expect(verifyKeyring(k, key), key).toBe(false);

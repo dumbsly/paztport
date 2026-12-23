@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { bindPrompt, bindResult } from "../../src/stamp/binding.ts";
-import { encode } from "../../src/encoding/b64url.ts";
+import { decode, encode } from "../../src/encoding/b64url.ts";
 import { canonicalize, writeToken } from "../../src/encoding/jcs.ts";
 import { generateKeyPair, randomBytes, sha256, utf8 } from "../../src/crypto/crypto.ts";
 import { buildTree, commitProof, type MerkleProof } from "../../src/policy/merkle.ts";
@@ -817,5 +817,20 @@ describe("several pinned keyrings and roots", () => {
       expect(verify(chain(), {}, cfg({ keyrings: [odd, both] })).reason, String(keys)).toBe("OK");
       expect(verify(chain(), {}, cfg({ keyrings: [ring({ session: session.publicKey }), odd] })).reason, String(keys)).toBe("BAD_SIGNATURE");
     }
+  });
+});
+
+// wire.md, Stamp field rules: "A reader does not check its length: its key's suite does, when the signature is
+// verified." So a stamp whose sig is canonical base64url of another length reads, and its signature fails.
+describe("a sig of a length its suite does not give", () => {
+  it.each([0, 1, 63, 65, 2420])("a sig of %i bytes reads and is BAD_SIGNATURE, not CHAIN_MISSING", (n) => {
+    const c = chain({ s1: {} });
+    const [s0, s1] = stampsOf(c);
+    const sig = n === 63 || n === 65
+      ? encode(n === 63 ? decode(s1.sig).subarray(0, 63) : Buffer.concat([decode(s1.sig), Buffer.from([0])]))
+      : encode(randomBytes(n));
+    const carried = carry([s0, { ...s1, sig }]);
+    expect(readChain(carried.chain)[1]!.sig).toBe(sig);
+    expect(verify(carried)).toEqual({ ok: false, reason: "BAD_SIGNATURE", suspectSvc: "", suspectInst: "" });
   });
 });

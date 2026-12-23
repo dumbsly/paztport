@@ -917,3 +917,27 @@ describe("openSession", () => {
     expect(opened.exchanges.map((e) => e.reply)).toEqual([null, null]);
   });
 });
+
+// The proof sent is the one committed to, by construction: both are of the proof's four members, whatever else the
+// object a caller passes holds.
+describe("stampToolCall sends the proof its stamp commits to", () => {
+  it("anObjectHoldingMoreThanAProofIsSentAndCommittedAsItsFourMembers", async () => {
+    const core = await import("@paztport/core");
+    const session = core.generateKeyPair();
+    const pi = core.generateKeyPair();
+    const tree = core.buildTree([{ salt: core.randomBytes(16), path: "session/pi/mcp:github.t" }], 4, "v1");
+    const proof = tree.proofFor("session/pi/mcp:github.t");
+    const origin = core.mintOrigin(
+      { svc: "session", rid: "rid-1", ts: 1, bind: core.bindPrompt("p"), sess: "s", inst: "i", rcv: "pi", block: core.EMPTY_BLOCK },
+      session.privateKey,
+    );
+    const meta = stampToolCall({ name: "t", args: {}, callId: "c" }, {
+      origin, originBlock: core.EMPTY_BLOCK, svc: "pi", inst: "i", privateKey: pi.privateKey, ts: 2, block: core.EMPTY_BLOCK,
+      requires: [], proof: { ...proof, note: "not a proof's" } as typeof proof, serverId: "github",
+    });
+    expect(meta["paztport/proof"]).toBe(core.encodeProof(proof));
+    const sent = core.readProof(meta["paztport/proof"]!);
+    expect(sent).toEqual(proof);
+    expect(core.readChain(meta["paztport/chain"]!)[1]!.proof).toBe(core.commitProof(sent));
+  });
+});

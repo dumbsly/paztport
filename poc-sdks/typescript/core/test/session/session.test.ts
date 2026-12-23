@@ -40,7 +40,7 @@ function unwindowedRoot(bytes: Uint8Array, id: string, key: string): SignedRoot 
 /** Whether `sig` is the Ed25519 signature of `publicKey`'s key over a reply's signed bytes: the prefix, the suite, then the body's JCS. */
 function signedTheReply(publicKey: string, body: object, sig: string): boolean {
   const bytes = utf8("paztport-session-reply\ned25519\n" + canonicalize(body));
-  return verifyStrict(publicKey.slice("ed25519.".length), bytes, decode(sig));
+  return verifyStrict(decode(publicKey.slice("ed25519.".length)), bytes, decode(sig));
 }
 
 /** A reply as the token a client receives: its value's JCS bytes, whatever the value holds. */
@@ -220,6 +220,18 @@ describe("sessionStatus", () => {
     ));
     const req = { ...w.req, clientRoot: root, clientPolicyKey: relabelled, clientKeyringSig: ringSig };
     expect(status(w, req, { pinned: [relabelled] })).toBe("unsafe");
+    // the genuine root, and the keyring signed over the bytes that name ed25519: dropping the pinned key's suite
+    // name and verifying as ed25519 would verify both
+    const strippedSig = encode(rawSign(
+      w.clientPolicy.privateKey, keyringSigningBytes(relabelled, w.req.clientKeyring, NOT_AFTER, "ed25519"),
+    ));
+    const stripped = { ...w.req, clientPolicyKey: relabelled, clientKeyringSig: strippedSig };
+    expect(status(w, stripped, { pinned: [relabelled] })).toBe("unsafe");
+    // the construction is sound: the same request under the key's own text is attested
+    const genuineSig = encode(rawSign(
+      w.clientPolicy.privateKey, keyringSigningBytes(w.clientPolicy.publicKey, w.req.clientKeyring, NOT_AFTER, "ed25519"),
+    ));
+    expect(status(w, { ...w.req, clientKeyringSig: genuineSig })).toBe("attested");
     for (const key of ["mldsa44.AAAA", "ed25519.AAAA"]) {
       expect(status(w, { ...w.req, clientPolicyKey: key }, { pinned: [key] }), key).toBe("unsafe");
     }
@@ -476,6 +488,14 @@ describe("session reply", () => {
     expect(verifySessionReply(reply, w.req, relabelled, ENTRY, NOW)).toBe(false);
     expect(checkSessionReply(token(reply), w.req, relabelled, ENTRY, NOW)).toBe("BAD_SIGNATURE");
     expect(isAttestedSession(w.req, token(reply), relabelled, ENTRY, NOW)).toBe(false);
+    // the genuine root, and the reply signed over the bytes that name ed25519: dropping the pin's suite name and
+    // verifying as ed25519 would verify both
+    const strippedBody = {
+      ...base, serverPolicyKey: relabelled,
+      sess: deriveSessionId(w.clientRoot.sig, w.serverRoot.sig, w.req.nonce, base.nonce, w.req),
+    };
+    const stripped = { ...strippedBody, sig: encode(rawSign(w.serverPolicy.privateKey, sessionReplySigningBytes(strippedBody, "ed25519"))) };
+    expect(checkSessionReply(token(stripped), w.req, relabelled, ENTRY, NOW)).toBe("BAD_SIGNATURE");
   });
   it("aServerRootSignatureOfTheWrongLengthFailsTheSignatureAndDoesNotThrow", () => {
     // sessions.md, the client's check, step 3: "The length of that sig is not checked on its own: one of the wrong

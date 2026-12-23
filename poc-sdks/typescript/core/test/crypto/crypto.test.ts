@@ -6,8 +6,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { decode, encode } from "../../src/encoding/b64url.ts";
 import {
-  concat, ED25519, generateKeyPair, isKeyText, isUsablePublicKey, keyPairMatches, sha256, sign, signedBytes, suiteOf, utf8,
-  verify,
+  concat, ED25519, generateKeyPair, isKeyText, isUsablePublicKey, keyPairMatches, privateKeyProblem, sha256, sign, signedBytes,
+  suiteOf, utf8, verify,
 } from "../../src/crypto/crypto.ts";
 import { SMALL_ORDER_Y, verifyStrict } from "../../src/crypto/ed25519-strict.ts";
 
@@ -48,9 +48,9 @@ describe("crypto", () => {
     const kp = generateKeyPair();
     const sig = sign(kp.privateKey, DOMAIN, M);
     const spki = kp.publicKey.slice("ed25519.".length);
-    expect(verifyStrict(spki, signedBytes(DOMAIN, ED25519, M), sig)).toBe(true);
+    expect(verifyStrict(decode(spki), signedBytes(DOMAIN, ED25519, M), sig)).toBe(true);
     // version 4's bytes, the prefix then the body with no suite line
-    expect(verifyStrict(spki, concat(utf8(DOMAIN), M), sig)).toBe(false);
+    expect(verifyStrict(decode(spki), concat(utf8(DOMAIN), M), sig)).toBe(false);
   });
   it("verifyFalseOnWrongKey", () => {
     const a = generateKeyPair();
@@ -90,6 +90,30 @@ describe("crypto", () => {
       }
       expect(message, key).not.toBe("");
       for (const needle of ["MC4CAQAw", "MCow", bare, key]) expect(message.includes(needle), key).toBe(false);
+    }
+  });
+  // wire.md, Suites: a process's own private key it cannot use is an error at start-up. The reason is one of three,
+  // and quotes nothing.
+  it("privateKeyProblemSaysWhyAKeyCannotSignAndNothingOfTheKey", () => {
+    const kp = generateKeyPair();
+    const bare = kp.privateKey.slice("ed25519.".length);
+    expect(privateKeyProblem(kp.privateKey)).toBeNull();
+    const cases: [unknown, string][] = [
+      [bare, "the private key is not a key text: it names no signature suite"],
+      ["", "the private key is not a key text: it names no signature suite"],
+      [7, "the private key is not a key text: it names no signature suite"],
+      [undefined, "the private key is not a key text: it names no signature suite"],
+      [`mldsa44.${bare}`, "the private key is in a signature suite this SDK does not implement"],
+      [`ed25519-mldsa44.${bare}`, "the private key is in a signature suite this SDK does not implement"],
+      ["ed25519.AAAA", "the private key is not an ed25519 private key"],
+      [ed(bytesOf(kp.privateKey).subarray(0, 47)), "the private key is not an ed25519 private key"],
+      [ed(Buffer.concat([bytesOf(kp.privateKey), Buffer.from([0])])), "the private key is not an ed25519 private key"],
+      [kp.publicKey, "the private key is not an ed25519 private key"],
+    ];
+    for (const [key, why] of cases) {
+      expect(privateKeyProblem(key), String(key)).toBe(why);
+      // sign refuses the same keys with the same words
+      if (typeof key === "string") expect(() => sign(key, DOMAIN, M), key).toThrow(new Error(why));
     }
   });
   it("keyPairMatchesOnlyItsOwnPair", () => {

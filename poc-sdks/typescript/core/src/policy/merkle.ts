@@ -96,22 +96,40 @@ export function buildTree(
   };
 }
 
+/**
+ * Step 3 of wire.md's proof checks, which needs no root: `leafSalt` decodes to exactly 16 bytes and each sibling to
+ * exactly 32, each as canonical base64url. Returns the bytes; throws an Error naming the member otherwise, never a
+ * value. A proof that reads (`parseProof`) and fails this proves nothing; a proof bundle's reader holds each proof to
+ * it, so a service refuses its own file at start-up.
+ */
+export function proofBytes(proof: MerkleProof): { salt: Uint8Array; siblings: Uint8Array[] } {
+  const siblings = proof.siblings.map((s) => {
+    if (decodedLength(s) !== HASH_BYTES) throw new Error("member siblings holds a value that is not 32 bytes of base64url");
+    return decode(s);
+  });
+  if (decodedLength(proof.leafSalt) !== SALT_BYTES) throw new Error("member leafSalt is not 16 bytes of base64url");
+  return { salt: decode(proof.leafSalt), siblings };
+}
+
+/** The length of what canonical base64url `text` decodes to, or -1 when it does not decode. */
+function decodedLength(text: string): number {
+  try {
+    return decode(text).length;
+  } catch {
+    return -1;
+  }
+}
+
 /** False unless the proof has a 16-byte salt, 32-byte siblings, L/R dirs, and hashes path up to root. */
 export function verifyProof(proof: MerkleProof, path: string, root: Uint8Array): boolean {
   try {
     if (proof.siblings.length !== proof.dirs.length || !DIRS.test(proof.dirs)) {
       return false;
     }
-    const salt = decode(proof.leafSalt);
-    if (salt.length !== SALT_BYTES) {
-      return false;
-    }
+    const { salt, siblings } = proofBytes(proof);
     let working = leafHash(salt, path);
-    for (let i = 0; i < proof.siblings.length; i++) {
-      const sibling = decode(proof.siblings[i]!);
-      if (sibling.length !== HASH_BYTES) {
-        return false;
-      }
+    for (let i = 0; i < siblings.length; i++) {
+      const sibling = siblings[i]!;
       working = proof.dirs[i] === "L" ? nodeHash(working, sibling) : nodeHash(sibling, working);
     }
     return Buffer.from(working).equals(Buffer.from(root));
@@ -124,7 +142,7 @@ export function verifyProof(proof: MerkleProof, path: string, root: Uint8Array):
  * Step 1 of wire.md's proof checks, which decides whether a proof reads: throws unless value is an object with
  * exactly the proof's members, `siblings` an array of strings, `leafSalt` and `rootId` strings, and `dirs` one L or R
  * per sibling, each refusal naming its member. A proof that reads may still prove nothing: the lengths of the salt
- * and the siblings are steps 3 to 5's, which `verifyProof` makes.
+ * and the siblings are step 3's (`proofBytes`), which `verifyProof` makes and a proof bundle's reader makes too.
  */
 export function parseProof(value: unknown): MerkleProof {
   const o = object(value as JsonValue);
@@ -148,9 +166,15 @@ export function parseProof(value: unknown): MerkleProof {
  * compares it with this, over the proof received.
  */
 export function commitProof(proof: MerkleProof | null): string {
-  if (proof === null) return "";
-  const { dirs, leafSalt, rootId, siblings } = proof;
-  return encode(sha256(writeWire({ dirs, leafSalt, rootId, siblings })));
+  return proof === null ? "" : encode(sha256(writeWire(proofMembers(proof))));
+}
+
+/**
+ * A proof as exactly its four members, whatever else the object given holds: what a signer sends, as a token
+ * (`encodeProof`) or inside an attestation, and what `commitProof` hashes, so the proof sent is the one committed to.
+ */
+export function proofMembers(p: MerkleProof): MerkleProof {
+  return { leafSalt: p.leafSalt, siblings: p.siblings, dirs: p.dirs, rootId: p.rootId };
 }
 
 /**
@@ -166,6 +190,7 @@ export function provesPath(proof: MerkleProof, path: string, root: Uint8Array, r
   return proof.rootId === rootId && verifyProof(proof, path, root);
 }
 
+/** The proof's token: the base64url of the JCS bytes of its four members (`proofMembers`). */
 export function encodeProof(p: MerkleProof): string {
-  return writeToken({ leafSalt: p.leafSalt, siblings: p.siblings, dirs: p.dirs, rootId: p.rootId });
+  return writeToken(proofMembers(p));
 }

@@ -8,6 +8,7 @@ import {
   commitBlock,
   commitProof,
   decode,
+  encodeProof,
   INFLUENCE,
   NO_REQUIREMENT,
   prevOf,
@@ -264,7 +265,8 @@ export function stampToolCall(call: { name: string; args: unknown; callId: strin
   );
   return {
     [META_CHAIN]: writeToken([s.origin, hop]),
-    [META_PROOF]: writeToken(s.proof),
+    // the proof's four members, the ones the hop's stamp commits to
+    [META_PROOF]: encodeProof(s.proof),
     [META_EXTENSIONS]: writeBlocks([s.originBlock, s.block]),
     [META_CALL_ID]: call.callId,
   };

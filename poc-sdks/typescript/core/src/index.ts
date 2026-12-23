@@ -9,7 +9,8 @@ export * from "./encoding/json.ts";
 export { JSON_LIMITS, MalformedJson, isProtocolText, type JsonStep } from "./encoding/json-rules.ts";
 export * from "./encoding/json-file.ts";
 export {
-  buildTree, commitProof, encodeProof, leafHash, nodeHash, provesPath, readProof, SALT_BYTES, verifyProof, type MerkleProof,
+  buildTree, commitProof, encodeProof, leafHash, nodeHash, proofBytes, proofMembers, provesPath, readProof, SALT_BYTES,
+  verifyProof, type MerkleProof,
 } from "./policy/merkle.ts";
 export {
   readRoot, readRootFile, rootSigningBytes, signRenewedRoot, signRoot, verifyRoot, type SignedRoot,

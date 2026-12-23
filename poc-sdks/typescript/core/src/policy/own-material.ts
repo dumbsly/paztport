@@ -1,6 +1,7 @@
 // Copyright 2026 The Paztport Authors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isKeyText } from "../crypto/crypto.ts";
 import type { ReplyCert } from "../session/reply-cert.ts";
 import { verifyKeyring, type SignedKeyring } from "./keyring.ts";
 import { verifyRoot, type SignedRoot } from "./root.ts";
@@ -28,15 +29,22 @@ export type OwnMaterial = {
 /** One reason not to start: which file, how it fails, and for EXPIRED its `notAfter`. */
 export type OwnMaterialProblem =
   | { subject: "keyring" | "root"; kind: "DOES_NOT_VERIFY" }
+  | { subject: "keyring"; kind: "MALFORMED_KEY" }
   | { subject: "keyring" | "root"; kind: "EXPIRED"; notAfter: number };
 
 /**
- * Everything wrong with the keyring and the root at `now`, the keyring's first and each in the order signature under
+ * Everything wrong with the keyring and the root at `now`, the keyring's first (a policy key or a service's key that
+ * is not a key text, before anything else) and each in the order signature under
  * `policyPublicKey`, window: a service whose own material is bad refuses to start rather than degrade. A window that is
  * missing or not an integer in [0, 2^53 − 1] fails the signature, which is over it, and so is never judged as a time.
  */
 export function checkOwnMaterial(m: OwnMaterial, now: number): OwnMaterialProblem[] {
   const problems: OwnMaterialProblem[] = [];
+  // a keyring whose policy key or a service's key is no key text is one no reader takes, whoever signed it
+  const keys = [m.policyPublicKey, ...(typeof m.keyring === "object" && m.keyring !== null ? Object.values(m.keyring) : [])];
+  if (!keys.every(isKeyText)) {
+    problems.push({ subject: "keyring", kind: "MALFORMED_KEY" });
+  }
   const ring: SignedKeyring = { policy: m.policyPublicKey, services: m.keyring, sig: m.keyringSig, notAfter: m.keyringNotAfter };
   if (!Object.hasOwn(m, "keyringNotAfter") || !verifyKeyring(ring, m.policyPublicKey)) {
     problems.push({ subject: "keyring", kind: "DOES_NOT_VERIFY" });
@@ -57,6 +65,8 @@ export function checkOwnMaterial(m: OwnMaterial, now: number): OwnMaterialProble
 /** A problem as an operator reads it, naming the file and the fix. */
 export function describeOwnMaterialProblem(p: OwnMaterialProblem): string {
   switch (p.kind) {
+    case "MALFORMED_KEY":
+      return "the keyring holds a key that is not a key text (<suite>.<base64url>), which no reader takes";
     case "DOES_NOT_VERIFY":
       return `the ${p.subject} is not signed by policyPublicKey`;
     case "EXPIRED":
