@@ -4,7 +4,6 @@
 package policy
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -76,43 +75,54 @@ func rootFromValue(v json.Value) (Root, error) {
 	return Root{RootID: rootID, Root: root, Sig: sig, NotAfter: notAfter}, nil
 }
 
-// RootSigningBytes returns the bytes the policy key signs for a root:
-// "paztport-root\n" || JCS({notAfter, root, rootId}), with root as its base64url text. It refuses a notAfter
-// outside [0, 2^53 - 1], and text that is not valid UTF-8, which nothing signs.
-func RootSigningBytes(rootID, root string, notAfter int64) ([]byte, error) {
-	return signingBytes("root", rootPrefix, notAfter,
+// RootSigningBytes returns the bytes a policy key in the suite called suite signs for a root (wire.md, The
+// signed root):
+//
+//	utf8("paztport-root\n") || utf8(suite) || 0x0A || utf8(JCS({notAfter, root, rootId}))
+//
+// with root as its base64url text. A root names no policy key, so the suite is given: it is the suite of the
+// key that signs, or of the pin the root is checked under. It refuses a notAfter outside [0, 2^53 - 1], and text
+// that is not valid UTF-8, which nothing signs.
+func RootSigningBytes(rootID, root string, notAfter int64, suite string) ([]byte, error) {
+	body, err := rootBody(rootID, root, notAfter)
+	if err != nil {
+		return nil, err
+	}
+	return keys.SignedBytes(rootPrefix, suite, body), nil
+}
+
+// rootBody returns the body of a root's signed bytes: JCS({notAfter, root, rootId}).
+func rootBody(rootID, root string, notAfter int64) ([]byte, error) {
+	return signedBody("root", notAfter,
 		json.Member{Name: "root", Value: json.S(root)},
 		json.Member{Name: "rootId", Value: json.S(rootID)})
 }
 
 // SignRoot signs the tree root, under rootID, with the policy key key, vouching for its routes until
 // notAfter. The caller has already checked that the tree's routes are the ones it currently allows.
-func SignRoot(root []byte, rootID string, notAfter int64, key ed25519.PrivateKey) (Root, error) {
+func SignRoot(root []byte, rootID string, notAfter int64, key keys.Private) (Root, error) {
 	if len(root) != sha256.Size {
 		return Root{}, errors.New("paztport policy: a tree's root is 32 bytes")
 	}
 	text := b64.Encode(root)
-	msg, err := RootSigningBytes(rootID, text, notAfter)
+	body, err := rootBody(rootID, text, notAfter)
 	if err != nil {
 		return Root{}, err
 	}
-	sig, err := sign("root", key, msg)
+	sig, err := sign("root", rootPrefix, key.Public().Text(), key, body)
 	if err != nil {
 		return Root{}, err
 	}
 	return Root{RootID: rootID, Root: text, Sig: sig, NotAfter: notAfter}, nil
 }
 
-// Verifies reports whether the root's signature verifies under pin, the policy key as base64url
-// SubjectPublicKeyInfo. It says nothing about time: see Current. It never panics, and a pin that is not a
-// key is false.
+// Verifies reports whether the root's signature verifies under pin, the policy key's key text, by that key's
+// suite. It says nothing about time: see Current. It never panics. A pin that is not a key text, or that cannot
+// be used (keys.Public.Usable), is false: nothing is accepted under it. The length of Sig is not looked at here:
+// one of the wrong length for the pin's suite does not verify.
 func (r Root) Verifies(pin string) bool {
-	pub, err := keys.ParsePublic(pin)
-	if err != nil {
-		return false
-	}
-	msg, err := RootSigningBytes(r.RootID, r.Root, r.NotAfter)
-	return err == nil && verifies(pub, msg, r.Sig)
+	body, err := rootBody(r.RootID, r.Root, r.NotAfter)
+	return err == nil && verifies(pin, rootPrefix, body, r.Sig)
 }
 
 // Current reports whether the policy owner vouches for the root at now, in milliseconds since the Unix

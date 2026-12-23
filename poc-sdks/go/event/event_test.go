@@ -4,13 +4,14 @@
 package event_test
 
 import (
-	"crypto/ed25519"
 	"math"
 	"sync"
 	"testing"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/event"
-	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
+	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
 )
 
@@ -38,7 +39,7 @@ func (c *clock) read() int64 { return c.now }
 // newResponder returns a responder that takes events from payment alone, and the clock it reads.
 func newResponder(t *testing.T) (*event.Responder, *clock) {
 	t.Helper()
-	_, pub := vectors.VectorKey(t, "payment")
+	_, pub := vectorkey.Vector(t, "payment")
 	c := &clock{now: t0}
 	return event.NewResponder([]policy.Keyring{{"payment": pub}}, []string{"payment"}, c.read), c
 }
@@ -46,7 +47,7 @@ func newResponder(t *testing.T) (*event.Responder, *clock) {
 // body returns ev signed by payment, as the body a responder receives.
 func body(t testing.TB, ev event.Event) []byte {
 	t.Helper()
-	priv, _ := vectors.VectorKey(t, "payment")
+	priv, _ := vectorkey.Vector(t, "payment")
 	wire, err := ev.Wire()
 	if err != nil {
 		t.Fatalf("Wire: %v", err)
@@ -196,7 +197,7 @@ func TestRemembered(t *testing.T) {
 // up.
 func TestAllowListFirst(t *testing.T) {
 	r, _ := newResponder(t)
-	priv, _ := vectors.VectorKey(t, "payment")
+	priv, _ := vectorkey.Vector(t, "payment")
 	wire, err := sample.Wire()
 	if err != nil {
 		t.Fatal(err)
@@ -217,8 +218,8 @@ func TestAllowListFirst(t *testing.T) {
 // TestIDsAcrossSigners offers an event from payment, then the same event signed by search: a responder
 // remembers the ids of every signer together, so the second is refused as repeated.
 func TestIDsAcrossSigners(t *testing.T) {
-	_, paymentPub := vectors.VectorKey(t, "payment")
-	searchPriv, searchPub := vectors.VectorKey(t, "search")
+	_, paymentPub := vectorkey.Vector(t, "payment")
+	searchPriv, searchPub := vectorkey.Vector(t, "search")
 	r := event.NewResponder([]policy.Keyring{{"payment": paymentPub, "search": searchPub}},
 		[]string{"payment", "search"}, func() int64 { return t0 })
 	if _, refusal := r.Accept(body(t, sample)); refusal != "" {
@@ -284,12 +285,13 @@ func TestOneIDFrom64Goroutines(t *testing.T) {
 // keyring it was given and the keyring replaced in the list, still verifies it, so the event is refused
 // only as repeated.
 func TestResponderKeepsItsOwnConfig(t *testing.T) {
-	_, pub := vectors.VectorKey(t, "payment")
-	keyring := policy.Keyring{"payment": append(ed25519.PublicKey(nil), pub...)}
+	_, pub := vectorkey.Vector(t, "payment")
+	_, other := vectorkey.Vector(t, "search")
+	keyring := policy.Keyring{"payment": pub}
 	keyrings := []policy.Keyring{keyring}
 	allowed := []string{"payment"}
 	r := event.NewResponder(keyrings, allowed, func() int64 { return t0 })
-	keyring["payment"][0] ^= 1
+	keyring["payment"] = other
 	allowed[0] = "orders"
 	if _, refusal := r.Accept(body(t, sample)); refusal != "" {
 		t.Fatalf("Accept: %q", refusal)
@@ -305,8 +307,8 @@ func TestResponderKeepsItsOwnConfig(t *testing.T) {
 // the signer under its own name (UNKNOWN_SIGNER), and the signature must verify under one of the keys they
 // give it (BAD_SIGNATURE). A responder with no keyring refuses every signer as unknown.
 func TestResponderKeyrings(t *testing.T) {
-	_, payment := vectors.VectorKey(t, "payment")
-	_, search := vectors.VectorKey(t, "search")
+	_, payment := vectorkey.Vector(t, "payment")
+	_, search := vectorkey.Vector(t, "search")
 	tests := []struct {
 		name     string
 		keyrings []policy.Keyring
@@ -382,10 +384,10 @@ func TestEventWireRefuses(t *testing.T) {
 	}
 }
 
-// TestSignEnvelopeRefuses signs bytes a responder would not read as an event with an id, and signs with a
-// key that is not an Ed25519 private key: each is refused, with no envelope.
+// TestSignEnvelopeRefuses signs bytes a responder would not read as an event with an id, and signs with no
+// key: each is refused, with no envelope.
 func TestSignEnvelopeRefuses(t *testing.T) {
-	priv, _ := vectors.VectorKey(t, "payment")
+	priv, _ := vectorkey.Vector(t, "payment")
 	wire, err := sample.Wire()
 	if err != nil {
 		t.Fatal(err)
@@ -393,7 +395,7 @@ func TestSignEnvelopeRefuses(t *testing.T) {
 	tests := []struct {
 		name string
 		wire []byte
-		key  ed25519.PrivateKey
+		key  keys.Private
 	}{
 		{"not JSON", []byte("not json"), priv},
 		{"an array", []byte("[]"), priv},
@@ -403,7 +405,7 @@ func TestSignEnvelopeRefuses(t *testing.T) {
 			`"suspectInst":"","suspectSvc":"","ts":0}`), priv},
 		{"another member", []byte(`{"audit":false,"eventId":"e","kid":"k","reason":"REPLAY","rid":"",` +
 			`"suspectInst":"","suspectSvc":"","ts":0}`), priv},
-		{"a short key", wire, priv[:32]},
+		{"no key", wire, keys.Private{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -453,5 +455,73 @@ func TestAttributable(t *testing.T) {
 	ev.Reason = "EXTENSION_MISMATCH"
 	if !ev.Attributable() {
 		t.Errorf("EXTENSION_MISMATCH is not attributable")
+	}
+}
+
+// TestTheEventsSuiteLineIsSigned holds check 4 to the suite line of the signed bytes and to keys that cannot be
+// used. Each body is the sample event under payment's name with a sig made by payment's own key, over bytes
+// that differ from the event's own in the suite line alone, or checked under a key that holds payment's bytes
+// and cannot be used; the control, signed over the event's own bytes in the same way, is accepted.
+func TestTheEventsSuiteLineIsSigned(t *testing.T) {
+	_, pub := vectorkey.Vector(t, "payment")
+	wire, err := sample.Wire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := b64.Encode(wire)
+	signedOver := func(msg []byte) []byte {
+		b, err := event.Envelope{Signer: "payment", Payload: payload, Sig: vectorkey.RawSig(t, "payment", msg)}.Wire()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	own := signedOver(event.EnvelopeSigningBytes(payload, keys.Ed25519))
+	accept := func(body []byte, keyrings ...policy.Keyring) event.Refusal {
+		_, refusal := event.NewResponder(keyrings, []string{"payment"}, func() int64 { return t0 }).Accept(body)
+		return refusal
+	}
+	good := policy.Keyring{"payment": pub}
+	if refusal := accept(own, good); refusal != "" {
+		t.Fatalf("the control, signed over the event's own bytes, is refused %s", refusal)
+	}
+	// As an earlier wire version signed: the domain, then the payload, with no suite line.
+	if refusal := accept(signedOver([]byte(event.Domain+payload)), good); refusal != event.BadSignature {
+		t.Errorf("an event signed over the bytes with no suite line: %q, want BAD_SIGNATURE", refusal)
+	}
+	overOther := signedOver(event.EnvelopeSigningBytes(payload, "mldsa44"))
+	if refusal := accept(overOther, good); refusal != event.BadSignature {
+		t.Errorf("an event signed over another suite's line: %q, want BAD_SIGNATURE", refusal)
+	}
+
+	text := pub.Text()
+	for name, unusableText := range map[string]string{
+		"payment's bytes under a suite no SDK builds": vectorkey.Relabel(t, text, "mldsa44"),
+		"ed25519 bytes that are not a key":            text[:len(text)-2] + "g",
+	} {
+		unusable, err := keys.ParsePublic(unusableText)
+		if err != nil || unusable.Usable() {
+			t.Fatalf("%s: the key reads %v and is usable %v", name, err, unusable.Usable())
+		}
+		only := policy.Keyring{"payment": unusable}
+		// The signer is known, so each is BAD_SIGNATURE, never UNKNOWN_SIGNER: the signature over the bytes
+		// naming the key's own suite, and the genuine one over those naming ed25519.
+		if refusal := accept(overOther, only); refusal != event.BadSignature {
+			t.Errorf("%s, signed over the other suite's line: %q, want BAD_SIGNATURE", name, refusal)
+		}
+		if refusal := accept(own, only); refusal != event.BadSignature {
+			t.Errorf("%s, signed as ed25519: %q, want BAD_SIGNATURE", name, refusal)
+		}
+		// With the good key in another keyring the event verifies, in either order.
+		if refusal := accept(own, only, good); refusal != "" {
+			t.Errorf("%s then the good key: refused %q", name, refusal)
+		}
+		if refusal := accept(own, good, only); refusal != "" {
+			t.Errorf("the good key then %s: refused %q", name, refusal)
+		}
+		// A signer in no keyring is unknown, whatever keys other signers hold.
+		if refusal := accept(own, policy.Keyring{"search": unusable}); refusal != event.UnknownSigner {
+			t.Errorf("a signer in no keyring beside %s: %q, want UNKNOWN_SIGNER", name, refusal)
+		}
 	}
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/dumbsly/paztport/poc-sdks/go/influence"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp/wire"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
@@ -224,7 +225,7 @@ func stampCallerCase(
 	cc := c.Get("caller")
 	svc := cc.Get("svc").Str()
 	ts := c.Get("ts").Int()
-	priv, _ := vectors.RulesKey(t, svc)
+	priv, _ := vectorkey.Rules(t, svc)
 	caller := &paztporthttp.Caller{
 		Stamper:    &stamp.Stamper{Svc: svc, Inst: cc.Get("inst").Str(), Key: priv, Now: func() int64 { return ts }},
 		Bundle:     bundleOf(t, c),
@@ -247,7 +248,7 @@ func stampCallerCase(
 	if tables := cc.Get("operations"); tables.Len() > 0 {
 		caller.Operations = map[string]policy.OperationTable{}
 		for _, name := range tables.Strs() {
-			text := vectors.Load(t, "http-v4.json").Get("operations").Get(name).Get("file").Str()
+			text := vectors.Load(t, "http-v5.json").Get("operations").Get(name).Get("file").Str()
 			table, err := policy.ReadOperationTable([]byte(text))
 			if err != nil {
 				t.Fatalf("ReadOperationTable(%s): %v", name, err)

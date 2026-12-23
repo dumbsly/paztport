@@ -12,6 +12,7 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
 	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/offline"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
@@ -31,23 +32,28 @@ const prompt = "refund order 7"
 func ptr[T any](v T) *T { return &v }
 
 // setup is one recorded chain, the offline verifier's Config for it and the record set it is verified in.
-// The fixture is the mesh policy of v4.json: gateway, then orders, calling payment, in a run started with
+// The fixture is the mesh policy of v5.json: gateway, then orders, calling payment, in a run started with
 // prompt, each attaching the empty block and recorded with no blocks token, in a record set that has spent nothing.
 type setup struct {
-	t       testing.TB
-	stamps  []stamp.Stamp                 // nil for no chain
-	pre     []func(i int, s *stamp.Stamp) // before signing, once prev links to the stamp before
-	post    []func(i int, s *stamp.Stamp) // after signing
-	wire    func([]byte) []byte           // on the chain's wire bytes, if set
-	cfg     offline.Config
-	in      offline.Input
-	records *offline.RecordSet
+	t      testing.TB
+	stamps []stamp.Stamp                 // nil for no chain
+	pre    []func(i int, s *stamp.Stamp) // before signing, once prev links to the stamp before
+	post   []func(i int, s *stamp.Stamp) // after signing
+	wire   func([]byte) []byte           // on the chain's wire bytes, if set
+	// committed is the token of the proof the signer of the stamp whose rcv ends the route sent, and so commits
+	// to: the last stamp of a call, the one before it of a response; nil is a signer that sent none. It starts as
+	// the proof recorded with the chain; a test that changes in.Proof alone changes the record, not what was
+	// signed for.
+	committed *string
+	cfg       offline.Config
+	in        offline.Input
+	records   *offline.RecordSet
 }
 
 // mesh returns the fixture's setup, which verifies OK.
 func mesh(t testing.TB) *setup {
 	t.Helper()
-	p := vectors.Load(t, "v4.json").Get("policies").Get("mesh")
+	p := vectors.Load(t, "v5.json").Get("policies").Get("mesh")
 	root, err := b64.Decode(p.Get("root").Str())
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +63,8 @@ func mesh(t testing.TB) *setup {
 		t.Fatal(err)
 	}
 	return &setup{
-		t: t,
+		t:         t,
+		committed: ptr(p.Get("proofTokens").Get("gateway/orders/payment").Str()),
 		stamps: []stamp.Stamp{
 			{Svc: "gateway", Inst: "gw-1", RID: "rid-1", TS: start, Rcv: "orders", Bind: bind},
 			{Svc: "orders", Inst: "ord-1", RID: "rid-1", TS: end, Rcv: "payment", Bind: "bind-1"},
@@ -85,10 +92,38 @@ func mesh(t testing.TB) *setup {
 	}
 }
 
-func pub(t testing.TB, name string) []byte {
+func pub(t testing.TB, name string) keys.Public {
 	t.Helper()
-	_, pub := vectors.VectorKey(t, name)
+	_, pub := vectorkey.Vector(t, name)
 	return pub
+}
+
+// send makes tok the proof the chain's signer sent and the record holds: nil is a signer that sent none.
+func (s *setup) send(tok *string) {
+	s.in.Proof, s.committed = tok, tok
+}
+
+// commitment returns the commitment a stamp holds to the proof whose token is tok: "" for nil.
+func commitment(t testing.TB, tok *string) string {
+	t.Helper()
+	if tok == nil {
+		return ""
+	}
+	p, err := policy.ReadProof(*tok)
+	if err != nil {
+		t.Fatalf("the proof to commit to does not read: %v", err)
+	}
+	c, err := policy.CommitProof(&p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// otherProof returns the token of a valid proof for another route than the fixture's, under another policy.
+func otherProof(t testing.TB) string {
+	t.Helper()
+	return vectors.Load(t, "v5.json").Get("policies").Get("ops").Get("proofTokens").Get("gateway/orders#createOrder").Str()
 }
 
 // edit changes stamp i before it is signed.
@@ -120,14 +155,25 @@ func (s *setup) times(origin, last int64) {
 func (s *setup) token(t testing.TB) string {
 	t.Helper()
 	c := make(stamp.Chain, len(s.stamps))
+	committing := len(s.stamps) - 1
+	if !s.in.ReceiverInRoute {
+		committing--
+	}
 	for i, st := range s.stamps {
 		if i > 0 {
-			st.Prev = c[i-1].Sig
+			prev, err := stamp.PrevOf(c[i-1].Sig)
+			if err != nil {
+				t.Fatalf("PrevOf: %v", err)
+			}
+			st.Prev = prev
+		}
+		if i == committing {
+			st.Proof = commitment(t, s.committed)
 		}
 		for _, f := range s.pre {
 			f(i, &st)
 		}
-		priv, _ := vectors.VectorKey(t, s.stamps[i].Svc)
+		priv, _ := vectorkey.Vector(t, s.stamps[i].Svc)
 		signed, err := stamp.Sign(st, priv)
 		if err != nil {
 			t.Fatalf("Sign: %v", err)
@@ -201,13 +247,23 @@ func bare(t *testing.T, r verify.Result) verify.Result {
 	return r
 }
 
-// named returns the result the spec names for code: the last stamp for OK, and no one otherwise.
+// named returns the result the spec names for code on a recorded call: the last stamp for OK and for an
+// unproven route, and no one otherwise, PROOF_MISMATCH included.
 func named(code reason.Code) verify.Result {
 	r := verify.Result{Reason: code}
-	if code == reason.OK {
+	if code == reason.OK || code == reason.PathNotAllowed {
 		r.SuspectSvc, r.SuspectInst = "orders", "ord-1"
 	}
 	return r
+}
+
+// namedIn returns the result the spec names for code on the chain of s, a call or a response: as named, but
+// that a response's unproven route names no one, its last signer having signed for no proof.
+func namedIn(s *setup, code reason.Code) verify.Result {
+	if code == reason.PathNotAllowed && !s.in.ReceiverInRoute {
+		return verify.Result{Reason: code}
+	}
+	return named(code)
 }
 
 // A fault breaks one check of the offline order.
@@ -229,7 +285,10 @@ var faults = []fault{
 		s.in.Chain = ptr("")
 	}},
 	{"a stamp of version 3", reason.ChainMissing, func(s *setup) {
-		s.wire = func(b []byte) []byte { return bytes.Replace(b, []byte(`"v":4`), []byte(`"v":3`), 1) }
+		s.wire = func(b []byte) []byte { return bytes.Replace(b, []byte(`"v":5`), []byte(`"v":3`), 1) }
+	}},
+	{"a stamp of version 4", reason.ChainMissing, func(s *setup) {
+		s.wire = func(b []byte) []byte { return bytes.Replace(b, []byte(`"v":5`), []byte(`"v":4`), 1) }
 	}},
 	{"an origin not allowed", reason.BadOrigin, func(s *setup) { s.cfg.AllowedOrigins = []string{"orders"} }},
 	{"a bad signature", reason.BadSignature, func(s *setup) { s.tamper(1, func(st *stamp.Stamp) { st.Inst = "ord-2" }) }},
@@ -266,6 +325,10 @@ var faults = []fault{
 	}},
 	{"another binding", reason.BindingMismatch, func(s *setup) { s.in.ExpectedBind = ptr("bind-0") }},
 	{"no expected binding", reason.BindingMismatch, func(s *setup) { s.in.ExpectedBind = nil }},
+	{"recorded with no proof, its stamp committing to one", reason.ProofMismatch, func(s *setup) { s.in.Proof = nil }},
+	{"recorded with another route's proof", reason.ProofMismatch, func(s *setup) { s.in.Proof = ptr(otherProof(s.t)) }},
+	{"recorded with a proof, its stamp committing to none", reason.ProofMismatch, func(s *setup) { s.committed = nil }},
+	{"recorded with a proof that does not read", reason.ProofMismatch, func(s *setup) { s.in.Proof = ptr("e30") }},
 	{"an empty blocks token", reason.ExtensionMismatch, func(s *setup) { s.in.Blocks = ptr("") }},
 	{"a name not allowed", reason.ExtensionNotAllowed, func(s *setup) {
 		s.attach(s.t, stamp.EmptyBlock, block(s.t, map[string][]string{"other": {}}))
@@ -275,7 +338,13 @@ var faults = []fault{
 	{"a key spent in the record set", reason.Replay, func(s *setup) {
 		s.records = offline.NewRecordSet("rid-1|orders|req")
 	}},
-	{"no proof", reason.PathNotAllowed, func(s *setup) { s.in.Proof = nil }},
+	{"no proof, and none committed to", reason.PathNotAllowed, func(s *setup) { s.send(nil) }},
+	{"another route's proof, as its signer committed to it", reason.PathNotAllowed, func(s *setup) {
+		s.send(ptr(otherProof(s.t)))
+	}},
+	{"a proof that does not read, beside a stamp that commits to none", reason.PathNotAllowed, func(s *setup) {
+		s.in.Proof, s.committed = ptr("e30"), nil
+	}},
 	{"a route the proof does not prove", reason.PathNotAllowed, func(s *setup) { s.in.ReceiverInRoute = false }},
 	{"a proof for another tree", reason.PathNotAllowed, func(s *setup) { s.cfg.Roots[0].RootID = "v0" }},
 }
@@ -287,14 +356,14 @@ func TestOK(t *testing.T) {
 	}
 }
 
-// TestEachCheck breaks each check alone, and expects its code and the spec's naming: only OK and
+// TestEachCheck breaks each check alone, and expects its code and the spec's naming: only OK and a call's
 // PATH_NOT_ALLOWED name the last stamp.
 func TestEachCheck(t *testing.T) {
 	for _, f := range faults {
 		t.Run(f.name, func(t *testing.T) {
 			s := mesh(t)
 			f.make(s)
-			if got, want := s.run(t), named(f.code); got != want {
+			if got, want := s.run(t), namedIn(s, f.code); got != want {
 				t.Fatalf("Verify = %+v, want %+v", got, want)
 			}
 		})
@@ -328,13 +397,19 @@ func TestOrder(t *testing.T) {
 		{"another recorded time", "another prompt"},
 		{"another prompt", "another binding"},
 		{"no prompt", "an empty blocks token"},
+		{"another prompt", "recorded with no proof, its stamp committing to one"},
+		{"another binding", "recorded with no proof, its stamp committing to one"},
 		{"another binding", "an empty blocks token"},
 		{"another binding", "a name not allowed"},
+		{"recorded with no proof, its stamp committing to one", "an empty blocks token"},
+		{"recorded with another route's proof", "a name not allowed"},
+		{"recorded with no proof, its stamp committing to one", "no nonce key"},
+		{"recorded with a proof, its stamp committing to none", "a key spent in the record set"},
 		{"an empty blocks token", "no nonce key"},
 		{"an empty blocks token", "a key spent in the record set"},
 		{"a name not allowed", "no nonce key"},
 		{"a name not allowed", "a key spent in the record set"},
-		{"no nonce key", "no proof"},
+		{"no nonce key", "no proof, and none committed to"},
 		{"a key spent in the record set", "a proof for another tree"},
 	}
 	for _, p := range pairs {
@@ -346,7 +421,7 @@ func TestOrder(t *testing.T) {
 			s := mesh(t)
 			second.make(s)
 			first.make(s)
-			if got, want := s.run(t), named(first.code); got != want {
+			if got, want := s.run(t), namedIn(s, first.code); got != want {
 				t.Fatalf("Verify = %+v, want %+v", got, want)
 			}
 		})
@@ -513,23 +588,23 @@ func TestSpending(t *testing.T) {
 	}
 }
 
-// handshake returns v4.json's recordedHandshake case name: its request's and reply's bytes, its pin and
+// handshake returns v5.json's recordedHandshake case name: its request's and reply's bytes, its pin and
 // its configured entry.
 func handshake(t *testing.T, name string) (request, reply []byte, pin, entry string) {
 	t.Helper()
-	v4 := vectors.Load(t, "v4.json")
+	v5 := vectors.Load(t, "v5.json")
 	found := false
-	v4.Get("recordedHandshake").Each(func(n string, c vectors.Node) {
+	v5.Get("recordedHandshake").Each(func(n string, c vectors.Node) {
 		if n != name {
 			return
 		}
 		c = c.With(t)
 		request, reply = decode(t, c.Get("requestToken").Str()), decode(t, c.Get("replyToken").Str())
-		pin = v4.Get("keys").Get(c.Get("pin").Str()).Get("pub").Str()
+		pin = v5.Get("keys").Get(c.Get("pin").Str()).Get("pub").Str()
 		entry, found = c.Get("serverEntry").Str(), true
 	})
 	if !found {
-		t.Fatalf("v4.json has no recordedHandshake case %q", name)
+		t.Fatalf("v5.json has no recordedHandshake case %q", name)
 	}
 	return request, reply, pin, entry
 }
@@ -644,7 +719,7 @@ func TestSess(t *testing.T) {
 }
 
 // TestResponseNotAfter checks that the response window counts only once the server's signatures over it
-// verify: a reply edited in the record and not signed again gives none, as do v4.json's replies with no
+// verify: a reply edited in the record and not signed again gives none, as do v5.json's replies with no
 // server root and with one another key signed; the keyring's window counts only in the entry-key form.
 func TestResponseNotAfter(t *testing.T) {
 	request, reply, pin, entry := handshake(t, "server keyring's notAfter")
@@ -721,7 +796,7 @@ func TestCall(t *testing.T) {
 		}, named(reason.BadSignature)},
 		{"a call on no allowed route past the limit", func(c *setup) {
 			c.times(certNotAfter-1000, certNotAfter+1)
-			c.in.Proof = nil
+			c.send(nil)
 		}, named(reason.PathNotAllowed)},
 	}
 	for _, tt := range tests {
@@ -1012,8 +1087,8 @@ func TestCallConfigHoldsTheClientsKeyringAndRootAndTheRepliesSession(t *testing.
 		if err != nil {
 			t.Fatalf("the request's key for %s: %v", svc, err)
 		}
-		if got, ok := k.Keys[svc]; !ok || !got.Equal(want) {
-			t.Errorf("the keyring holds %x for %s, want the request's %x", got, svc, want)
+		if got, ok := k.Keys[svc]; !ok || got != want {
+			t.Errorf("the keyring does not hold the request's key for %s", svc)
 		}
 	}
 	root, err := req.ClientRoot.Bytes()

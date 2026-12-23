@@ -5,7 +5,6 @@ package event_test
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +13,7 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
 	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
 )
@@ -25,8 +25,9 @@ var refusals = []event.Refusal{
 }
 
 // TestEnvelopeVectors replays events.json's envelope cases: the event writes to exactly eventJson, and
-// signing it as the case's signer gives its payload, its signing bytes (the domain prefix and the payload's
-// text) and its sig, since Ed25519 is deterministic. The envelope's body is the one a responder accepts.
+// signing it as the case's signer gives its payload, its signing bytes (the domain prefix, the line of the
+// signer's suite and the payload's text) and its sig, since Ed25519 is deterministic. The envelope's body is the
+// one a responder accepts.
 func TestEnvelopeVectors(t *testing.T) {
 	cases := vectors.Load(t, "events.json").Get("envelope")
 	if cases.Len() != 3 {
@@ -36,7 +37,7 @@ func TestEnvelopeVectors(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
 			signer := c.Get("signer").Str()
-			priv, pub := vectors.VectorKey(t, signer)
+			priv, pub := vectorkey.Vector(t, signer)
 			ev := eventOf(c.Get("event"))
 			wire, err := ev.Wire()
 			if err != nil || string(wire) != c.Get("eventJson").Str() {
@@ -55,10 +56,10 @@ func TestEnvelopeVectors(t *testing.T) {
 			if err != nil {
 				t.Fatalf("signingBytes: %v", err)
 			}
-			if got := event.EnvelopeSigningBytes(payload); !bytes.Equal(got, signing) {
+			if got := event.EnvelopeSigningBytes(payload, pub.Suite()); !bytes.Equal(got, signing) {
 				t.Fatalf("EnvelopeSigningBytes = %q, want %q", got, signing)
 			}
-			if string(signing) != "paztport-event\n"+payload || event.Domain != "paztport-event\n" {
+			if string(signing) != "paztport-event\ned25519\n"+payload || event.Domain != "paztport-event\n" {
 				t.Fatalf("the signing bytes are %q under the domain %q", signing, event.Domain)
 			}
 
@@ -79,8 +80,8 @@ func TestEnvelopeVectors(t *testing.T) {
 // the event's suspect.
 func TestAttributableVectors(t *testing.T) {
 	cases := vectors.Load(t, "events.json").Get("attributable")
-	if cases.Len() != 30 {
-		t.Fatalf("attributable has %d cases, want 30", cases.Len())
+	if cases.Len() != 32 {
+		t.Fatalf("attributable has %d cases, want 32", cases.Len())
 	}
 	seen := map[bool]int{}
 	cases.Each(func(name string, c vectors.Node) {
@@ -93,8 +94,8 @@ func TestAttributableVectors(t *testing.T) {
 			}
 		})
 	})
-	if seen[true] != 13 {
-		t.Errorf("%d cases are attributable; want the 13 of the allow-list", seen[true])
+	if seen[true] != 14 {
+		t.Errorf("%d cases are attributable; want the 14 of the allow-list, PROOF_MISMATCH among them", seen[true])
 	}
 }
 
@@ -105,8 +106,8 @@ func TestAttributableVectors(t *testing.T) {
 func TestVerifyVectors(t *testing.T) {
 	file := vectors.Load(t, "events.json")
 	cases := file.Get("verify")
-	if cases.Len() != 81 {
-		t.Fatalf("verify has %d cases, want 81", cases.Len())
+	if cases.Len() != 88 {
+		t.Fatalf("verify has %d cases, want 88", cases.Len())
 	}
 	seen := map[event.Refusal]int{}
 	cases.Each(func(name string, c vectors.Node) {
@@ -244,8 +245,9 @@ func responderConfig(t testing.TB, n vectors.Node) (policy.Keyring, []string) {
 	return keyring, allowed
 }
 
-// publicKey returns the public key n holds as text.
-func publicKey(t testing.TB, n vectors.Node) ed25519.PublicKey {
+// publicKey returns the public key n holds as its key text, whether or not the SDK can use it: two entries of
+// the file's keys, payment-mldsa44 and payment-short, are key texts that verify nothing.
+func publicKey(t testing.TB, n vectors.Node) keys.Public {
 	t.Helper()
 	key, err := keys.ParsePublic(n.Str())
 	if err != nil {

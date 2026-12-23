@@ -5,7 +5,7 @@ package boundary_test
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"reflect"
@@ -19,6 +19,7 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/handover"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
 	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp/boundary"
@@ -174,10 +175,10 @@ func egressCase(t *testing.T, c vectors.Node) (*boundary.Egress, paztporthttp.Ac
 func egressConfig(t testing.TB, g vectors.Node, now func() int64) boundary.Config {
 	t.Helper()
 	svc := g.Get("svc").Str()
-	priv, _ := vectors.RulesKey(t, svc)
+	priv, _ := vectorkey.Rules(t, svc)
 	m := vectors.RulesMaterial(t, g.Get("material").Str())
-	_, policyPub := vectors.RulesKey(t, m.PolicyKey)
-	_, partnerPub := vectors.RulesKey(t, g.Get("partnerPolicyKey").Str())
+	_, policyPub := vectorkey.Rules(t, m.PolicyKey)
+	_, partnerPub := vectorkey.Rules(t, g.Get("partnerPolicyKey").Str())
 	key, err := b64.Decode(g.Get("boundaryKey").Str())
 	if err != nil {
 		t.Fatalf("boundaryKey: %v", err)
@@ -194,9 +195,9 @@ func egressConfig(t testing.TB, g vectors.Node, now func() int64) boundary.Confi
 		Bundle:           bundleOf(t, g.Get("material").Str(), svc),
 		Root:             rootOf(t, m),
 		Keyring:          keyringOf(t, m),
-		PolicyKey:        keys.EncodePublic(policyPub),
+		PolicyKey:        policyPub.Text(),
 		Partner:          g.Get("partner").Str(),
-		PartnerPolicyKey: keys.EncodePublic(partnerPub),
+		PartnerPolicyKey: partnerPub.Text(),
 		BoundaryKey:      key,
 		IdleMs:           g.Get("sessionIdleMs").Int(),
 		Now:              now,
@@ -213,7 +214,7 @@ func acceptInbound(t testing.TB, in vectors.Node, ext verify.Extensions) paztpor
 	svc := s.Get("svc").Str()
 	origin := s.Get("origin").Bool()
 	now := in.Get("now").Int()
-	priv, _ := vectors.RulesKey(t, svc)
+	priv, _ := vectorkey.Rules(t, svc)
 	r := &paztporthttp.Receiver{
 		Name: svc, Origin: origin,
 		Stamper: &stamp.Stamper{
@@ -224,9 +225,9 @@ func acceptInbound(t testing.TB, in vectors.Node, ext verify.Extensions) paztpor
 	}
 	if s.Get("verifier").Bool() {
 		m := vectors.RulesMaterial(t, in.Get("material").Str())
-		_, pub := vectors.RulesKey(t, m.PolicyKey)
+		_, pub := vectorkey.Rules(t, m.PolicyKey)
 		kfs, roots := []policy.KeyringFile{keyringOf(t, m)}, []policy.Root{rootOf(t, m)}
-		cfg, err := verify.Pinned(kfs, roots, keys.EncodePublic(pub), verify.Config{
+		cfg, err := verify.Pinned(kfs, roots, pub.Text(), verify.Config{
 			AllowedOrigins: in.Get("allowedOrigins").Strs(),
 			Nonces:         verify.NewMemoryNonceCache(in.Get("nonceTtlMs").Int()),
 			Now:            func() int64 { return now },
@@ -302,8 +303,8 @@ type scriptedPartner struct {
 	keyring    policy.KeyringFile
 	cert       policy.ReplyCert
 	policyKey  string
-	entryKey   ed25519.PrivateKey
-	stranger   ed25519.PrivateKey
+	entryKey   keys.Private
+	stranger   keys.Private
 	strangerPK string
 	clientPin  string
 	// egressKeys are the egress material's service keys, under which each received stamp must verify.
@@ -340,11 +341,11 @@ func newScriptedPartner(t testing.TB, egressMaterial string, now int64, handshak
 	if err != nil {
 		t.Fatalf("ParseReplyCertFile: %v", err)
 	}
-	_, pspPub := vectors.RulesKey(t, psp.PolicyKey)
-	entryKey, _ := vectors.RulesKey(t, psp.Entry)
-	stranger, strangerPub := vectors.RulesKey(t, "stranger-policy")
+	_, pspPub := vectorkey.Rules(t, psp.PolicyKey)
+	entryKey, _ := vectorkey.Rules(t, psp.Entry)
+	stranger, strangerPub := vectorkey.Rules(t, "stranger-policy")
 	egress := vectors.RulesMaterial(t, egressMaterial)
-	_, clientPub := vectors.RulesKey(t, egress.PolicyKey)
+	_, clientPub := vectorkey.Rules(t, egress.PolicyKey)
 	p := &scriptedPartner{
 		handshakes:  handshakes,
 		replacement: replacement,
@@ -353,11 +354,11 @@ func newScriptedPartner(t testing.TB, egressMaterial string, now int64, handshak
 		root:        rootOf(t, psp),
 		keyring:     keyringOf(t, psp),
 		cert:        cert,
-		policyKey:   keys.EncodePublic(pspPub),
+		policyKey:   pspPub.Text(),
 		entryKey:    entryKey,
 		stranger:    stranger,
-		strangerPK:  keys.EncodePublic(strangerPub),
-		clientPin:   keys.EncodePublic(clientPub),
+		strangerPK:  strangerPub.Text(),
+		clientPin:   clientPub.Text(),
 		egressKeys:  keyringOf(t, egress).Services,
 	}
 	return p
@@ -501,12 +502,30 @@ func (p *scriptedPartner) render(t testing.TB) []string {
 			stamps = renderStamps(chain)
 		}
 		proof := "null"
+		// What the boundary stamp must hold: the commitment to the proof the call carries, the hash of the
+		// bytes the X-Path-Proof header decodes to, computed here and not by the SDK; "" for a call sent with
+		// no proof.
+		commitment := ""
 		if tok, ok := h[wire.Proof]; ok {
 			pr, err := policy.ReadProof(tok)
 			if err != nil {
 				t.Fatalf("a call's proof does not read: %v", err)
 			}
 			proof = renderProof(pr)
+			sent, err := b64.Decode(tok)
+			if err != nil {
+				t.Fatalf("a call's proof header is not base64url: %v", err)
+			}
+			sum := sha256.Sum256(sent)
+			commitment = b64.Encode(sum[:])
+		}
+		if tok, ok := h[wire.Chain]; ok {
+			chain, _ := stamp.ReadChain(tok)
+			if len(chain) != 1 || chain[0].Proof != commitment {
+				t.Errorf("a boundary stamp does not commit to the proof its call carries")
+			}
+		} else if _, ok := h[wire.Proof]; ok {
+			t.Errorf("a call carries a proof and no stamp to commit to it")
 		}
 		blocks := "null"
 		if tok, ok := h[wire.Extensions]; ok {
@@ -562,15 +581,7 @@ func (p *scriptedPartner) signedBySvc(s stamp.Stamp) bool {
 		return false
 	}
 	pub, err := keys.ParsePublic(text)
-	if err != nil {
-		return false
-	}
-	msg, err := s.SigningBytes()
-	if err != nil {
-		return false
-	}
-	sig, err := b64.Decode(s.Sig)
-	return err == nil && keys.Verify(pub, msg, sig)
+	return err == nil && s.VerifiesUnder(pub)
 }
 
 // expectedReceived writes one of a case's expected received steps as render writes them.
@@ -596,14 +607,15 @@ func expectedReceived(t testing.TB, r vectors.Node) string {
 			}
 			chain[i] = stamp.Stamp{
 				Svc: s.Get("svc").Str(), Inst: s.Get("inst").Str(), RID: s.Get("rid").Str(), TS: s.Get("ts").Int(),
-				Rcv: s.Get("rcv").Str(), Bind: s.Get("bind").Str(), Ext: s.Get("ext").Str(), Prev: s.Get("prev").Str(),
+				Rcv: s.Get("rcv").Str(), Bind: s.Get("bind").Str(), Ext: s.Get("ext").Str(), Proof: s.Get("proof").Str(),
+				Prev: s.Get("prev").Str(),
 			}
 		}
 		return renderStamps(chain)
 	})
 	proof := nullOr(c.Get("proof"), func(n vectors.Node) string {
-		pr := policy.Proof{LeafSalt: unb64(t, n.Get("leafSalt")), Dirs: n.Get("dirs").Str(), RootID: n.Get("rootId").Str()}
-		n.Get("siblings").Each(func(_ string, s vectors.Node) { pr.Siblings = append(pr.Siblings, unb64(t, s)) })
+		pr := policy.Proof{LeafSalt: n.Get("leafSalt").Str(), Dirs: n.Get("dirs").Str(), RootID: n.Get("rootId").Str()}
+		n.Get("siblings").Each(func(_ string, s vectors.Node) { pr.Siblings = append(pr.Siblings, s.Str()) })
 		return renderProof(pr)
 	})
 	blocks := nullOr(c.Get("blocks"), func(n vectors.Node) string {
@@ -659,11 +671,7 @@ func renderStamps(c stamp.Chain) string {
 
 // renderProof writes a proof.
 func renderProof(p policy.Proof) string {
-	var sib []string
-	for _, s := range p.Siblings {
-		sib = append(sib, b64.Encode(s))
-	}
-	return fmt.Sprintf("{leafSalt:%s siblings:%v dirs:%s rootId:%s}", b64.Encode(p.LeafSalt), sib, p.Dirs, p.RootID)
+	return fmt.Sprintf("{leafSalt:%s siblings:%v dirs:%s rootId:%s}", p.LeafSalt, p.Siblings, p.Dirs, p.RootID)
 }
 
 // bundleOf returns svc's proof bundle: every route proof material holds, read by the SDK's own bundle

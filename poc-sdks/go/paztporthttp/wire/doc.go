@@ -1,7 +1,7 @@
 // Copyright 2026 The Paztport Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Package wire is how version 4 travels over HTTP (wire.md, HTTP): the headers a request and a response carry,
+// Package wire is how version 5 travels over HTTP (wire.md, HTTP): the headers a request and a response carry,
 // the request's binding, a response's result hash, the nonce keys, and the caller's check of a response. It
 // sends nothing and uses no HTTP library: every function takes the strings and bytes a transport already has,
 // so it serves a net/http handler, a gateway's external processor or a test alike.

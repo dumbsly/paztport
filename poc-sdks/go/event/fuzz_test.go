@@ -14,6 +14,7 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/exact"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
 	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
 )
@@ -66,11 +67,11 @@ func FuzzAcceptSigned(f *testing.F) {
 			}
 		}
 	})
-	priv, pub := vectors.VectorKey(f, "payment")
+	priv, pub := vectorkey.Vector(f, "payment")
 	keyring := policy.Keyring{"payment": pub}
 	f.Fuzz(func(t *testing.T, payload []byte, now1, now2 int64) {
 		text := b64.Encode(payload)
-		sig, err := keys.Sign(priv, event.EnvelopeSigningBytes(text))
+		sig, err := keys.Sign(priv, event.Domain, []byte(text))
 		if err != nil {
 			t.Fatal(err)
 		}

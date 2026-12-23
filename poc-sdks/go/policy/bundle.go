@@ -26,7 +26,10 @@ var bundleMembers = []string{"proofs", "rootId", "service"}
 
 // ParseProofBundleFile reads a proof bundle file: an object of exactly the strings service and rootId and
 // proofs, an object each of whose names is a route of at least two route nodes and each of whose values is
-// a proof, as ParseProof reads one.
+// a proof. A bundle's proofs are held to the proof checks that need no root, steps 1 and 3 (wire.md, Proof
+// bundles and who holds what): each reads as ParseProof reads one, and its leafSalt is canonical base64url of
+// 16 bytes and each sibling of 32. A proof with such a fault, received with a request, reads and proves nothing;
+// in a bundle it is a file its owner should not send from, so the reader refuses the bundle.
 func ParseProofBundleFile(b []byte) (ProofBundle, error) {
 	return parseFile(b, "proof bundle", bundleFromValue)
 }
@@ -59,6 +62,9 @@ func bundleFromValue(v json.Value) (ProofBundle, error) {
 			return ProofBundle{}, errors.New(`the member "proofs" names a proof by something that is not a route`)
 		}
 		p, err := proofFromValue(m.Value)
+		if err == nil {
+			_, _, err = p.sizes()
+		}
 		if err != nil {
 			return ProofBundle{}, fmt.Errorf(`the member "proofs" holds a malformed proof: %w`, err)
 		}

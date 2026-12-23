@@ -24,8 +24,8 @@ const (
 
 // TestNoJSONLibrary reads the imports of every non-test file in the module. The SDK reads and writes JSON
 // with its own strict reader and canonical writer, so only the test harness that walks the vector files may
-// import encoding/json, and only tests may import the harness. The SDK sends nothing and logs nothing: the
-// code that embeds it does both.
+// import encoding/json, and only tests, and the harness's own packages, may import the harness. The SDK sends
+// nothing and logs nothing: the code that embeds it does both.
 func TestNoJSONLibrary(t *testing.T) {
 	harnessReadsJSON := false
 	eachImport(t, func(rel, pkg, imp string) {
@@ -105,6 +105,8 @@ func TestRefused(t *testing.T) {
 		{module + "/keys", harness, true},
 		{module + "/paztporthttp", harness + "/handover", true},
 		{harness, "encoding/json", false},
+		{harness + "/vectorkey", harness, false},
+		{harness + "/vectorkey", "encoding/json", true},
 		{module + "/keys", "crypto/ed25519", false},
 		{module + "/keys", "network", false},
 		{module + "/keys", "logic", false},
@@ -121,7 +123,7 @@ func refused(pkg, imp string) string {
 	switch {
 	case within(imp, "encoding/json") && pkg != harness:
 		return "the SDK reads and writes JSON with its own reader and writer"
-	case within(imp, harness):
+	case within(imp, harness) && !within(pkg, harness):
 		return "the vector harness is for tests only"
 	case within(imp, "net"):
 		return "the SDK does no network I/O; the code that embeds it sends the bytes"

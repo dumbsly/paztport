@@ -18,6 +18,7 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/influence"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
 	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp/wire"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
@@ -47,7 +48,7 @@ func pspConfig(t *testing.T, now *int64, maxPerPeer int, idleMs int64) SessionsC
 	if err != nil {
 		t.Fatalf("ParseReplyCertFile: %v", err)
 	}
-	entryKey, _ := vectors.RulesKey(t, m.Entry)
+	entryKey, _ := vectorkey.Rules(t, m.Entry)
 	return SessionsConfig{
 		Root:           root,
 		Keyring:        kf,
@@ -69,8 +70,8 @@ func pspConfig(t *testing.T, now *int64, maxPerPeer int, idleMs int64) SessionsC
 
 func policyPin(t *testing.T, name string) string {
 	t.Helper()
-	_, pub := vectors.RulesKey(t, name)
-	return keys.EncodePublic(pub)
+	_, pub := vectorkey.Rules(t, name)
+	return pub.Text()
 }
 
 func newSessions(t *testing.T, cfg SessionsConfig) *Sessions {
@@ -160,8 +161,7 @@ func TestNewSessionsRefusesAnUnusableConfig(t *testing.T) {
 		}},
 		{"no clock", "Now", func(c *SessionsConfig) { c.Now = nil }},
 		{"no entry service", "Entry", func(c *SessionsConfig) { c.Entry = "" }},
-		{"no entry key", "EntryKey", func(c *SessionsConfig) { c.EntryKey = nil }},
-		{"an entry key that is only a seed", "EntryKey", func(c *SessionsConfig) { c.EntryKey = c.EntryKey.Seed() }},
+		{"no entry key", "EntryKey", func(c *SessionsConfig) { c.EntryKey = keys.Private{} }},
 		{"a call window of 0", "CallMaxAgeMs", func(c *SessionsConfig) { c.CallMaxAgeMs = 0 }},
 		{"a negative call window", "CallMaxAgeMs", func(c *SessionsConfig) { c.CallMaxAgeMs = -1 }},
 		{"a run window of 0", "RunMaxAgeMs", func(c *SessionsConfig) { c.RunMaxAgeMs = 0 }},
@@ -201,7 +201,7 @@ func TestSessionsKeepTheirOwnCopy(t *testing.T) {
 	cfg.Pinned[0] = policyPin(t, "stranger-policy")
 	cfg.UnsafeDisabled[0] = "GET /changed"
 	cfg.ClientOrigins[0] = "orders"
-	clear(cfg.EntryKey)
+	cfg.EntryKey = keys.Private{}
 	clear(cfg.Keyring.Services)
 	shop := vectors.RulesHandshakeBody(t, "shop")
 	req, err := session.ParseRequest(shop)
@@ -295,6 +295,21 @@ func TestSessionsHoldTheCapUnderConcurrentHandshakes(t *testing.T) {
 	}
 }
 
+// ruleHandshakeBody returns the body the first handshake of the rules' handshakeErrors case called name posts.
+func ruleHandshakeBody(t *testing.T, name string) []byte {
+	t.Helper()
+	var body []byte
+	vectors.Rules(t).Get("handshakeErrors").Each(func(n string, c vectors.Node) {
+		if n == name {
+			body = c.Get("steps").Index(0).Get("handshake").Get("body").With(t).Hex()
+		}
+	})
+	if body == nil {
+		t.Fatalf("the rules have no handshakeErrors case %q with a body", name)
+	}
+	return body
+}
+
 // requestOfLength returns the canonical bytes of shop's handshake request with a service added to its
 // keyring, so that they are exactly n bytes long, n at most one past the wire limit. The writer refuses
 // bytes over the limit, so the last is added by hand. The keyring's signature no longer covers the
@@ -309,20 +324,31 @@ func requestOfLength(t *testing.T, n int) []byte {
 	if err != nil {
 		t.Fatalf("ParseRequest: %v", err)
 	}
+	// The added value is a key text, as every keyring value must be, in a made-up suite: "zz." then base64url
+	// of zero bytes, whose text is all "A". Base64url has no text one character longer than a multiple of four,
+	// so where the padding would be such a length the service's name takes one character more.
+	const stem = "zz."
 	req.ClientKeyring = maps.Clone(req.ClientKeyring)
-	req.ClientKeyring["zz"] = ""
+	name := "zz"
+	req.ClientKeyring[name] = stem + "AA"
 	b, err := req.Wire()
 	if err != nil {
 		t.Fatalf("Wire: %v", err)
 	}
-	req.ClientKeyring["zz"] = strings.Repeat("A", min(n, limit)-len(b))
+	pad := 2 + min(n, limit) - len(b)
+	if pad%4 == 1 {
+		delete(req.ClientKeyring, name)
+		name, pad = "zzz", pad-1
+	}
+	req.ClientKeyring[name] = stem + strings.Repeat("A", pad)
 	if b, err = req.Wire(); err != nil {
 		t.Fatalf("Wire: %v", err)
 	}
 	if n > limit {
-		pad := []byte(`"zz":"`)
-		i := bytes.Index(b, pad) + len(pad)
-		b = slices.Concat(b[:i], []byte("A"), b[i:])
+		// One byte past the limit, which the writer refuses: the service's name gains a character by hand.
+		mark := []byte(`"` + name + `":"`)
+		i := bytes.Index(b, mark) + 1
+		b = slices.Concat(b[:i], []byte("z"), b[i:])
 	}
 	if len(b) != n {
 		t.Fatalf("the padded request is %d bytes, want %d", len(b), n)
@@ -387,9 +413,10 @@ func TestHandshakeFromAnUnpinnedClientIsUnsafe(t *testing.T) {
 	}
 }
 
-// TestHandshakeWithMaterialPinnedRefusesOpensAnUnsafeSession: a client keyring that Status attests but
-// verify.Pinned refuses, here one holding a key that is not an Ed25519 key, opens an unsafe session with
-// the disabled list, never an error, and its calls are served unsafe.
+// TestHandshakeWithMaterialPinnedRefusesOpensAnUnsafeSession: client material that Status attests but
+// verify.Pinned refuses, here a root the client policy key signed whose root text is not base64url, so that no
+// route could be proved against it, opens an unsafe session with the disabled list, never an error, and its
+// calls are served unsafe.
 func TestHandshakeWithMaterialPinnedRefusesOpensAnUnsafeSession(t *testing.T) {
 	now := int64(vectorNow)
 	cfg := pspConfig(t, &now, 16, 60000)
@@ -399,12 +426,19 @@ func TestHandshakeWithMaterialPinnedRefusesOpensAnUnsafeSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseRootFile: %v", err)
 	}
-	policyKey, _ := vectors.RulesKey(t, "shop-policy")
-	pin := policyPin(t, "shop-policy")
-	kf, err := policy.SignKeyring(map[string]string{"payment": "not-a-key"}, pin, root.NotAfter, policyKey)
+	kf, err := policy.ParseKeyringFile(shop.Keyring)
 	if err != nil {
-		t.Fatalf("SignKeyring: %v", err)
+		t.Fatalf("ParseKeyringFile: %v", err)
 	}
+	pin := policyPin(t, "shop-policy")
+	// The SDK's signer takes a root's bytes, so a root whose text is no bytes is signed here, over its own
+	// signed bytes.
+	root.Root = "not base64url"
+	msg, err := policy.RootSigningBytes(root.RootID, root.Root, root.NotAfter, keys.Ed25519)
+	if err != nil {
+		t.Fatalf("RootSigningBytes: %v", err)
+	}
+	root.Sig = vectorkey.RawSig(t, "shop-policy", msg)
 	req := session.NewRequest(&root, pin, kf, session.NewNonce())
 	if got := session.Status(req, &cfg.Root, cfg.Keyring, cfg.PolicyKey, cfg.Pinned, now); got != session.StatusAttested {
 		t.Fatalf("Status = %s; the case needs material Status attests", got)
@@ -460,7 +494,12 @@ func TestFailedHandshakesChangeNoSession(t *testing.T) {
 		{"over the limit", requestOfLength(t, 262145), peer, "INVALID_PARAMS"},
 		{"not a request", []byte("[]"), peer, "INVALID_PARAMS"},
 		{"a short nonce", vectors.RulesHandshakeBody(t, "short-nonce"), peer, "NO_SESSION"},
-		{"a short root signature", vectors.RulesHandshakeBody(t, "short-root-sig"), peer, "NO_SESSION"},
+		{"a root sig that is not canonical base64url", ruleHandshakeBody(t,
+			"a client root sig that is not canonical base64url"), peer, "NO_SESSION"},
+		{"a clientPolicyKey with no suite", ruleHandshakeBody(t, "a clientPolicyKey that is a malformed key text"),
+			peer, "INVALID_PARAMS"},
+		{"a clientKeyring value with no suite", ruleHandshakeBody(t,
+			"a clientKeyring value that is a malformed key text"), peer, "INVALID_PARAMS"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := s.ServeHandshake(tc.body, tc.peer)
@@ -587,9 +626,22 @@ func boundaryCallCarrying(t *testing.T, id string, ts int64, block stamp.Block, 
 	if err != nil {
 		t.Fatalf("Bind: %v", err)
 	}
-	key, _ := vectors.RulesKey(t, "payment")
+	key, _ := vectorkey.Rules(t, "payment")
+	// The stamp commits to the proof the call carries: shop's proof of payment/psp where it is sent, and none
+	// where the call goes with no proof.
+	var commitment string
+	if sent {
+		p, err := policy.ReadProof(shopProof(t, "payment/psp"))
+		if err != nil {
+			t.Fatalf("ReadProof: %v", err)
+		}
+		if commitment, err = policy.CommitProof(&p); err != nil {
+			t.Fatalf("CommitProof: %v", err)
+		}
+	}
 	st, err := stamp.Sign(stamp.Stamp{
 		Svc: "payment", Inst: "pay-1", RID: "rid-1", TS: ts, Sess: id, Rcv: "psp", Bind: bind, Ext: block.Commit(),
+		Proof: commitment,
 	}, key)
 	if err != nil {
 		t.Fatalf("stamp.Sign: %v", err)
@@ -955,6 +1007,85 @@ func TestIdleExpiryIsExact(t *testing.T) {
 	} {
 		if got := idleExpired(tc.now, tc.last, tc.idle); got != tc.want {
 			t.Errorf("idleExpired(%d, %d, %d) = %v, want %v", tc.now, tc.last, tc.idle, got, tc.want)
+		}
+	}
+}
+
+// TestPinnedClientKeysAreRefusedOrKeptByWhatTheyHold holds NewSessions to its rule for each pinned client policy
+// key. Each configuration is the good one with one more pin, so each refusal is for that pin alone: text that is
+// not a key text is refused, a key text in the suite ed25519 whose bytes are not a public key is refused, a
+// private key's text among them, and no refusal quotes the pin; a key text in a suite the SDK does not implement
+// is kept, and UnusablePinned gives its place.
+func TestPinnedClientKeysAreRefusedOrKeptByWhatTheyHold(t *testing.T) {
+	now := int64(vectorNow)
+	good := pspConfig(t, &now, 16, 60000)
+	shop := good.Pinned[0]
+	if s := newSessions(t, good); len(s.UnusablePinned()) != 0 {
+		t.Fatalf("the good configuration's pins are unusable at %v", s.UnusablePinned())
+	}
+	private, _ := vectors.RulesKey(t, "shop-policy")
+	for _, tc := range []struct {
+		name, pin, want string
+	}{
+		{"a key with no suite, as an earlier wire version wrote it", vectorkey.Bare(t, shop), "not a key text"},
+		{"words", "some words here", "not a key text"},
+		{"an empty pin", "", "not a key text"},
+		{"a pin with a line feed after it", shop + "\n", "not a key text"},
+		{"ed25519 bytes one short of a key", shop[:len(shop)-2] + "g", "not a public key"},
+		{"ed25519.AAAA", "ed25519.AAAA", "not a public key"},
+		{"a private key's text", private, "not a public key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := good
+			cfg.Pinned = []string{shop, tc.pin}
+			s, err := NewSessions(cfg)
+			if err == nil || s != nil {
+				t.Fatalf("NewSessions = %v, %v; want a refusal", s, err)
+			}
+			if !strings.Contains(err.Error(), "SessionsConfig.Pinned[1]") || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("the refusal %q does not name the pin's place and say %q", err, tc.want)
+			}
+			for _, secret := range []string{vectorkey.Bare(t, shop), vectorkey.Bare(t, private), "MC4CAQAw", "MCow"} {
+				if strings.Contains(err.Error(), secret) {
+					t.Fatalf("the refusal quotes a key: %q", err)
+				}
+			}
+			if len(tc.pin) > 8 && strings.Contains(err.Error(), tc.pin) {
+				t.Fatalf("the refusal quotes the pin: %q", err)
+			}
+		})
+	}
+
+	// A pin in a suite the SDK does not implement is kept, wherever it sits, and found by its place. Nothing
+	// verifies under it: the shop's own handshake, whose request names the shop's ed25519 key, is attested by
+	// that key's pin and by no other.
+	unknown := vectorkey.Relabel(t, shop, "mldsa44")
+	cfg := good
+	cfg.Pinned = []string{unknown, shop, "ed25519-mldsa44.AAAA"}
+	s := newSessions(t, cfg)
+	if got := s.UnusablePinned(); !slices.Equal(got, []int{0, 2}) {
+		t.Fatalf("UnusablePinned = %v, want [0 2]", got)
+	}
+	got := s.UnusablePinned()
+	got[0] = 99
+	if again := s.UnusablePinned(); !slices.Equal(again, []int{0, 2}) {
+		t.Fatalf("UnusablePinned hands out its own slice: %v", again)
+	}
+	body := vectors.RulesHandshakeBody(t, "shop")
+	if r := opened(t, s.ServeHandshake(body, rulesPeer(t, "shop"))); r.Status != session.StatusAttested {
+		t.Fatalf("beside pins the SDK cannot use, the shop's session is %s, want attested", r.Status)
+	}
+	cfg.Pinned = []string{unknown}
+	only := newSessions(t, cfg)
+	if r := opened(t, only.ServeHandshake(body, rulesPeer(t, "shop"))); r.Status != session.StatusUnsafe {
+		t.Fatalf("under only the relabelled pin, the shop's session is %s, want unsafe", r.Status)
+	}
+	// The two requests that name the relabelled key itself, the root and keyring signed by the shop's policy key
+	// over the bytes naming ed25519 and over those naming mldsa44, open unsafe too: nothing verifies under it.
+	for _, name := range []string{"relabelled-pin", "relabelled-pin-own-line"} {
+		a := only.ServeHandshake(vectors.RulesHandshakeBody(t, name), rulesPeer(t, "shop"))
+		if r := opened(t, a); r.Status != session.StatusUnsafe {
+			t.Errorf("the request %s opens a session that is %s, want unsafe", name, r.Status)
 		}
 	}
 }

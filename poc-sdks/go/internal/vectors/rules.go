@@ -3,39 +3,46 @@
 
 package vectors
 
-import (
-	"crypto/ed25519"
-	"testing"
-)
+import "testing"
 
-// The fixtures http-v4.json's rules section shares between its cases: keys, each organisation's policy
+// The fixtures http-v5.json's rules section shares between its cases: keys, each organisation's policy
 // material, client certificates and handshake bodies. They are handed over as the file holds them, as
 // text or bytes, never as SDK values, so that each package's tests read them with the SDK's own readers.
 
 // rulesFile is the vector file holding the rules section paztporthttp's tests read.
-const rulesFile = "http-v4.json"
+const rulesFile = "http-v5.json"
 
-// Rules returns http-v4.json's rules section.
+// Rules returns http-v5.json's rules section.
 func Rules(t testing.TB) Node {
 	t.Helper()
 	return Load(t, rulesFile).Get("rules")
 }
 
-// RulesKey returns the key called name as the rules section finds it: in its own keys, then in the version 4
-// files' keys (VectorKey). Every one is derived by the vector files' rule, so it fails the test unless the keys
-// listed under name are the ones that rule derives.
-func RulesKey(t testing.TB, name string) (ed25519.PrivateKey, ed25519.PublicKey) {
+// RulesKey returns the key called name as the rules section finds it, as its key texts, private then public: in
+// its own keys, then in the vector files' keys (VectorKey). Every one is derived by the vector files' rule, so it
+// fails the test unless the texts listed under name are the ones that rule derives. An entry with no priv, such as
+// shop-policy-mldsa44, is not a key of the file's own: a test reads its pub with RulesPub.
+func RulesKey(t testing.TB, name string) (priv, pub string) {
 	t.Helper()
 	keys := Rules(t).Get("keys")
 	if !keys.Has(name) {
 		return VectorKey(t, name)
 	}
-	priv, pub, wantPriv, wantPub := derivedKey(name)
-	key := keys.Get(name)
-	if key.Get("priv").Str() != wantPriv || key.Get("pub").Str() != wantPub {
-		t.Fatalf("vectors: the rules give key %q other than the vector files' rule derives", name)
+	_, wantPriv, wantPub := derivedKey(name)
+	checkKey(t, "the rules' keys", keys.Get(name), name, wantPriv, wantPub)
+	return wantPriv, wantPub
+}
+
+// RulesPub returns the public key text the rules section lists under name, in its own keys and then in the vector
+// files': the one member every entry has, whether or not it is a key of the file's own.
+func RulesPub(t testing.TB, name string) string {
+	t.Helper()
+	keys := Rules(t).Get("keys")
+	if keys.Has(name) {
+		return keys.Get(name).Get("pub").Str()
 	}
-	return priv, pub
+	_, pub := VectorKey(t, name)
+	return pub
 }
 
 // Material is one organisation's policy material in the rules section, each file as its exact text.
@@ -65,7 +72,7 @@ func RulesMaterial(t testing.TB, name string) Material {
 }
 
 // RulesMaterialIn returns the material called name from the rules section of the vector file file, such as
-// http-v4.json.
+// http-v5.json.
 func RulesMaterialIn(t testing.TB, file, name string) Material {
 	t.Helper()
 	m := Load(t, file).Get("rules").Get("material").Get(name)

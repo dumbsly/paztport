@@ -38,7 +38,8 @@ type Input struct {
 	ExpectedBind *string
 	// Blocks is the token of the chain's blocks, as recorded beside it. A nil one is one empty block per stamp.
 	Blocks *string
-	// Proof is the route proof's token, as recorded. A nil one proves nothing.
+	// Proof is the route proof's token, as recorded, or nil for a chain recorded with no proof, which is one that
+	// received none (check 8b).
 	Proof *string
 	// Receiver is what the last stamp's rcv must equal, an operation included.
 	Receiver string
@@ -128,20 +129,25 @@ func NewRecordSet(spent ...string) *RecordSet {
 //     limit its live default when not set; then PROMPT_MISMATCH, unless there is a recorded prompt and the
 //     origin binds it;
 //  8. BINDING_MISMATCH, unless the last stamp binds the expected binding;
+//     then 8b, PROOF_MISMATCH, as it runs live, on the proof recorded with the chain: unless the stamp whose
+//     rcv ends the route commits to it, or holds "" where none is recorded or the one recorded does not read;
 //  9. the blocks: 9a, EXTENSION_MISMATCH, unless they read, one per stamp, each committing to its stamp's
 //     ext; then 9b, EXTENSION_NOT_ALLOWED, if a block holds a name the Config's settings do not carry;
 //  11. REPLAY, unless there is a nonce key and the record set has not spent it; only then does the record
 //     set spend it;
-//  12. PATH_NOT_ALLOWED, unless the proof proves the route against a root that counts, with its rootId.
+//  12. PATH_NOT_ALLOWED, unless the proof check 8b accepted proves the route against a root that counts, with
+//     its rootId.
 //
 // This is verification.md's offline order: check 0 runs against no clock, the record's own time standing in for
 // one; check 9c is live only, since a record does not hold the actsOn it was checked against live; and there is
 // no check 10, since a record has no peer. On OK the Result's HandOver holds, verified, one entry per stamp for
-// each extension the settings act on. OK names the last stamp's svc and inst, as the live verifier's does
-// with no peer; every other result names no one, and POLICY_EXPIRED spends no key. Verify never
+// each extension the settings act on. OK and a call's PATH_NOT_ALLOWED name the last stamp's svc and inst, as
+// the live verifier's do with no peer; every other result names no one, a response's PATH_NOT_ALLOWED and
+// PROOF_MISMATCH among them. POLICY_EXPIRED spends no key, and nor does a record refused at check 8b. Verify never
 // panics, and a malformed input is a result.
 func (rs *RecordSet) Verify(in Input, cfg Config) verify.Result {
-	return result(rs.check(in, cfg))
+	code, last, h := rs.check(in, cfg)
+	return result(code, in.ReceiverInRoute, last, h)
 }
 
 // ItemCheck is an extension's reading of the items a verified recorded call hands over (verification.md, Offline
@@ -176,16 +182,15 @@ func (rs *RecordSet) Call(in Input, cfg Config, s RecordedSession, items ItemChe
 	if code == reason.OK && !s.AttestedAt(last.TS) {
 		return verify.Result{Reason: reason.OutsideSession}, true
 	}
-	return result(code, last, h), true
+	return result(code, in.ReceiverInRoute, last, h), true
 }
 
-// result names the party the spec names for code: the last stamp for OK, and no one otherwise; it carries
-// h, the hand-over, which check gives only with OK.
-func result(code reason.Code, last stamp.Stamp, h *verify.HandOver) verify.Result {
+// result names the party the spec names for code with no peer (chaincheck.Suspect): the last stamp for OK and
+// for the unproven route of a call, inRoute, and no one otherwise; it carries h, the hand-over, which check
+// gives only with OK.
+func result(code reason.Code, inRoute bool, last stamp.Stamp, h *verify.HandOver) verify.Result {
 	r := verify.Result{Reason: code, HandOver: h}
-	if code == reason.OK {
-		r.SuspectSvc, r.SuspectInst = last.Svc, last.Inst
-	}
+	r.SuspectSvc, r.SuspectInst = chaincheck.Suspect(code, inRoute, last)
 	return r
 }
 
@@ -230,6 +235,13 @@ func (rs *RecordSet) check(in Input, cfg Config) (reason.Code, stamp.Stamp, *ver
 		return code, last, nil
 	}
 
+	// 8b. The proof recorded is the one its stamp signed for, as live: before the blocks, and before the
+	// record set spends the key.
+	proof, code := chaincheck.Proof(c, in.ReceiverInRoute, in.Proof)
+	if code != reason.OK {
+		return code, last, nil
+	}
+
 	// 9a-9b. The blocks; 9c is live only.
 	ext := cfg.Extensions
 	bs, code := chaincheck.Blocks(c, in.Blocks, ext.Carries, ext.ActsOnName, false)
@@ -247,7 +259,7 @@ func (rs *RecordSet) check(in Input, cfg Config) (reason.Code, stamp.Stamp, *ver
 	rs.spent[*in.NonceKey] = true
 
 	// 12. The route, against the roots that count for the record.
-	if code := chaincheck.Route(c, in.ReceiverInRoute, in.Proof, roots); code != reason.OK {
+	if code := chaincheck.Route(c, in.ReceiverInRoute, proof, roots); code != reason.OK {
 		return code, last, nil
 	}
 	return reason.OK, last, verify.NewHandOver(true, c, bs, ext)

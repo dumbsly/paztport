@@ -5,6 +5,7 @@ package verify
 
 import (
 	"context"
+	"maps"
 	"slices"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/chaincheck"
@@ -50,7 +51,8 @@ type Input struct {
 	// Blocks is the token of the blocks received with the chain, one per stamp. A nil one, no token received, is
 	// one empty block per stamp; a token that reads as JSON null is not.
 	Blocks *string
-	// Proof is the route proof's token. A nil one proves nothing.
+	// Proof is the token of the route proof received with the chain, or nil for none. One that does not read is
+	// none received (check 8b).
 	Proof *string
 	// Receiver is what the last stamp's rcv must equal: the receiver's own policy name, with the operation the
 	// call invokes when the route names one, from its configuration and never from the request, or for a
@@ -70,8 +72,8 @@ type Verifier struct {
 	cfg Config
 }
 
-// New returns a verifier for cfg. The verifier keeps its own copy of cfg's keyrings, their every key
-// included, its roots and its allowed origins, so later changes to them do not reach it. New panics if cfg
+// New returns a verifier for cfg. The verifier keeps its own copy of cfg's keyrings, its roots and its
+// allowed origins, so later changes to them do not reach it; a key never changes. New panics if cfg
 // has no clock or no nonce cache: no verifier can run without them, and that is a fault in the program,
 // not in any request. A cfg with no keyring or no root is not a fault: its verifier refuses every chain.
 func New(cfg Config) *Verifier {
@@ -83,11 +85,7 @@ func New(cfg Config) *Verifier {
 	}
 	keyrings := make([]PinnedKeyring, len(cfg.Keyrings))
 	for i, k := range cfg.Keyrings {
-		keys := make(policy.Keyring, len(k.Keys))
-		for svc, key := range k.Keys {
-			keys[svc] = slices.Clone(key)
-		}
-		keyrings[i] = PinnedKeyring{Keys: keys, NotAfter: k.NotAfter}
+		keyrings[i] = PinnedKeyring{Keys: maps.Clone(k.Keys), NotAfter: k.NotAfter}
 	}
 	roots := make([]PinnedRoot, len(cfg.Roots))
 	for i, r := range cfg.Roots {
@@ -129,8 +127,9 @@ func (v *Verifier) Extensions() Extensions {
 //  0. POLICY_EXPIRED, if the Config's PolicyNotAfter is outside [0, 2^53 - 1] or the clock is past it;
 //  1. CHAIN_MISSING, unless the chain reads from its token;
 //  2. BAD_ORIGIN, unless the origin is an allowed origin;
-//  3. BAD_SIGNATURE, then BROKEN_LINK, unless each stamp in turn is signed under one of the keys the current
-//     keyrings give its service and links to the one before;
+//  3. BAD_SIGNATURE, then BROKEN_LINK, unless each stamp in turn is signed, by the key's suite, under one of the
+//     keys the current keyrings give its service, and links to the one before: a key that cannot be used
+//     verifies nothing, so a service with no other key fails as under a wrong key;
 //  4. BINDING_MISMATCH, unless each stamp's rcv addresses the next stamp's svc, by name or as svc#operation,
 //     and the last's is the receiver exactly;
 //  5. RID_MISMATCH, unless every stamp carries the origin's rid;
@@ -138,13 +137,17 @@ func (v *Verifier) Extensions() Extensions {
 //  7. EXPIRED, unless the last stamp's ts is within the call window of now, either way, and the origin's
 //     is at most the run window before now and the call window after it;
 //  8. BINDING_MISMATCH, unless the last stamp binds the expected binding;
+//     then 8b, PROOF_MISMATCH, unless the stamp whose rcv ends the route, the last stamp of a call and the one
+//     before the last of a response, commits to the proof received, or holds "" when none was received or the
+//     one received does not read;
 //  9. the blocks: 9a, EXTENSION_MISMATCH, unless they read, one per stamp, each committing to its stamp's
 //     ext; then 9b, EXTENSION_NOT_ALLOWED, if a block holds a name the Config's settings do not carry; then
 //     9c, EXTENSION_REQUIRED, if the last block requires an extension the settings do not act on;
 //  10. PEER_MISMATCH, if there is a peer and it is not the last signer;
 //  11. REPLAY, unless there is a nonce key, the cache remembers keys for at least the run window and the
 //     call window together, and the key is new to it; only then is the key recorded;
-//  12. PATH_NOT_ALLOWED, unless the proof proves the route against a current root with its rootId.
+//  12. PATH_NOT_ALLOWED, unless the proof check 8b accepted proves the route against a current root with its
+//     rootId.
 //
 // On OK the Result's HandOver holds, for each extension the settings act on, one entry per stamp, verified.
 //
@@ -152,9 +155,11 @@ func (v *Verifier) Extensions() Extensions {
 // are current once for each request. Check 0 is the Config's PolicyNotAfter alone, which Pinned sets to the
 // last moment some keyring and some root are current.
 //
-// POLICY_EXPIRED names no one. With a peer, every other result names the peer; without one, OK names the
-// last stamp's svc and inst, and every other result names no one: PATH_NOT_ALLOWED among them, since no
-// stamp covers the proof, and whoever carried the request could have dropped or altered it.
+// POLICY_EXPIRED names no one. With a peer, every other result names the peer. Without one, OK and a call's
+// PATH_NOT_ALLOWED name the last stamp's svc and inst: a call reaches check 12 only with the proof, or the
+// absence of one, that its last stamp committed to, so its last signer sent the unproven route. Every other
+// result names no one: a response's PATH_NOT_ALLOWED, whose last signer signed for no proof, and PROOF_MISMATCH,
+// since whoever carried the request could have dropped or altered the proof.
 //
 // Verify never panics on any input, and a malformed input is a result, never an error. ctx reaches only
 // the nonce cache. The error is the cache's, when it could not answer, ctx's cancellation or deadline
@@ -171,11 +176,10 @@ func (v *Verifier) Verify(ctx context.Context, in Input) (Result, error) {
 		return Result{}, err
 	}
 	r := Result{Reason: code, HandOver: h}
-	switch {
-	case in.Peer != nil:
+	if in.Peer != nil {
 		r.SuspectSvc, r.SuspectInst = in.Peer.Svc, in.Peer.Inst
-	case code == reason.OK:
-		r.SuspectSvc, r.SuspectInst = last.Svc, last.Inst
+	} else {
+		r.SuspectSvc, r.SuspectInst = chaincheck.Suspect(code, in.ReceiverInRoute, last)
 	}
 	return r, nil
 }
@@ -209,6 +213,14 @@ func (v *Verifier) check(ctx context.Context, in Input, now int64) (reason.Code,
 		return code, last, nil, nil
 	}
 
+	// 8b. The proof received is the one its stamp signed for, before the blocks, the peer and the nonce: a
+	// request whose proof was dropped or altered on the way spends no key, so the genuine one after it is no
+	// replay. Check 12 judges the route on this proof alone.
+	proof, code := chaincheck.Proof(c, in.ReceiverInRoute, in.Proof)
+	if code != reason.OK {
+		return code, last, nil, nil
+	}
+
 	// 9a-9c. The blocks, matched to their stamps before any name in them is believed; 9c, live.
 	ext := v.cfg.Extensions
 	bs, code := chaincheck.Blocks(c, in.Blocks, ext.Carries, ext.ActsOnName, true)
@@ -239,7 +251,7 @@ func (v *Verifier) check(ctx context.Context, in Input, now int64) (reason.Code,
 	}
 
 	// 12. The route, against the roots current now.
-	if code := chaincheck.Route(c, in.ReceiverInRoute, in.Proof, roots); code != reason.OK {
+	if code := chaincheck.Route(c, in.ReceiverInRoute, proof, roots); code != reason.OK {
 		return code, last, nil, nil
 	}
 	return reason.OK, last, NewHandOver(true, c, bs, ext), nil

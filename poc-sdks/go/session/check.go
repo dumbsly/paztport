@@ -4,7 +4,6 @@
 package session
 
 import (
-	"crypto/ed25519"
 	"slices"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
@@ -54,7 +53,10 @@ const (
 //     the key the keyring holds for it, and both are current at now; in the policy-key form pin itself,
 //     when the reply has no keyring window either. Then the server's root, when there is one, verifies
 //     under pin and is current at now; an "attested" reply has both roots; and, whatever the status, sess
-//     is the session id the client derives from req and the reply (BadSignature);
+//     is the session id the client derives from req and the reply (BadSignature). A server root whose sig is
+//     not canonical base64url gives no session id, so the reply fails here; the length of that sig is not
+//     checked on its own, since one of the wrong length does not verify. Nothing verifies under a pin, or a
+//     certified entry key, that the client cannot use;
 //  4. the reply's status: Attested or Unsafe;
 //  5. only where step 4 gives Attested, the reply lists every extension need requires (ExtensionRequired),
 //     so that no earlier outcome is hidden by it.
@@ -122,11 +124,7 @@ func serverSignaturesVerify(r Reply, pin, serverEntry string) bool {
 	if r.ServerPolicyKey != pin {
 		return false
 	}
-	pinKey, err := keys.ParsePublic(pin)
-	if err != nil {
-		return false
-	}
-	signer, ok := replySigner(r, pinKey, pin, serverEntry)
+	signer, ok := replySigner(r, pin, serverEntry)
 	return ok && signedBy(r, signer) && (r.ServerRoot == nil || r.ServerRoot.Verifies(pin))
 }
 
@@ -152,45 +150,45 @@ func serverKeyring(r Reply) policy.KeyringFile {
 	}
 }
 
-// replySigner returns the key reply r's sig must verify under, and false when no key may. The policy-key
+// replySigner returns the key reply r's sig must verify under, by that key's suite, and false when no key may. The policy-key
 // form, with neither the keyring's signature nor a certificate, names the pin, unless the reply has a
 // keyring window, which nothing would vouch for there. The entry-key form names the certificate's key,
 // and only when both members are present, the keyring and the certificate verify under the pin, and the
 // certificate is for serverEntry and names the key the keyring holds for it. The keyring's signature is
 // checked over the reply's own window, so a window moved in transit fails it before the window is judged.
-// It says nothing about time: serverCurrent judges the certificate and the keyring at the time judged.
-func replySigner(r Reply, pinKey ed25519.PublicKey, pin, serverEntry string) (ed25519.PublicKey, bool) {
+// It says nothing about time: serverCurrent judges the certificate and the keyring at the time judged. A pin
+// that is not a key text names no key; one the client cannot use is returned, and verifies nothing.
+func replySigner(r Reply, pin, serverEntry string) (keys.Public, bool) {
 	hasRingSig, hasCert := r.ServerKeyringSig != nil, r.ServerReplyCert != nil
 	if !hasRingSig && !hasCert {
 		if r.ServerKeyringNotAfter != nil {
-			return nil, false
+			return keys.Public{}, false
 		}
-		return pinKey, true
+		pinKey, err := keys.ParsePublic(pin)
+		return pinKey, err == nil
 	}
 	if !hasRingSig || !hasCert {
-		return nil, false
+		return keys.Public{}, false
 	}
 	cert := *r.ServerReplyCert
 	entryKey, listed := r.ServerKeyring[serverEntry]
 	if !serverKeyring(r).Verifies(pin) || !cert.Verifies(pin) || cert.Svc != serverEntry || !listed ||
 		entryKey != cert.Key {
-		return nil, false
+		return keys.Public{}, false
 	}
 	key, err := keys.ParsePublic(cert.Key)
-	if err != nil {
-		return nil, false
-	}
-	return key, true
+	return key, err == nil
 }
 
-// signedBy reports whether r's sig, canonical base64url, is key's signature over its signing bytes.
-func signedBy(r Reply, key ed25519.PublicKey) bool {
-	msg, err := r.SigningBytes()
+// signedBy reports whether r's sig, canonical base64url, is key's signature, by its suite, over the reply
+// without its sig.
+func signedBy(r Reply, key keys.Public) bool {
+	body, err := r.wire(false)
 	if err != nil {
 		return false
 	}
 	sig, err := b64.Decode(r.Sig)
-	return err == nil && keys.Verify(key, msg, sig)
+	return err == nil && keys.Verify(key, replyPrefix, body, sig)
 }
 
 // AttestedOffline reports whether a recorded handshake opened an attested session, judged at at, the time

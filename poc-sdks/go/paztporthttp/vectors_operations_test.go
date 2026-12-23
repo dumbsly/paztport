@@ -10,6 +10,7 @@ import (
 
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp/wire"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
@@ -17,16 +18,16 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/verify"
 )
 
-// TestOperationsReceiveVectors replays http-v4.json's operations.receive: the receiver enters the request
+// TestOperationsReceiveVectors replays http-v5.json's operations.receive: the receiver enters the request
 // under the name its embedder's routing gives, and its answer is compared with expected. The harness plays
 // the embedder: Name is the service, '#' and the case's operation when the chain's last rcv names an
 // operation and the case has one, and the service otherwise. A case on rules material holds the keyed
 // table as the receiver's own.
 func TestOperationsReceiveVectors(t *testing.T) {
-	file := vectors.Load(t, "http-v4.json")
+	file := vectors.Load(t, "http-v5.json")
 	cases := file.Get("operations").Get("receive")
 	if cases.Len() != 11 {
-		t.Fatalf("http-v4.json has %d operations.receive cases, want 11", cases.Len())
+		t.Fatalf("http-v5.json has %d operations.receive cases, want 11", cases.Len())
 	}
 	cases.Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
@@ -76,7 +77,7 @@ func embedderName(t *testing.T, c vectors.Node, req paztporthttp.InboundRequest,
 }
 
 // operationsVerifier returns the verifier of an operations.receive case: pinned to the root of the rules
-// material or the v4.json policy it names, with the keyring, windows and extension settings the case gives and
+// material or the v5.json policy it names, with the keyring, windows and extension settings the case gives and
 // a nonce cache holding its spent keys.
 func operationsVerifier(t *testing.T, c vectors.Node) *verify.Verifier {
 	t.Helper()
@@ -85,7 +86,7 @@ func operationsVerifier(t *testing.T, c vectors.Node) *verify.Verifier {
 		m := vectors.Rules(t).Get("material").Get(c.Get("material").Str()).Get("root")
 		rootText, rootID = m.Get("root").Str(), m.Get("rootId").Str()
 	} else {
-		p := vectors.Load(t, "v4.json").Get("policies").Get(c.Get("policy").Str())
+		p := vectors.Load(t, "v5.json").Get("policies").Get(c.Get("policy").Str())
 		rootText, rootID = p.Get("root").Str(), p.Get("rootId").Str()
 	}
 	root, err := b64.Decode(rootText)
@@ -95,7 +96,7 @@ func operationsVerifier(t *testing.T, c vectors.Node) *verify.Verifier {
 	ring := policy.Keyring{}
 	r := c.Get("keyring")
 	for _, svc := range r.Names() {
-		_, ring[svc] = vectors.RulesKey(t, r.Get(svc).Str())
+		_, ring[svc] = vectorkey.Rules(t, r.Get(svc).Str())
 	}
 	now, notAfter := c.Get("now").Int(), c.Get("policyNotAfter").Int()
 	nonces := verify.NewMemoryNonceCache(c.Get("nonceTtlMs").Int())

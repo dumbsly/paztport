@@ -4,12 +4,9 @@
 package chaincheck
 
 import (
-	"bytes"
-	"crypto/ed25519"
 	"math"
 	"slices"
 
-	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
 	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
@@ -35,13 +32,14 @@ func Current(notAfter, at int64) bool {
 }
 
 // KeysFor returns the keys keyrings give svc, looked up by svc's own name in each, in the keyrings'
-// order, each distinct key once: a key two keyrings share is tried once. It is empty when no keyring has
-// a key under that name. The event responder looks its signers' keys up with it too.
-func KeysFor(keyrings []policy.Keyring, svc string) []ed25519.PublicKey {
-	var out []ed25519.PublicKey
+// order, each distinct key once: a key two keyrings share is tried once. Keys are compared as key text, so the
+// same bytes under two suites are two keys. A key that cannot be used is among them: its service is known, and
+// nothing verifies under it. It is empty when no keyring has a key under that name. The event responder looks
+// its signers' keys up with it too.
+func KeysFor(keyrings []policy.Keyring, svc string) []keys.Public {
+	var out []keys.Public
 	for _, keyring := range keyrings {
-		key, ok := keyring[svc]
-		if ok && !slices.ContainsFunc(out, func(k ed25519.PublicKey) bool { return bytes.Equal(k, key) }) {
+		if key, ok := keyring[svc]; ok && !slices.Contains(out, key) {
 			out = append(out, key)
 		}
 	}
@@ -53,8 +51,9 @@ func KeysFor(keyrings []policy.Keyring, svc string) []ed25519.PublicKey {
 //
 //  2. BAD_ORIGIN, unless the origin's svc is one of origins;
 //  3. for each stamp in order, BAD_SIGNATURE unless some keyring of keyrings, the current ones, holds a
-//     key under its svc and its sig verifies under one of the keys they give it, then BROKEN_LINK unless
-//     its prev is "" at the origin and the previous stamp's sig otherwise;
+//     key under its svc and its sig verifies, by the key's suite, under one of the keys they give it, then
+//     BROKEN_LINK unless its prev is "" at the origin and the link to the stamp before it otherwise
+//     ([stamp.PrevOf] of that stamp's sig);
 //  4. only once every stamp has passed check 3, BINDING_MISMATCH unless each stamp's rcv addresses the next
 //     stamp's svc, which is the svc itself or the svc, '#' and an operation name, and the last stamp's rcv is
 //     receiver exactly;
@@ -81,11 +80,7 @@ func Stamps(
 		if !signed(s, keyrings) {
 			return reason.BadSignature
 		}
-		prev := ""
-		if i > 0 {
-			prev = c[i-1].Sig
-		}
-		if s.Prev != prev {
+		if !linked(c, i) {
 			return reason.BrokenLink
 		}
 	}
@@ -121,21 +116,20 @@ func Stamps(
 }
 
 // signed reports whether s's sig verifies under one of the keys keyrings give s's svc, looked up by its
-// service's own name only. Any fault, from no key to a sig that is not 64 bytes, is false.
+// service's own name only. Any fault is false: no key, only keys that cannot be used, a sig of a length its
+// key's suite does not give.
 func signed(s stamp.Stamp, keyrings []policy.Keyring) bool {
-	candidates := KeysFor(keyrings, s.Svc)
-	if len(candidates) == 0 {
-		return false
+	return slices.ContainsFunc(KeysFor(keyrings, s.Svc), s.VerifiesUnder)
+}
+
+// linked reports whether stamp i of c links to the one before it: its prev is "" at the origin, and otherwise
+// stamp.PrevOf of the sig of stamp i-1. This is the one link check, for the live and the offline verifier.
+func linked(c stamp.Chain, i int) bool {
+	if i == 0 {
+		return c[0].Prev == ""
 	}
-	msg, err := s.SigningBytes()
-	if err != nil {
-		return false
-	}
-	sig, err := b64.Decode(s.Sig)
-	if err != nil {
-		return false
-	}
-	return slices.ContainsFunc(candidates, func(key ed25519.PublicKey) bool { return keys.Verify(key, msg, sig) })
+	want, err := stamp.PrevOf(c[i-1].Sig)
+	return err == nil && c[i].Prev == want
 }
 
 // Binding runs check 8 alone: BINDING_MISMATCH unless last's bind, the last stamp's, is expectedBind; a nil
@@ -145,6 +139,38 @@ func Binding(last stamp.Stamp, expectedBind *string) reason.Code {
 		return reason.BindingMismatch
 	}
 	return reason.OK
+}
+
+// Proof runs check 8b (verification.md, The live order): PROOF_MISMATCH unless the stamp whose rcv is the route's
+// last node, the last stamp when inRoute and otherwise the one before it, has a proof equal to the commitment
+// ([policy.CommitProof]) of the proof received, compared as text, which is "" when none was received. proofTok
+// is the token received, nil for none; one that fails step 1 of the proof checks ([policy.ReadProof]) is no proof
+// received, so it is PROOF_MISMATCH beside a stamp that commits and passes beside one that holds "". A chain with
+// no such stamp, a response chain of one stamp, fails: no stamp signed for the proof.
+//
+// It answers with the proof as read, nil for none, and OK: the only proof check 12 then judges the route on
+// ([Route]). Only that one stamp's proof is compared: an earlier stamp committed to the proof for a shorter
+// route, which this verifier never sees. Both verifiers call it after check 8 and before check 9a, so before the
+// peer is compared and before any nonce key is spent.
+func Proof(c stamp.Chain, inRoute bool, proofTok *string) (*policy.Proof, reason.Code) {
+	var received *policy.Proof
+	if proofTok != nil {
+		if p, err := policy.ReadProof(*proofTok); err == nil {
+			received = &p
+		}
+	}
+	committing := len(c) - 2
+	if inRoute {
+		committing = len(c) - 1
+	}
+	if committing < 0 {
+		return nil, reason.ProofMismatch
+	}
+	commitment, err := policy.CommitProof(received)
+	if err != nil || c[committing].Proof != commitment {
+		return nil, reason.ProofMismatch
+	}
+	return received, reason.OK
 }
 
 // Match runs check 9a alone (verification.md, The live order): EXTENSION_MISMATCH unless the blocks read from
@@ -211,26 +237,37 @@ func all(names []string, holds func(string) bool) bool {
 	return true
 }
 
-// Route runs check 12: PATH_NOT_ALLOWED unless the proof read from proofTok, its token, proves the route
-// against one of roots, the current ones, whose RootID is the proof's rootId. Only those are tried: the
-// proof's rootId selects the tree, a root and its renewals sharing one, and a proof relabelled with
-// another tree's rootId is checked against that tree. The route is the chain's own ([stamp.RouteOf]): its first
-// svc, then each rcv, with an operation a hop names part of the route. A call's route ends at its receiver,
-// which is the last rcv, while with inRoute false a response's ends at its last signer. A nil
-// proofTok, or any fault in the proof, is not proven. It answers OK when the route is proven.
-func Route(c stamp.Chain, inRoute bool, proofTok *string, roots []Root) reason.Code {
-	if proofTok == nil {
-		return reason.PathNotAllowed
-	}
-	p, err := policy.ReadProof(*proofTok)
-	if err != nil {
+// Route runs check 12: PATH_NOT_ALLOWED unless proof, the proof check 8b gave ([Proof]), nil for none, proves the
+// route against one of roots, the current ones, whose RootID is the proof's rootId. Only those are tried: the
+// proof's rootId selects the tree, a root and its renewals sharing one, and a proof relabelled with another
+// tree's rootId is checked against that tree. The route is the chain's own ([stamp.RouteOf]): its first svc,
+// then each rcv, with an operation a hop names part of the route. A call's route ends at its receiver, which is
+// the last rcv, while with inRoute false a response's ends at its last signer. No proof, or any fault in the
+// proof's salt or siblings, is not proven. It answers OK when the route is proven. It takes the proof check 8b
+// accepted and no token, so the route is judged on exactly the proof, or the absence of one, that its stamp
+// signed for.
+func Route(c stamp.Chain, inRoute bool, proof *policy.Proof, roots []Root) reason.Code {
+	if proof == nil {
 		return reason.PathNotAllowed
 	}
 	route := stamp.RouteOf(c, inRoute)
 	for _, root := range roots {
-		if root.RootID == p.RootID && p.Verify(route, root.Bytes) {
+		if root.RootID == proof.RootID && proof.Verify(route, root.Bytes) {
 			return reason.OK
 		}
 	}
 	return reason.PathNotAllowed
+}
+
+// Suspect returns the party a result with no peer names (verification.md, Receivers, the peer and attribution):
+// the last stamp's svc and inst for OK and for a call's PATH_NOT_ALLOWED, and no one, "" and "", for every other
+// result. A call (inRoute) reaches check 12 only with exactly the proof, or the absence of one, that its last
+// stamp committed to, so its last signer sent the unproven route. A response's last signer signed for no proof,
+// so its unproven route names no one; nor does PROOF_MISMATCH, since whoever carried the request could have
+// dropped or altered the proof. The live verifier with no peer and the offline verifier both name by this.
+func Suspect(code reason.Code, inRoute bool, last stamp.Stamp) (svc, inst string) {
+	if code == reason.OK || code == reason.PathNotAllowed && inRoute {
+		return last.Svc, last.Inst
+	}
+	return "", ""
 }

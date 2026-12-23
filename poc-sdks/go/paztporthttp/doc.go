@@ -1,7 +1,7 @@
 // Copyright 2026 The Paztport Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Package paztporthttp carries version 4 over HTTP at a service: it decides each request it receives, attests
+// Package paztporthttp carries version 5 over HTTP at a service: it decides each request it receives, attests
 // the answers it gives, stamps the calls it makes and checks their answers. It sends nothing, logs
 // nothing, publishes no events and uses no HTTP library: it takes a request or a response as the strings
 // and bytes an adapter already has, from a net/http handler, a gateway's external processor or a test
@@ -32,8 +32,8 @@
 // starts each request tree afresh, so it carries neither the chain nor the blocks a request brings, never takes
 // the chain as verified and never attests; under a mode it still verifies, and enforce refuses.
 //
-// A response stamp is shaped like a request stamp, so attesting a chain nobody checked would let anyone
-// mint stamps under the service's key. So a service attests only an answer to a chain that passed the
+// A response stamp is shaped like a request stamp, so attesting a chain nobody checked would let anyone have
+// the service sign a hand-over it never made. So a service attests only an answer to a chain that passed the
 // live order here: under a mode, the mode's verification decides; with [ModeNone], the chain is verified
 // once for attestation alone, and a failure only withholds the attestation. A hop that is [ModeOff], an
 // origin and a service with no verifier or no stamp key never attest, and their callers count their

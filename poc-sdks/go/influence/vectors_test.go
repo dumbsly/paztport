@@ -17,18 +17,18 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/verify"
 )
 
-// The extension's sections of v4.json, its member influence, and http-v4.json's boundaryInfluence are replayed
+// The extension's sections of v5.json, its member influence, and http-v5.json's boundaryInfluence are replayed
 // here; offline replays influence.recordedCall. As spec/README.md's Conformance section says of an implementation
 // that does not implement the MCP profile, influence.response and the influence.request cases whose served is not
 // empty are not replayed: they record the extension over MCP, what a client adds for a response whose every stamp
 // is the server's and what a server decides with the classes it served in its session.
 
-// TestEntryVectors replays v4.json's influence.entries: ParseEntry reads the item's text exactly when the case
+// TestEntryVectors replays v5.json's influence.entries: ParseEntry reads the item's text exactly when the case
 // says it reads.
 func TestEntryVectors(t *testing.T) {
-	cases := vectors.Load(t, "v4.json").Get("influence").Get("entries")
+	cases := vectors.Load(t, "v5.json").Get("influence").Get("entries")
 	if cases.Len() != 17 {
-		t.Fatalf("v4.json has %d influence.entries cases, want 17", cases.Len())
+		t.Fatalf("v5.json has %d influence.entries cases, want 17", cases.Len())
 	}
 	readsBoth(t, cases, func(item string) error {
 		_, err := influence.ParseEntry(item)
@@ -36,12 +36,12 @@ func TestEntryVectors(t *testing.T) {
 	})
 }
 
-// TestLabelVectors replays v4.json's influence.labels: ParseLabel reads the item's text exactly when the case
+// TestLabelVectors replays v5.json's influence.labels: ParseLabel reads the item's text exactly when the case
 // says it reads.
 func TestLabelVectors(t *testing.T) {
-	cases := vectors.Load(t, "v4.json").Get("influence").Get("labels")
+	cases := vectors.Load(t, "v5.json").Get("influence").Get("labels")
 	if cases.Len() != 9 {
-		t.Fatalf("v4.json has %d influence.labels cases, want 9", cases.Len())
+		t.Fatalf("v5.json has %d influence.labels cases, want 9", cases.Len())
 	}
 	readsBoth(t, cases, func(item string) error {
 		_, err := influence.ParseLabel(item)
@@ -71,13 +71,13 @@ func readsBoth(t *testing.T, cases vectors.Node, read func(item string) error) {
 	})
 }
 
-// TestRule replays v4.json's influence.rule, the owner-aware rule's truth table, through PublicWriteRefused and
+// TestRule replays v5.json's influence.rule, the owner-aware rule's truth table, through PublicWriteRefused and
 // through GuardedWriteRefused with every stamp naming influence and with one not. A case gives each entry's
 // class and owner, all the rule reads. A null destination owner is unknown, as "" is.
 func TestRule(t *testing.T) {
-	cases := vectors.Load(t, "v4.json").Get("influence").Get("rule")
+	cases := vectors.Load(t, "v5.json").Get("influence").Get("rule")
 	if cases.Len() != 13 {
-		t.Fatalf("v4.json has %d influence.rule cases, want 13", cases.Len())
+		t.Fatalf("v5.json has %d influence.rule cases, want 13", cases.Len())
 	}
 	cases.Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
@@ -106,13 +106,13 @@ func TestRule(t *testing.T) {
 	})
 }
 
-// TestRequestVectors replays v4.json's influence.request cases whose served is empty: Decide over the items
+// TestRequestVectors replays v5.json's influence.request cases whose served is empty: Decide over the items
 // handed on, with nothing added, gives the case's reason, and, where the case gives one, its everyStampNames. A
 // case gives null for everyStampNames only beside INFLUENCE_MISMATCH, where no rule is reached; the replay checks
 // that from the file rather than assuming it. A stamp whose items are null is one whose block does not name
 // influence, as the hand-over gives it.
 func TestRequestVectors(t *testing.T) {
-	cases := vectors.Load(t, "v4.json").Get("influence").Get("request")
+	cases := vectors.Load(t, "v5.json").Get("influence").Get("request")
 	replayed := 0
 	occur := map[reason.Code]bool{}
 	cases.Each(func(name string, c vectors.Node) {
@@ -163,7 +163,7 @@ func TestRequestVectors(t *testing.T) {
 		})
 	})
 	if replayed != 12 {
-		t.Fatalf("v4.json has %d influence.request cases whose served is empty, want 12", replayed)
+		t.Fatalf("v5.json has %d influence.request cases whose served is empty, want 12", replayed)
 	}
 	for _, code := range []reason.Code{reason.OK, reason.InfluenceDenied, reason.InfluenceMismatch} {
 		if !occur[code] {
@@ -180,11 +180,11 @@ func owner(c vectors.Node) string {
 	return ""
 }
 
-// TestBoundaryInfluence replays http-v4.json's boundaryInfluence. Its input entries reduce to its reduced
+// TestBoundaryInfluence replays http-v5.json's boundaryInfluence. Its input entries reduce to its reduced
 // list, each group's salt is the case's, and each opening, read from its body, is written back as those
 // bytes and opens its sent entry exactly when the case says it does.
 func TestBoundaryInfluence(t *testing.T) {
-	b := vectors.Load(t, "http-v4.json").Get("boundaryInfluence")
+	b := vectors.Load(t, "http-v5.json").Get("boundaryInfluence")
 	key := decode(t, b.Get("key").Str())
 	rid, rcv := b.Get("rid").Str(), b.Get("rcv").Str()
 

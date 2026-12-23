@@ -5,25 +5,32 @@ package vectors
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"slices"
+	"strings"
 	"testing"
 )
 
-// TestRulesKey finds a key in the rules' own keys, then in the version 4 files', and fails the test for a key
-// none lists.
+// TestRulesKey finds a key in the rules' own keys, then in the vector files', and fails the test for a key none
+// lists and for an entry that is not a key of the file's own, whose public text RulesPub still gives.
 func TestRulesKey(t *testing.T) {
 	for _, name := range []string{"shop-policy", "psp", "shop-ca", "payment", "gateway"} {
 		priv, pub := RulesKey(t, name)
-		if !ed25519.Verify(pub, []byte(name), ed25519.Sign(priv, []byte(name))) {
-			t.Errorf("RulesKey(%q) gives a public key that is not the private key's", name)
-		}
-		if want, _, _, _ := derivedKey(name); !priv.Equal(want) {
+		if _, wantPriv, wantPub := derivedKey(name); priv != wantPriv || pub != wantPub {
 			t.Errorf("RulesKey(%q) is not the key the vector files' rule derives", name)
+		}
+		if RulesPub(t, name) != pub {
+			t.Errorf("RulesPub(%q) is not the key's public text", name)
 		}
 	}
 	if msg := failure(t, func(tb testing.TB) { RulesKey(tb, "nobody") }); msg == "" {
 		t.Fatal("RulesKey of a key no file lists did not fail the test")
+	}
+	if msg := failure(t, func(tb testing.TB) { RulesKey(tb, "shop-policy-mldsa44") }); !strings.Contains(msg, "no priv") {
+		t.Fatalf("RulesKey of an entry with no priv failed with %q", msg)
+	}
+	_, shop := RulesKey(t, "shop-policy")
+	if got := RulesPub(t, "shop-policy-mldsa44"); got != "mldsa44."+strings.TrimPrefix(shop, "ed25519.") {
+		t.Fatal("RulesPub(shop-policy-mldsa44) is not the shop's policy key bytes under mldsa44")
 	}
 }
 

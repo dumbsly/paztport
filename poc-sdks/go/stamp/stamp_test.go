@@ -34,13 +34,51 @@ const bs = `\`
 const surrogate = "\xed\xa0\x80"
 
 var (
-	key     = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
-	pub     = key.Public().(ed25519.PublicKey)
+	rawKey  = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
+	key     = private(rawKey)
+	pub     = key.Public()
 	unsaved = stamp.Stamp{Svc: "pi", Inst: "pi-1", RID: "rid-1", TS: 1000, Sess: "s", Rcv: "next", Bind: "b"}
 
 	// signedFields are the names of the string fields a stamp's signature covers.
-	signedFields = []string{"svc", "inst", "rid", "sess", "rcv", "bind", "ext", "prev"}
+	signedFields = []string{"svc", "inst", "rid", "sess", "rcv", "bind", "ext", "proof", "prev"}
 )
+
+// private returns k as the SDK's key type: its key text is "ed25519." and the base64url of its PKCS#8.
+func private(k ed25519.PrivateKey) keys.Private {
+	pkcs8 := append([]byte{0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20},
+		k.Seed()...)
+	key, err := keys.ParsePrivate(keys.Ed25519 + "." + b64.Encode(pkcs8))
+	if err != nil {
+		panic(err)
+	}
+	return key
+}
+
+// rawSig returns, as a sig member holds it, k's bare Ed25519 signature over msg exactly as given: the signature
+// no SDK signer makes, over bytes with no suite line or with another suite's.
+func rawSig(k ed25519.PrivateKey, msg []byte) string {
+	return b64.Encode(ed25519.Sign(k, msg))
+}
+
+// prevOf returns the link to the stamp whose sig is sig.
+func prevOf(t *testing.T, sig string) string {
+	t.Helper()
+	prev, err := stamp.PrevOf(sig)
+	if err != nil {
+		t.Fatalf("PrevOf: %v", err)
+	}
+	return prev
+}
+
+// commit returns the commitment to p, "" for nil.
+func commit(t *testing.T, p *policy.Proof) string {
+	t.Helper()
+	c, err := policy.CommitProof(p)
+	if err != nil {
+		t.Fatalf("CommitProof: %v", err)
+	}
+	return c
+}
 
 // signed returns unsaved, signed with key.
 func signed(t *testing.T) stamp.Stamp {
@@ -122,7 +160,7 @@ func reads(t *testing.T, want reason.Code, b []byte) {
 func TestChainRoundTrip(t *testing.T) {
 	first := signed(t)
 	next := first
-	next.Svc, next.Rcv, next.Prev = "next", "last", first.Sig
+	next.Svc, next.Rcv, next.Prev = "next", "last", prevOf(t, first.Sig)
 	next, err := stamp.Sign(next, key)
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
@@ -158,8 +196,8 @@ func TestChainWireIsCanonical(t *testing.T) {
 		t.Fatalf("Wire: %v", err)
 	}
 	s := signed(t)
-	want := `[{"bind":"b","ext":"","inst":"pi-1","prev":"","rcv":"next","rid":"rid-1","sess":"s","sig":"` + s.Sig +
-		`","svc":"pi","ts":1000,"v":4}]`
+	want := `[{"bind":"b","ext":"","inst":"pi-1","prev":"","proof":"","rcv":"next","rid":"rid-1","sess":"s","sig":"` +
+		s.Sig + `","svc":"pi","ts":1000,"v":5}]`
 	if string(b) != want {
 		t.Fatalf("Wire = %s, want %s", b, want)
 	}
@@ -171,9 +209,15 @@ func TestNotAChain(t *testing.T) {
 		t.Fatalf("Stamp.Wire: %v", err)
 	}
 	canonical := chain(t, members(t))
-	// The members in the order the spec lists them, not in JCS order.
-	listed := `[{"v":4,"svc":"pi","inst":"pi-1","rid":"rid-1","ts":1000,"sess":"s","rcv":"next","bind":"b",` +
-		`"ext":"","prev":"","sig":"` + signed(t).Sig + `"}]`
+	// The members in the order the spec lists them, not in JCS order: a version 5 stamp's twelve, so that the
+	// order is the one thing wrong with it.
+	listed := `[{"v":5,"svc":"pi","inst":"pi-1","rid":"rid-1","ts":1000,"sess":"s","rcv":"next","bind":"b",` +
+		`"ext":"","proof":"","prev":"","sig":"` + signed(t).Sig + `"}]`
+	if v, err := json.ReadFile([]byte(listed)); err != nil {
+		t.Fatalf("the listed chain is not JSON: %v", err)
+	} else if b, err := json.Wire(v); err != nil || !bytes.Equal(b, canonical) {
+		t.Fatalf("the listed chain is not the signed stamp in another member order: %v", err)
+	}
 	for name, b := range map[string][]byte{
 		"no bytes":            nil,
 		"not JSON":            []byte("chain"),
@@ -211,14 +255,16 @@ func TestNoOtherMember(t *testing.T) {
 	reads(t, reason.ChainMissing, chain(t, with(members(t), "V", json.I(stamp.Version))))
 }
 
-// TestVersionIsFour reads only a stamp whose v is 4: version 3's stamps, whose signed bytes and members differ,
-// do not read, so a version 3 chain is CHAIN_MISSING wherever its stamp is.
-func TestVersionIsFour(t *testing.T) {
-	if stamp.Version != 4 {
-		t.Fatalf("Version = %d, want 4", stamp.Version)
+// TestVersionIsFive reads only a stamp whose v is 5: an earlier version's stamps, whose signed bytes and members
+// differ, do not read, so a chain holding one is CHAIN_MISSING wherever its stamp is. Versions 1 to 4 are
+// refused as any other value is.
+func TestVersionIsFive(t *testing.T) {
+	if stamp.Version != 5 {
+		t.Fatalf("Version = %d, want 5", stamp.Version)
 	}
 	for name, v := range map[string]json.Value{
-		"1": json.I(1), "3": json.I(3), "5": json.I(5), "0": json.I(0), "text": json.S("4"), "null": json.Null(),
+		"1": json.I(1), "2": json.I(2), "3": json.I(3), "4": json.I(4), "6": json.I(6), "0": json.I(0),
+		"text": json.S("5"), "null": json.Null(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			odd := with(members(t), "v", v)
@@ -226,6 +272,21 @@ func TestVersionIsFour(t *testing.T) {
 			reads(t, reason.ChainMissing, chain(t, odd, members(t)))
 			reads(t, reason.ChainMissing, chain(t, members(t), odd))
 		})
+	}
+}
+
+// TestAStampOfVersionFoursShapeDoesNotRead: a stamp with every member version 4 gave it and no proof, though
+// its v says 5, is not a stamp, and nor is one whose proof is not a string. A proof of any text reads: it is
+// compared, never decoded.
+func TestAStampOfVersionFoursShapeDoesNotRead(t *testing.T) {
+	reads(t, reason.ChainMissing, chain(t, without(members(t), "proof")))
+	reads(t, reason.ChainMissing, chain(t, members(t), without(members(t), "proof")))
+	for name, v := range map[string]json.Value{"null": json.Null(), "a number": json.I(0), "an object": json.Obj()} {
+		t.Run(name, func(t *testing.T) { reads(t, reason.ChainMissing, chain(t, with(members(t), "proof", v))) })
+	}
+	for _, text := range []string{"", "x", "not a commitment", strings.Repeat("A", 500)} {
+		reads(t, reason.OK, chain(t, with(members(t), "proof", json.S(text))))
+		reads(t, reason.OK, chain(t, with(members(t), "prev", json.S(text))))
 	}
 }
 
@@ -365,22 +426,25 @@ func TestWireRefuses(t *testing.T) {
 
 func TestSign(t *testing.T) {
 	s := signed(t)
-	msg, err := s.SigningBytes()
+	msg, err := s.SigningBytes(keys.Ed25519)
 	if err != nil {
 		t.Fatalf("SigningBytes: %v", err)
 	}
-	want := "paztport-stamp\n" +
-		`{"bind":"b","ext":"","inst":"pi-1","prev":"","rcv":"next","rid":"rid-1","sess":"s","svc":"pi","ts":1000,"v":4}`
-	if string(msg) != want {
+	const body = `{"bind":"b","ext":"","inst":"pi-1","prev":"","proof":"","rcv":"next","rid":"rid-1","sess":"s",` +
+		`"svc":"pi","ts":1000,"v":5}`
+	if want := "paztport-stamp\ned25519\n" + body; string(msg) != want {
 		t.Fatalf("SigningBytes = %q, want %q", msg, want)
 	}
-	sig, err := b64.Decode(s.Sig)
-	if err != nil || !keys.Verify(pub, msg, sig) {
-		t.Fatal("the sig does not verify over the signing bytes")
+	if !s.VerifiesUnder(pub) {
+		t.Fatal("the sig does not verify under the signer's key")
+	}
+	// Sign's signature is the bare Ed25519 signature over those bytes, the suite line among them.
+	if s.Sig != rawSig(rawKey, msg) {
+		t.Fatal("the sig is not the Ed25519 signature over the signing bytes")
 	}
 	other := s
 	other.Sig = "AAAA"
-	if b, err := other.SigningBytes(); err != nil || !bytes.Equal(b, msg) {
+	if b, err := other.SigningBytes(keys.Ed25519); err != nil || !bytes.Equal(b, msg) {
 		t.Fatal("the signing bytes depend on the sig")
 	}
 	again, err := stamp.Sign(other, key)
@@ -392,6 +456,90 @@ func TestSign(t *testing.T) {
 		f.TS = ts
 		if _, err := stamp.Sign(f, key); err != nil {
 			t.Errorf("Sign refused ts %d: %v", ts, err)
+		}
+	}
+	// The signed bytes name the suite they are given, whatever it is.
+	if b, err := s.SigningBytes("ed25519-mldsa44"); err != nil || string(b) != "paztport-stamp\ned25519-mldsa44\n"+body {
+		t.Fatalf("SigningBytes under another suite = %q, %v", b, err)
+	}
+}
+
+// TestTheSuiteLineIsSigned holds a stamp's signature to the suite line of its signed bytes. Each forged stamp
+// is the signed stamp with another sig, made by the signer's own key over bytes that differ from the stamp's
+// own in the suite line alone, so it fails for that line and nothing else.
+func TestTheSuiteLineIsSigned(t *testing.T) {
+	s := signed(t)
+	own, err := s.SigningBytes(keys.Ed25519)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control := s
+	control.Sig = rawSig(rawKey, own)
+	if !control.VerifiesUnder(pub) {
+		t.Fatal("the control, signed over the stamp's own bytes, does not verify")
+	}
+	// As an earlier wire version signed: the prefix, then the body, with no suite line.
+	old := s
+	old.Sig = rawSig(rawKey, bytes.Replace(own, []byte("paztport-stamp\ned25519\n"), []byte("paztport-stamp\n"), 1))
+	if old.Sig == s.Sig || old.VerifiesUnder(pub) {
+		t.Error("a stamp signed over the bytes with no suite line verifies")
+	}
+	// The signer's bytes under a suite no SDK builds: neither the signature over the bytes naming that suite
+	// nor the genuine one, over the bytes naming ed25519, verifies under the relabelled key.
+	_, encoded, _ := strings.Cut(pub.Text(), ".")
+	relabelled, err := keys.ParsePublic("mldsa44." + encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overOther, err := s.SigningBytes("mldsa44")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := s
+	other.Sig = rawSig(rawKey, overOther)
+	if other.VerifiesUnder(relabelled) {
+		t.Error("a stamp signed over the unknown suite's line verifies under the relabelled key")
+	}
+	if s.VerifiesUnder(relabelled) {
+		t.Error("the stamp signed as ed25519 verifies under the relabelled key")
+	}
+	if other.VerifiesUnder(pub) {
+		t.Error("a stamp signed over another suite's line verifies under the ed25519 key")
+	}
+	// A sig of another length, or none, reads and verifies under nothing.
+	for _, sig := range []string{"", b64.Encode(make([]byte, 63)), s.Sig[:84]} {
+		odd := s
+		odd.Sig = sig
+		if odd.VerifiesUnder(pub) {
+			t.Errorf("a stamp with a sig of %d characters verifies", len(sig))
+		}
+	}
+	if s.VerifiesUnder(keys.Public{}) {
+		t.Error("a stamp verifies under no key")
+	}
+}
+
+// TestPrevOf pins the link: the hash of the prefix "paztport-prev\n" and the decoded sig, as base64url, whatever
+// the sig's length, and none for a sig that is not canonical base64url.
+func TestPrevOf(t *testing.T) {
+	for _, sigBytes := range [][]byte{bytes.Repeat([]byte{9}, 64), {}, {1}, bytes.Repeat([]byte{0xab}, 2484)} {
+		h := sha256.Sum256(append([]byte("paztport-prev\n"), sigBytes...))
+		got, err := stamp.PrevOf(b64.Encode(sigBytes))
+		if err != nil || got != b64.Encode(h[:]) {
+			t.Errorf("PrevOf of a %d-byte sig = %q, %v; want %q", len(sigBytes), got, err, b64.Encode(h[:]))
+		}
+		if len(got) != 43 {
+			t.Errorf("a link is %d characters, want 43", len(got))
+		}
+		// The prefix is hashed: the bare hash of the sig is another value, and so is the sig itself.
+		bare := sha256.Sum256(sigBytes)
+		if got == b64.Encode(bare[:]) || got == b64.Encode(sigBytes) {
+			t.Errorf("the link of a %d-byte sig is its bare hash or the sig itself", len(sigBytes))
+		}
+	}
+	for _, sig := range []string{"A", "AB", "AA==", "a b", "*"} {
+		if prev, err := stamp.PrevOf(sig); err == nil {
+			t.Errorf("PrevOf(%q) = %q, want a refusal", sig, prev)
 		}
 	}
 }
@@ -409,6 +557,7 @@ func TestSignRefuses(t *testing.T) {
 		{"rcv", func(s *stamp.Stamp, v string) { s.Rcv = v }},
 		{"bind", func(s *stamp.Stamp, v string) { s.Bind = v }},
 		{"ext", func(s *stamp.Stamp, v string) { s.Ext = v }},
+		{"proof", func(s *stamp.Stamp, v string) { s.Proof = v }},
 		{"prev", func(s *stamp.Stamp, v string) { s.Prev = v }},
 	}
 	if len(setters) != len(signedFields) {
@@ -437,20 +586,20 @@ func TestSignRefuses(t *testing.T) {
 			refuses(t, s, key)
 		})
 	}
-	t.Run("a short key", func(t *testing.T) {
-		if _, err := stamp.Sign(unsaved, key[:63]); err == nil {
-			t.Fatal("Sign signed with a 63-byte key")
+	t.Run("no key", func(t *testing.T) {
+		if _, err := stamp.Sign(unsaved, keys.Private{}); err == nil {
+			t.Fatal("Sign signed with no key")
 		}
 	})
 }
 
 // refuses checks that Sign refuses s and that s has no signing bytes.
-func refuses(t *testing.T, s stamp.Stamp, k ed25519.PrivateKey) {
+func refuses(t *testing.T, s stamp.Stamp, k keys.Private) {
 	t.Helper()
 	if got, err := stamp.Sign(s, k); err == nil {
 		t.Errorf("Sign signed it as %s", got.Sig)
 	}
-	if b, err := s.SigningBytes(); err == nil {
+	if b, err := s.SigningBytes(keys.Ed25519); err == nil {
 		t.Errorf("SigningBytes gave %q", b)
 	}
 }
@@ -468,11 +617,11 @@ func refusal(t *testing.T, s stamp.Stamp) string {
 // TestTheSpecsExampleSignsTheSpecsBytes is wire.md's example under Fields and signed bytes, byte for byte.
 func TestTheSpecsExampleSignsTheSpecsBytes(t *testing.T) {
 	s := stamp.Stamp{Svc: "pi", Inst: "pi-\u00e9", RID: "rid-1", TS: 1767225600000, Sess: "", Rcv: "local:read",
-		Bind: "bind-2", Ext: "", Prev: "prev-2"}
-	want := "paztport-stamp\n" +
+		Bind: "bind-2", Ext: "", Proof: "", Prev: "prev-2"}
+	want := "paztport-stamp\ned25519\n" +
 		`{"bind":"bind-2","ext":"","inst":"pi-` + "\u00e9" +
-		`","prev":"prev-2","rcv":"local:read","rid":"rid-1","sess":"","svc":"pi","ts":1767225600000,"v":4}`
-	got, err := s.SigningBytes()
+		`","prev":"prev-2","proof":"","rcv":"local:read","rid":"rid-1","sess":"","svc":"pi","ts":1767225600000,"v":5}`
+	got, err := s.SigningBytes(keys.Ed25519)
 	if err != nil || string(got) != want {
 		t.Fatalf("SigningBytes = %q, %v, want %q", got, err, want)
 	}
@@ -481,7 +630,7 @@ func TestTheSpecsExampleSignsTheSpecsBytes(t *testing.T) {
 	}
 }
 
-// TestAFieldHoldingThePipeSignsAndVerifies: "|" is a character like any other in the version 4 signed bytes.
+// TestAFieldHoldingThePipeSignsAndVerifies: "|" is a character like any other in the signed bytes.
 func TestAFieldHoldingThePipeSignsAndVerifies(t *testing.T) {
 	f := unsaved
 	f.RID, f.Inst = "r|1", "i|2"
@@ -503,11 +652,11 @@ func TestStampsDifferingOnlyInWhereAQuoteFallsDoNotShareBytes(t *testing.T) {
 	a, b := unsaved, unsaved
 	a.Inst, a.Prev = `a","prev":"b`, ""
 	b.Inst, b.Prev = "a", `b","prev":"`
-	ab, err := a.SigningBytes()
+	ab, err := a.SigningBytes(keys.Ed25519)
 	if err != nil {
 		t.Fatalf("SigningBytes: %v", err)
 	}
-	bb, err := b.SigningBytes()
+	bb, err := b.SigningBytes(keys.Ed25519)
 	if err != nil {
 		t.Fatalf("SigningBytes: %v", err)
 	}
@@ -518,9 +667,10 @@ func TestStampsDifferingOnlyInWhereAQuoteFallsDoNotShareBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
-	sig, err := b64.Decode(signedA.Sig)
-	if err != nil || keys.Verify(pub, bb, sig) {
-		t.Fatal("a's signature verifies over b's signed bytes")
+	forged := b
+	forged.Sig = signedA.Sig
+	if !signedA.VerifiesUnder(pub) || forged.VerifiesUnder(pub) {
+		t.Fatal("a's signature does not verify for a, or verifies for b")
 	}
 }
 
@@ -532,6 +682,7 @@ func TestANoncharacterOrInvalidUTF8IsNeverSigned(t *testing.T) {
 		"rid": func(s *stamp.Stamp, v string) { s.RID = v }, "sess": func(s *stamp.Stamp, v string) { s.Sess = v },
 		"rcv": func(s *stamp.Stamp, v string) { s.Rcv = v }, "bind": func(s *stamp.Stamp, v string) { s.Bind = v },
 		"ext": func(s *stamp.Stamp, v string) { s.Ext = v }, "prev": func(s *stamp.Stamp, v string) { s.Prev = v },
+		"proof": func(s *stamp.Stamp, v string) { s.Proof = v },
 	}
 	if len(set) != len(signedFields) {
 		t.Fatal("a signed field has no setter")
@@ -556,11 +707,11 @@ func TestANoncharacterOrInvalidUTF8IsNeverSigned(t *testing.T) {
 }
 
 // TestTheVersionIsWrittenOnce walks the module's non-test sources: no line outside stamp/stamp.go writes "v" beside
-// a 3 or a 4, and in stamp.go the only code line holding a 3 or a 4 is the constant. So the number a stamp is
+// a 3, a 4 or a 5, and in stamp.go the only code line holding one of them is the constant. So the number a stamp is
 // written and read with has one home.
 func TestTheVersionIsWrittenOnce(t *testing.T) {
-	beside := regexp.MustCompile(`"v".*\b[34]\b|\b[34]\b.*"v"`)
-	digit := regexp.MustCompile(`\b[34]\b`)
+	beside := regexp.MustCompile(`"v".*\b[345]\b|\b[345]\b.*"v"`)
+	digit := regexp.MustCompile(`\b[345]\b`)
 	comment := regexp.MustCompile(`^\s*//`)
 	var seen int
 	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
@@ -578,8 +729,8 @@ func TestTheVersionIsWrittenOnce(t *testing.T) {
 				continue
 			}
 			switch {
-			case home && digit.MatchString(line) && strings.TrimSpace(line) != "const Version = 4":
-				t.Errorf("%s:%d writes a 3 or a 4 outside the constant: %s", path, i+1, strings.TrimSpace(line))
+			case home && digit.MatchString(line) && strings.TrimSpace(line) != "const Version = 5":
+				t.Errorf("%s:%d writes a 3, a 4 or a 5 outside the constant: %s", path, i+1, strings.TrimSpace(line))
 			case !home && beside.MatchString(line):
 				t.Errorf("%s:%d writes a stamp version: %s", path, i+1, strings.TrimSpace(line))
 			}
@@ -593,7 +744,7 @@ func TestTheVersionIsWrittenOnce(t *testing.T) {
 		t.Fatalf("the walk read %d source files; it is not walking the module", seen)
 	}
 	b, err := os.ReadFile("stamp.go")
-	if err != nil || !strings.Contains(string(b), "\nconst Version = 4\n") {
+	if err != nil || !strings.Contains(string(b), "\nconst Version = 5\n") {
 		t.Fatal("stamp.go does not hold the constant")
 	}
 }
@@ -621,8 +772,8 @@ func TestPromptBinding(t *testing.T) {
 	}
 }
 
-// TestResponseBinding pins the version 4 response binding: utf8(resultHash || "\n" || callID), with no labels
-// (wire.md, Bindings). v4.json's bindResponse gives the hash; the parts are refused when they could run into each
+// TestResponseBinding pins the response binding: utf8(resultHash || "\n" || callID), with no labels
+// (wire.md, Bindings). v5.json's bindResponse gives the hash; the parts are refused when they could run into each
 // other or have no UTF-8 form.
 func TestResponseBinding(t *testing.T) {
 	got, err := stamp.ResponseBinding("result-hash", "call-1")
@@ -656,9 +807,9 @@ const (
 )
 
 var (
-	gatewayKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{1}, ed25519.SeedSize))
-	ordersKey  = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{2}, ed25519.SeedSize))
-	paymentKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, ed25519.SeedSize))
+	gatewayKey = private(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{1}, ed25519.SeedSize)))
+	ordersKey  = private(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{2}, ed25519.SeedSize)))
+	paymentKey = private(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, ed25519.SeedSize)))
 )
 
 // shaped is a block naming a made-up extension, example, with two items, and requiring it of the receiver.
@@ -674,7 +825,7 @@ func shaped(t *testing.T) stamp.Block {
 // stamper returns svc's stamper, its instance svc-1, signing at now. An origin mints rid; any other
 // service mints another, so that a stamp which should carry its inbound chain's rid is seen not to take
 // a new one.
-func stamper(svc string, k ed25519.PrivateKey, origin bool) *stamp.Stamper {
+func stamper(svc string, k keys.Private, origin bool) *stamp.Stamper {
 	minted := "rid-minted-by-" + svc
 	if origin {
 		minted = rid
@@ -692,15 +843,10 @@ func bundle(routes ...string) policy.ProofBundle {
 	return b
 }
 
-// verifies checks that s's sig verifies under k's public half.
-func verifies(t *testing.T, s stamp.Stamp, k ed25519.PrivateKey) {
+// verifies checks that s's sig verifies under k's public key.
+func verifies(t *testing.T, s stamp.Stamp, k keys.Private) {
 	t.Helper()
-	msg, err := s.SigningBytes()
-	if err != nil {
-		t.Fatalf("SigningBytes: %v", err)
-	}
-	sig, err := b64.Decode(s.Sig)
-	if err != nil || !keys.Verify(k.Public().(ed25519.PublicKey), msg, sig) {
+	if !s.VerifiesUnder(k.Public()) {
 		t.Fatal("the stamp's sig does not verify")
 	}
 }
@@ -727,12 +873,66 @@ func TestNextAtTheOrigin(t *testing.T) {
 		t.Fatalf("the origin's chain has %d stamps, want 1", len(c))
 	}
 	want := stamp.Stamp{Svc: "gateway", Inst: "gateway-1", RID: rid, TS: now, Sess: "", Rcv: "orders", Bind: "b1",
-		Ext: block.Commit(), Prev: "", Sig: c[0].Sig}
+		Ext: block.Commit(), Proof: commit(t, p), Prev: "", Sig: c[0].Sig}
 	if c[0] != want {
 		t.Fatalf("the origin stamp is %+v, want %+v", c[0], want)
 	}
 	verifies(t, c[0], gatewayKey)
 	proofFor(t, p, "gateway/orders")
+	// The commitment is to the bytes the caller then sends: the hash of what the proof's token decodes to.
+	tok, err := p.Token()
+	if err != nil {
+		t.Fatalf("Token: %v", err)
+	}
+	sent, err := b64.Decode(tok)
+	if err != nil {
+		t.Fatalf("the token does not decode: %v", err)
+	}
+	if h := sha256.Sum256(sent); c[0].Proof != b64.Encode(h[:]) {
+		t.Fatalf("the origin's proof is %q, not the hash of the proof token's bytes", c[0].Proof)
+	}
+
+	// With no proof for the route, the stamp holds "" and no proof comes back to send.
+	c, p, err = stamper("gateway", gatewayKey, true).Next(nil, "orders", "b1", block, bundle("gateway/search"))
+	if err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	if p != nil || c[0].Proof != "" {
+		t.Fatalf("an origin with no proof for its route returned %v and signed the proof %q", p, c[0].Proof)
+	}
+}
+
+// TestStamperRefusesAProofNoReceiverReads: a bundle built in code may hold a proof whose dirs is not one letter
+// per sibling, which a receiver takes for no proof. The stamper signs nothing for it, on a call or at the
+// boundary, so no stamp commits to a proof its receiver cannot read.
+func TestStamperRefusesAProofNoReceiverReads(t *testing.T) {
+	odd := policy.ProofBundle{Proofs: map[string]policy.Proof{
+		"gateway/orders": {LeafSalt: "AA", Siblings: []string{"AA"}, Dirs: "", RootID: "r"},
+		"orders/psp":     {LeafSalt: "AA", Siblings: nil, Dirs: "L", RootID: "r"},
+	}}
+	if c, _, err := stamper("gateway", gatewayKey, true).Next(nil, "orders", "b1", stamp.EmptyBlock, odd); err == nil {
+		t.Fatalf("Next signed %+v beside a proof no receiver reads", c)
+	}
+	internal, _, err := stamper("gateway", gatewayKey, true).Next(nil, "orders", "b1", stamp.EmptyBlock, bundle())
+	if err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	if c, _, err := stamper("orders", ordersKey, false).Boundary(internal, "s", "psp", "b", stamp.EmptyBlock, odd); err == nil {
+		t.Fatalf("Boundary signed %+v beside a proof no receiver reads", c)
+	}
+}
+
+// TestAStamperLinksOnlyToASigThatReads: a chain built in code whose last sig is not canonical base64url has no
+// link to follow it, so neither Next nor Respond signs after it.
+func TestAStamperLinksOnlyToASigThatReads(t *testing.T) {
+	last := stamp.Stamp{Svc: "gateway", Inst: "g", RID: rid, TS: now, Rcv: "orders", Bind: "b", Sig: "not base64url"}
+	orders := stamper("orders", ordersKey, false)
+	if c, _, err := orders.Next(stamp.Chain{last}, "payment", "b2", stamp.EmptyBlock, bundle()); err == nil {
+		t.Fatalf("Next signed %+v after a sig that is not base64url", c)
+	}
+	if s, err := orders.Respond(stamp.Chain{last}, "rh", rid, stamp.EmptyBlock); err == nil {
+		t.Fatalf("Respond signed %+v after a sig that is not base64url", s)
+	}
 }
 
 // TestNextAppends appends to a two-stamp chain whose stamps differ in rid and sess, as no verified chain
@@ -743,7 +943,7 @@ func TestNextAppends(t *testing.T) {
 		t.Fatalf("Next: %v", err)
 	}
 	hop := stamp.Stamp{Svc: "orders", Inst: "orders-1", RID: "rid-other", TS: now, Sess: "sess-1", Rcv: "payment",
-		Bind: "b2", Prev: origin[0].Sig}
+		Bind: "b2", Prev: prevOf(t, origin[0].Sig)}
 	if hop, err = stamp.Sign(hop, ordersKey); err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
@@ -760,7 +960,10 @@ func TestNextAppends(t *testing.T) {
 		t.Fatalf("the chain is %+v, want the inbound stamps then one more", c)
 	}
 	want := stamp.Stamp{Svc: "payment", Inst: "payment-1", RID: rid, TS: now, Sess: "sess-1", Rcv: "bank", Bind: "b3",
-		Ext: "", Prev: hop.Sig, Sig: c[2].Sig}
+		Ext: "", Proof: commit(t, p), Prev: prevOf(t, hop.Sig), Sig: c[2].Sig}
+	if want.Proof == "" || want.Prev == hop.Sig {
+		t.Fatal("the stamp expected commits to no proof, or links by the sig itself")
+	}
 	if c[2] != want {
 		t.Fatalf("the appended stamp is %+v, want %+v", c[2], want)
 	}
@@ -770,11 +973,14 @@ func TestNextAppends(t *testing.T) {
 		t.Fatal("Next wrote into the inbound chain's spare capacity")
 	}
 
-	_, p, err = payment.Next(inbound, "search", "b3", stamp.EmptyBlock, bundle("gateway/orders/payment/bank"))
+	c, p, err = payment.Next(inbound, "search", "b3", stamp.EmptyBlock, bundle("gateway/orders/payment/bank"))
 	if err != nil {
 		t.Fatalf("Next: %v", err)
 	}
 	proofFor(t, p, "")
+	if c[2].Proof != "" {
+		t.Fatalf("a stamp sent with no proof holds the proof %q", c[2].Proof)
+	}
 }
 
 func TestNextRefuses(t *testing.T) {
@@ -835,18 +1041,24 @@ func TestBoundary(t *testing.T) {
 		t.Fatalf("the boundary chain has %d stamps, want 1", len(c))
 	}
 	want := stamp.Stamp{Svc: "orders", Inst: "orders-1", RID: rid, TS: now, Sess: "sess-1", Rcv: "psp", Bind: "b3",
-		Ext: block.Commit(), Prev: "", Sig: c[0].Sig}
+		Ext: block.Commit(), Proof: commit(t, p), Prev: "", Sig: c[0].Sig}
+	if want.Proof == "" {
+		t.Fatal("the boundary stamp expected commits to no proof")
+	}
 	if c[0] != want {
 		t.Fatalf("the boundary stamp is %+v, want %+v", c[0], want)
 	}
 	verifies(t, c[0], ordersKey)
 	proofFor(t, p, "orders/psp")
 
-	_, p, err = orders.Boundary(internal, "sess-1", "psp", "b3", stamp.EmptyBlock, bundle("gateway/orders/psp"))
+	c, p, err = orders.Boundary(internal, "sess-1", "psp", "b3", stamp.EmptyBlock, bundle("gateway/orders/psp"))
 	if err != nil {
 		t.Fatalf("Boundary: %v", err)
 	}
 	proofFor(t, p, "")
+	if c[0].Proof != "" {
+		t.Fatalf("a boundary stamp sent with no proof holds the proof %q", c[0].Proof)
+	}
 
 	if _, _, err := orders.Boundary(internal, "", "psp", "b3", stamp.EmptyBlock, bundle()); err == nil {
 		t.Error("Boundary stamped a call in no session, which would be a valid in-mesh origin stamp")
@@ -867,7 +1079,7 @@ func TestRespond(t *testing.T) {
 		t.Fatalf("Next: %v", err)
 	}
 	hop := stamp.Stamp{Svc: "orders", Inst: "orders-1", RID: "rid-other", TS: now, Sess: "sess-1", Rcv: "payment",
-		Bind: "b2", Prev: origin[0].Sig}
+		Bind: "b2", Prev: prevOf(t, origin[0].Sig)}
 	if hop, err = stamp.Sign(hop, ordersKey); err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
@@ -885,7 +1097,7 @@ func TestRespond(t *testing.T) {
 		t.Fatalf("ResponseBinding: %v", err)
 	}
 	want := stamp.Stamp{Svc: "payment", Inst: "payment-1", RID: rid, TS: now + 5, Sess: "sess-1", Rcv: "orders",
-		Bind: bind, Ext: block.Commit(), Prev: hop.Sig, Sig: s.Sig}
+		Bind: bind, Ext: block.Commit(), Proof: "", Prev: prevOf(t, hop.Sig), Sig: s.Sig}
 	if s != want {
 		t.Fatalf("the response stamp is %+v, want %+v", s, want)
 	}
@@ -901,10 +1113,9 @@ func TestRespond(t *testing.T) {
 	}
 }
 
-// TestAnOriginNeverResponds checks the rule that keeps a response stamp from minting origin stamps. A
-// response is shaped like a request stamp, so an origin's response to a forged one-stamp chain with an
-// empty sig has prev "" and would be a valid origin stamp, addressed to whichever service the forgery
-// named.
+// TestAnOriginNeverResponds checks that an origin, which starts each request tree afresh and verifies no chain
+// to attest it, signs no response: a response stamp is shaped like a request stamp, and on a forged chain its
+// rid, sess and rcv would be the forger's choice.
 func TestAnOriginNeverResponds(t *testing.T) {
 	forged := stamp.Chain{{Svc: "orders", Inst: "x", RID: rid, TS: now, Rcv: "gateway", Bind: "b"}}
 	if s, err := stamper("gateway", gatewayKey, true).Respond(forged, "h", rid, stamp.EmptyBlock); err == nil {

@@ -10,7 +10,7 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/influence"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/handover"
-	"github.com/dumbsly/paztport/poc-sdks/go/keys"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp/wire"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
@@ -20,7 +20,7 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/verify"
 )
 
-// TestPartnerRulesVectors replays the partner kinds of http-v4.json's rules: each case runs its steps against
+// TestPartnerRulesVectors replays the partner kinds of http-v5.json's rules: each case runs its steps against
 // one partner, its clock set to each step's at and its settings the case's. A handshake is served by
 // Sessions.ServeHandshake; a call is decided by Sessions.Accept, and then, as an adapter does, an unsafe
 // session's switched-off endpoints are refused before the handler runs. Each step's outcome is compared, the items
@@ -31,8 +31,8 @@ func TestPartnerRulesVectors(t *testing.T) {
 		name  string
 		cases int
 	}{
-		{"sessionHeader", 11}, {"sessionRegistry", 6}, {"handshakeErrors", 15}, {"sessionExpiry", 3},
-		{"boundaryRefusals", 7}, {"partnerTrustedRecord", 10},
+		{"sessionHeader", 11}, {"sessionRegistry", 6}, {"handshakeErrors", 20}, {"sessionExpiry", 3},
+		{"boundaryRefusals", 12}, {"partnerTrustedRecord", 10},
 	}
 	refusals := map[string]bool{}
 	writes := map[reason.Code]bool{}
@@ -59,9 +59,12 @@ func TestPartnerRulesVectors(t *testing.T) {
 			})
 		})
 	}
-	// The codes the version adds at a partner: blocks the boundary stamp does not commit to, and an item that
-	// does not read at a partner acting on influence.
-	for _, want := range []string{`403 {"reason":"EXTENSION_MISMATCH"}`, `400 {"reason":"INFLUENCE_MISMATCH"}`} {
+	// The codes a partner gives beyond a receiver's: blocks the boundary stamp does not commit to, an item that
+	// does not read at a partner acting on influence, a proof that is not the one the boundary stamp signed for,
+	// a boundary stamp sent with no proof and committing to none, and a call sent by a peer that is not its
+	// signer.
+	for _, want := range []string{`403 {"reason":"EXTENSION_MISMATCH"}`, `400 {"reason":"INFLUENCE_MISMATCH"}`,
+		`403 {"reason":"PROOF_MISMATCH"}`, `403 {"reason":"PATH_NOT_ALLOWED"}`, `403 {"reason":"PEER_MISMATCH"}`} {
 		if !refusals[want] {
 			t.Errorf("no partner call is refused %s", want)
 		}
@@ -189,17 +192,18 @@ func partnerConfig(t testing.TB, p vectors.Node, now func() int64) paztporthttp.
 	if err != nil {
 		t.Fatalf("ParseReplyCertFile: %v", err)
 	}
-	_, policyPub := vectors.RulesKey(t, m.PolicyKey)
-	entryKey, _ := vectors.RulesKey(t, m.Entry)
+	_, policyPub := vectorkey.Rules(t, m.PolicyKey)
+	entryKey, _ := vectorkey.Rules(t, m.Entry)
+	// A pinned key is named in the rules' keys: one of the file's own, or an entry with no priv, such as
+	// shop-policy-mldsa44, the shop's policy key bytes under a suite no implementation builds.
 	var pinned []string
 	for _, name := range p.Get("pinned").Strs() {
-		_, pub := vectors.RulesKey(t, name)
-		pinned = append(pinned, keys.EncodePublic(pub))
+		pinned = append(pinned, vectors.RulesPub(t, name))
 	}
 	return paztporthttp.SessionsConfig{
 		Root:           root,
 		Keyring:        kf,
-		PolicyKey:      keys.EncodePublic(policyPub),
+		PolicyKey:      policyPub.Text(),
 		Entry:          m.Entry,
 		EntryKey:       entryKey,
 		ReplyCert:      cert,
@@ -354,13 +358,15 @@ func (sc *partnerScript) boundaryChain(t *testing.T, st vectors.Node, method, ta
 }
 
 // signBoundary returns the X-Path-Chain value of the one boundary stamp st describes, in session sess and
-// binding bind, signed now with its key and committing to the stamp's block.
+// binding bind, signed now with its key, committing to the stamp's block and holding the stamp's proof as the
+// case gives it: the commitment to the proof the call carries, unless the case's name says otherwise.
 func signBoundary(t testing.TB, st vectors.Node, sess, bind string) string {
 	t.Helper()
-	key, _ := vectors.RulesKey(t, st.Get("key").Str())
+	key, _ := vectorkey.Rules(t, st.Get("key").Str())
 	s, err := stamp.Sign(stamp.Stamp{
 		Svc: st.Get("svc").Str(), Inst: st.Get("inst").Str(), RID: st.Get("rid").Str(), TS: st.Get("ts").Int(),
 		Sess: sess, Rcv: st.Get("rcv").Str(), Bind: bind, Ext: blockOf(t, st.Get("block")).Commit(),
+		Proof: st.Get("proof").Str(),
 	}, key)
 	if err != nil {
 		t.Fatalf("stamp.Sign: %v", err)

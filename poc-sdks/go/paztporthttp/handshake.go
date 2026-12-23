@@ -30,8 +30,11 @@ const (
 //   - a body over the wire limit, 262 144 bytes, is 400 {"error":"INVALID_PARAMS"}, and is not read
 //     either, so an adapter need read at most one byte past the limit;
 //   - a body that is not exactly a request's wire bytes, as session.ParseRequest reads them, is
-//     400 {"error":"INVALID_PARAMS"};
-//   - a request that opens no session (see session.OpensSession) is 400 {"error":"NO_SESSION"};
+//     400 {"error":"INVALID_PARAMS"}: a clientPolicyKey or a clientKeyring value that is a malformed key text
+//     among them;
+//   - a request that opens no session (see session.OpensSession) is 400 {"error":"NO_SESSION"}: a nonce that
+//     is not 16 bytes, or a client root sig that is not canonical base64url. The length of that sig is not
+//     looked at, so a root signature of 63 bytes opens a session, and since it does not verify, an unsafe one;
 //   - otherwise a session is opened for peer and the answer is 200, its body the signed reply's wire
 //     bytes.
 //

@@ -4,23 +4,25 @@
 package stamp_test
 
 import (
+	"bytes"
 	"encoding/hex"
 	"testing"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
-	"github.com/dumbsly/paztport/poc-sdks/go/keys"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
 	"github.com/dumbsly/paztport/poc-sdks/go/stamp"
 )
 
-// TestSigningBytes replays v4.json's signingBytes: each case's stamp signs exactly the bytes its hex gives, which
+// TestSigningBytes replays v5.json's signingBytes: each case's stamp signs exactly the bytes its hex gives, which
 // are its text where the case gives one.
 func TestSigningBytes(t *testing.T) {
-	cases := vectors.Load(t, "v4.json").Get("signingBytes")
-	if cases.Len() != 3 {
-		t.Fatalf("v4.json has %d signingBytes cases, want 3", cases.Len())
+	cases := vectors.Load(t, "v5.json").Get("signingBytes")
+	if cases.Len() != 4 {
+		t.Fatalf("v5.json has %d signingBytes cases, want 4", cases.Len())
 	}
+	suites := map[string]bool{}
 	cases.Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
@@ -28,9 +30,14 @@ func TestSigningBytes(t *testing.T) {
 			if v := n.Get("v").Int(); v != stamp.Version {
 				t.Fatalf("the case's stamp has v %d", v)
 			}
-			got, err := fields(n).SigningBytes()
+			suite := c.Get("suite").Str()
+			suites[suite] = true
+			got, err := fields(n).SigningBytes(suite)
 			if err != nil {
 				t.Fatalf("SigningBytes: %v", err)
+			}
+			if !bytes.HasPrefix(got, []byte("paztport-stamp\n"+suite+"\n{")) {
+				t.Fatalf("the signed bytes do not carry the suite line of %s", suite)
 			}
 			if want := c.Get("hex").Str(); hex.EncodeToString(got) != want {
 				t.Fatalf("SigningBytes = %x, want %s", got, want)
@@ -40,19 +47,23 @@ func TestSigningBytes(t *testing.T) {
 			}
 		})
 	})
+	// One case signs under a made-up suite, whose name the bytes then carry.
+	if !suites["ed25519"] || len(suites) < 2 {
+		t.Fatalf("the cases name the suites %v, want ed25519 and one other", suites)
+	}
 }
 
-// TestSignatures replays v4.json's signatures: each case's fields, signed with its key, give its sig, and
+// TestSignatures replays v5.json's signatures: each case's fields, signed with its key, give its sig, and
 // the sig verifies under the key's public half over the stamp's signing bytes.
 func TestSignatures(t *testing.T) {
-	cases := vectors.Load(t, "v4.json").Get("signatures")
+	cases := vectors.Load(t, "v5.json").Get("signatures")
 	if cases.Len() != 3 {
-		t.Fatalf("v4.json has %d signatures cases, want 3", cases.Len())
+		t.Fatalf("v5.json has %d signatures cases, want 3", cases.Len())
 	}
 	cases.Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
-			priv, pub := vectors.VectorKey(t, c.Get("key").Str())
+			priv, pub := vectorkey.Vector(t, c.Get("key").Str())
 			f := fields(c.Get("fields"))
 			s, err := stamp.Sign(f, priv)
 			if err != nil {
@@ -64,21 +75,45 @@ func TestSignatures(t *testing.T) {
 			if f.Sig = s.Sig; s != f {
 				t.Fatalf("Sign changed a field: %+v, want %+v", s, f)
 			}
-			msg, err := s.SigningBytes()
-			if err != nil {
-				t.Fatalf("SigningBytes: %v", err)
-			}
-			sig, err := b64.Decode(s.Sig)
-			if err != nil || !keys.Verify(pub, msg, sig) {
-				t.Fatal("the sig does not verify over the stamp's signing bytes")
+			if !s.VerifiesUnder(pub) {
+				t.Fatal("the sig does not verify under the key's public key")
 			}
 		})
 	})
 }
 
-// TestBindPrompt replays v4.json's bindPrompt.
+// TestPrev replays v5.json's prev: the link a stamp holds to the one before it, for each case's sig, one of
+// 2,484 bytes among them, which no suite built here makes.
+func TestPrev(t *testing.T) {
+	cases := vectors.Load(t, "v5.json").Get("prev")
+	if cases.Len() != 3 {
+		t.Fatalf("v5.json has %d prev cases, want 3", cases.Len())
+	}
+	longest := 0
+	cases.Each(func(name string, c vectors.Node) {
+		t.Run(name, func(t *testing.T) {
+			c := c.With(t)
+			sig := c.Get("sig").Str()
+			got, err := stamp.PrevOf(sig)
+			if err != nil {
+				t.Fatalf("PrevOf: %v", err)
+			}
+			if want := c.Get("prev").Str(); got != want {
+				t.Fatalf("PrevOf = %s, want %s", got, want)
+			}
+			if b, err := b64.Decode(sig); err == nil {
+				longest = max(longest, len(b))
+			}
+		})
+	})
+	if longest != 2484 {
+		t.Fatalf("the longest sig is %d bytes, want 2484", longest)
+	}
+}
+
+// TestBindPrompt replays v5.json's bindPrompt.
 func TestBindPrompt(t *testing.T) {
-	c := vectors.Load(t, "v4.json").Get("bindPrompt")
+	c := vectors.Load(t, "v5.json").Get("bindPrompt")
 	got, err := stamp.PromptBinding(c.Get("prompt").Str())
 	if err != nil {
 		t.Fatalf("PromptBinding: %v", err)
@@ -88,11 +123,11 @@ func TestBindPrompt(t *testing.T) {
 	}
 }
 
-// TestBindResponse replays v4.json's bindResponse, whose binding holds no labels.
+// TestBindResponse replays v5.json's bindResponse, whose binding holds no labels.
 func TestBindResponse(t *testing.T) {
-	c := vectors.Load(t, "v4.json").Get("bindResponse")
+	c := vectors.Load(t, "v5.json").Get("bindResponse")
 	if c.Has("labels") {
-		t.Fatal("the case gives labels, which version 4's response binding does not hold")
+		t.Fatal("the case gives labels, which the response binding does not hold")
 	}
 	got, err := stamp.ResponseBinding(c.Get("resultHash").Str(), c.Get("callId").Str())
 	if err != nil {
@@ -140,24 +175,25 @@ func TestBindingRefusals(t *testing.T) {
 // fields returns the stamp vector node n describes, without a sig.
 func fields(n vectors.Node) stamp.Stamp {
 	return stamp.Stamp{
-		Svc:  n.Get("svc").Str(),
-		Inst: n.Get("inst").Str(),
-		RID:  n.Get("rid").Str(),
-		TS:   n.Get("ts").Int(),
-		Sess: n.Get("sess").Str(),
-		Rcv:  n.Get("rcv").Str(),
-		Bind: n.Get("bind").Str(),
-		Ext:  n.Get("ext").Str(),
-		Prev: n.Get("prev").Str(),
+		Svc:   n.Get("svc").Str(),
+		Inst:  n.Get("inst").Str(),
+		RID:   n.Get("rid").Str(),
+		TS:    n.Get("ts").Int(),
+		Sess:  n.Get("sess").Str(),
+		Rcv:   n.Get("rcv").Str(),
+		Bind:  n.Get("bind").Str(),
+		Ext:   n.Get("ext").Str(),
+		Proof: n.Get("proof").Str(),
+		Prev:  n.Get("prev").Str(),
 	}
 }
 
-// TestBlocksRead replays v4.json's blocks.read: each token reads as a request's blocks exactly when the case
+// TestBlocksRead replays v5.json's blocks.read: each token reads as a request's blocks exactly when the case
 // says OK, and where it does the blocks' wire bytes are the canonical bytes of the case's blocks.
 func TestBlocksRead(t *testing.T) {
-	cases := vectors.Load(t, "v4.json").Get("blocks").Get("read")
+	cases := vectors.Load(t, "v5.json").Get("blocks").Get("read")
 	if cases.Len() == 0 {
-		t.Fatal("v4.json has no blocks.read case")
+		t.Fatal("v5.json has no blocks.read case")
 	}
 	var read, refused int
 	cases.Each(func(name string, c vectors.Node) {
@@ -200,12 +236,12 @@ func TestBlocksRead(t *testing.T) {
 	}
 }
 
-// TestBlocksCommit replays v4.json's blocks.commit: each block's wire bytes are its jcs and its commitment
+// TestBlocksCommit replays v5.json's blocks.commit: each block's wire bytes are its jcs and its commitment
 // is its ext.
 func TestBlocksCommit(t *testing.T) {
-	cases := vectors.Load(t, "v4.json").Get("blocks").Get("commit")
+	cases := vectors.Load(t, "v5.json").Get("blocks").Get("commit")
 	if cases.Len() == 0 {
-		t.Fatal("v4.json has no blocks.commit case")
+		t.Fatal("v5.json has no blocks.commit case")
 	}
 	cases.Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {

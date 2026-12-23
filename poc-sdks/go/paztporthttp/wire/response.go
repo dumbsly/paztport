@@ -62,7 +62,9 @@ func (rc ResponseCheck) Response(name string) *verify.StampItems {
 //     and the nonce key [ResponseNonceKey] of the rid, sent's last rcv whole, with the operation when it names
 //     one, and key, so that a call is made once per request tree for each item of a keyed operation. The route
 //     is the request's own, so the proof the caller sent proves it, and the response stamp must be by the
-//     service that rcv names, signed for the caller. The verifier's own settings decide checks 9b and 9c, and
+//     service that rcv names, signed for the caller. Check 8b reads the stamp before the response stamp, the
+//     caller's own request stamp, the last of sent, against sentProof: it holds unless the caller is at fault,
+//     PROOF_MISMATCH, and the response stamp's own proof is not compared. The verifier's own settings decide checks 9b and 9c, and
 //     which extensions the hand-over holds.
 //
 // The response stamp is read only by the verifier, so its live order answers for it, from its policy check

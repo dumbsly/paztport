@@ -37,8 +37,8 @@
 //     that session open. A session in which no call is made is never marked used, so it goes at the idle
 //     period and the call after that asks the partner again.
 //  4. In an attested session, the boundary stamp (stamp.Stamper.Boundary) commits to the boundary block and
-//     binds the request sent; the call carries the stamp, the proof for the route <egress>/<partner> and
-//     the block. The block names influence only when the egress acts on it (Config.Extensions) and every
+//     to the proof for the route <egress>/<partner>, and binds the request sent; the call carries the stamp,
+//     that proof and the block. The block names influence only when the egress acts on it (Config.Extensions) and every
 //     stamp of the internal chain verified here names it: its items are then the request's influence, the
 //     entries handed on and those the service added, blinded by influence.Reduce under the boundary key, []
 //     when there are none, and before sending the call the embedder keeps the originals and the entries

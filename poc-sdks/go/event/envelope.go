@@ -4,7 +4,6 @@
 package event
 
 import (
-	"crypto/ed25519"
 	"fmt"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
@@ -23,7 +22,8 @@ type Envelope struct {
 	Signer string
 	// Payload is the base64url of the event's wire bytes.
 	Payload string
-	// Sig is the base64url of the Ed25519 signature, by Signer's key, over EnvelopeSigningBytes(Payload).
+	// Sig is the base64url of the signature, by Signer's key and that key's suite, over the signed bytes of
+	// Payload (EnvelopeSigningBytes).
 	Sig string
 }
 
@@ -31,9 +31,8 @@ type Envelope struct {
 var envelopeMembers = []string{"payload", "sig", "signer"}
 
 // SignEnvelope signs eventWire, an event's wire bytes as Event.Wire writes them, as signer, whose private key
-// is key. It refuses bytes a responder would not read as an event with an id, and a key that is not
-// ed25519.PrivateKeySize bytes long.
-func SignEnvelope(signer string, eventWire []byte, key ed25519.PrivateKey) (Envelope, error) {
+// is key. It refuses bytes a responder would not read as an event with an id, and the zero key.
+func SignEnvelope(signer string, eventWire []byte, key keys.Private) (Envelope, error) {
 	e, err := readEvent(eventWire)
 	if err != nil {
 		return Envelope{}, fmt.Errorf("paztport event: the bytes are not an event: %w", err)
@@ -42,17 +41,21 @@ func SignEnvelope(signer string, eventWire []byte, key ed25519.PrivateKey) (Enve
 		return Envelope{}, errNoID
 	}
 	payload := b64.Encode(eventWire)
-	sig, err := keys.Sign(key, EnvelopeSigningBytes(payload))
+	sig, err := keys.Sign(key, Domain, []byte(payload))
 	if err != nil {
 		return Envelope{}, fmt.Errorf("paztport event: can't sign the event: %w", err)
 	}
 	return Envelope{Signer: signer, Payload: payload, Sig: b64.Encode(sig)}, nil
 }
 
-// EnvelopeSigningBytes returns the bytes an event's signer signs: Domain, then payload, the base64url text
-// exactly as sent, so that a responder verifies the text it was given.
-func EnvelopeSigningBytes(payload string) []byte {
-	return []byte(Domain + payload)
+// EnvelopeSigningBytes returns the bytes an event's signer signs under a key in the suite called suite (wire.md,
+// The envelope):
+//
+//	utf8("paztport-event\n") || utf8(suite) || 0x0A || utf8(payload)
+//
+// with payload the base64url text exactly as sent, so that a responder verifies the text it was given.
+func EnvelopeSigningBytes(payload, suite string) []byte {
+	return keys.SignedBytes(Domain, suite, []byte(payload))
 }
 
 // Wire returns the envelope's canonical bytes: the body sent to the responder. It refuses text with no

@@ -15,9 +15,11 @@ const (
 	ChainMissing Code = "CHAIN_MISSING"
 	// BadOrigin means the origin is not an allowed origin, or offline, not the expected instance (check 2).
 	BadOrigin Code = "BAD_ORIGIN"
-	// BadSignature means a key is unknown or a signature fails (check 3).
+	// BadSignature means a service has no key in a current keyring, or a signature verifies under none of its
+	// keys: a wrong key, or one that cannot be used (check 3).
 	BadSignature Code = "BAD_SIGNATURE"
-	// BrokenLink means a stamp's prev is not the previous stamp's sig (check 3).
+	// BrokenLink means a stamp's prev does not match: the origin's is not "", or a later stamp's is not the hash
+	// of the sig of the stamp before it (check 3).
 	BrokenLink Code = "BROKEN_LINK"
 	// Expired means a stamp is outside the freshness window, or offline, outside the age limits (check 7).
 	Expired Code = "EXPIRED"
@@ -26,6 +28,10 @@ const (
 	// BindingMismatch means a stamp's rcv names the wrong hop (check 4), or the binding does not match what
 	// was received (check 8).
 	BindingMismatch Code = "BINDING_MISMATCH"
+	// ProofMismatch means the proof is not the one its stamp signed for: the proof of the stamp whose rcv ends
+	// the route is not the commitment of the proof received, or is not "" when none was (check 8b). It is given
+	// live and offline; over HTTP it is a 403.
+	ProofMismatch Code = "PROOF_MISMATCH"
 	// Replay means the nonce key was seen before (check 11).
 	Replay Code = "REPLAY"
 	// PathNotAllowed means the route is not proven against the root (check 12).

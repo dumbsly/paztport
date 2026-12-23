@@ -13,7 +13,7 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/handover"
-	"github.com/dumbsly/paztport/poc-sdks/go/keys"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
 	"github.com/dumbsly/paztport/poc-sdks/go/reason"
@@ -21,21 +21,36 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/verify"
 )
 
-// TestReceiverRulesVectors replays the receiver kinds of http-v4.json's rules: each case enters its request uses
-// times at its service, under the case's extension settings, against one nonce cache already holding spent, and
-// the last entry's answer is compared with expected: the refusal, whether the chain verified and the answer is
-// attested, the items handed on, by name acted on, and, where the case asks them, whether a guarded public write
-// to destinationOwner and a trusted record are allowed once the service has read the case's read.
+// receiverKinds are the receiver kinds of http-v5.json's rules, each with the number of cases it holds: a replay
+// of a file that has gained cases the replay does not know of fails.
+var receiverKinds = []struct {
+	kind  string
+	cases int
+}{
+	{"requests", 40}, {"influenceItems", 11}, {"servedUnverified", 23}, {"attestation", 11}, {"refusals", 7},
+	{"trustedRecord", 11},
+}
+
+// TestReceiverRulesVectors replays the receiver kinds of http-v5.json's rules: each case enters each request of
+// earlier, when it has it, once and in order, then its request uses times, all at its service, by the same peer,
+// under the case's extension settings and against one nonce cache already holding spent. The last entry's answer
+// is compared with expected: the refusal, whether the chain verified and the answer is attested, the items handed
+// on, by name acted on, and, where the case asks them, whether a guarded public write to destinationOwner and a
+// trusted record are allowed once the service has read the case's read. Where expected has event, the rejection
+// the service reports for the last entry, the live order's result, has that reason and names that suspect, ""
+// and "" where it names no one; a case without event says nothing of it.
 func TestReceiverRulesVectors(t *testing.T) {
 	refusals := map[string]bool{}
 	writes := map[reason.Code]bool{}
 	records := map[bool]bool{}
-	for _, kind := range []string{"requests", "influenceItems", "servedUnverified", "attestation", "refusals",
-		"trustedRecord"} {
+	events := map[string]int{}
+	earlier := 0
+	for _, k := range receiverKinds {
+		kind := k.kind
 		t.Run(kind, func(t *testing.T) {
 			cases := vectors.Rules(t).Get(kind)
-			if cases.Len() == 0 {
-				t.Fatalf("the rules have no %s case", kind)
+			if cases.Len() != k.cases {
+				t.Fatalf("the rules have %d %s cases, want %d", cases.Len(), kind, k.cases)
 			}
 			cases.Each(func(name string, c vectors.Node) {
 				t.Run(name, func(t *testing.T) {
@@ -50,6 +65,27 @@ func TestReceiverRulesVectors(t *testing.T) {
 					handover.Match(t, "handed on", a.HandOver, handover.Expected(t, e.Get("handedOn").Raw()))
 					if a.HandOver != nil && a.HandOver.Verified() != a.Verified {
 						t.Errorf("the hand-over's Verified is %v, the request's %v", a.HandOver.Verified(), a.Verified)
+					}
+					if c.Has("earlier") {
+						earlier++
+					}
+					if e.Has("event") {
+						ev := e.Get("event")
+						want := verify.Result{Reason: reason.Code(ev.Get("reason").Str()),
+							SuspectSvc: ev.Get("suspectSvc").Str(), SuspectInst: ev.Get("suspectInst").Str()}
+						if a.Result == nil {
+							t.Fatalf("the service reports no result, want the event %+v", want)
+						}
+						got := *a.Result
+						got.HandOver = nil
+						if got != want {
+							t.Errorf("the service reports %+v, want the event %+v", got, want)
+						}
+						named := "names no one"
+						if want.SuspectSvc != "" {
+							named = "names a suspect"
+						}
+						events[string(want.Reason)+" "+named]++
 					}
 					refusals[want.refusal] = true
 					read := entries(c.Get("read"))
@@ -86,6 +122,24 @@ func TestReceiverRulesVectors(t *testing.T) {
 	}
 	if !records[true] || !records[false] {
 		t.Errorf("the receiver cases' trusted records are %v; want both granted and refused", records)
+	}
+	// The proof commitment at a receiver: check 8b's refusal, the events that pin who a result names, with and
+	// without a suspect for each of the two codes, and the cases that enter an earlier request first.
+	if !refusals[`403 {"reason":"PROOF_MISMATCH"}`] || !refusals[`403 {"reason":"PATH_NOT_ALLOWED"}`] {
+		t.Errorf("no receiver case is refused 403 PROOF_MISMATCH, or none 403 PATH_NOT_ALLOWED")
+	}
+	for _, want := range []string{"PROOF_MISMATCH names no one", "PROOF_MISMATCH names a suspect",
+		"PATH_NOT_ALLOWED names a suspect"} {
+		if events[want] == 0 {
+			t.Errorf("no receiver case's event is one that %s", want)
+		}
+	}
+	total := 0
+	for _, n := range events {
+		total += n
+	}
+	if total != 9 || earlier != 7 {
+		t.Errorf("%d cases state an event and %d enter an earlier request; want 9 and 7", total, earlier)
 	}
 }
 
@@ -143,8 +197,10 @@ func expectedAnswer(t testing.TB, e vectors.Node) answer {
 	return want
 }
 
-// runReceiverCase runs receiver case c and returns its last entry's Accepted. A case with no request is work
-// outside any request: the zero Accepted.
+// runReceiverCase runs receiver case c and returns its last entry's Accepted: each request of earlier, when the
+// case has it, is entered once, in order, then the case's request uses times, by the same peer, under the same
+// mode and against the receiver's one nonce cache. A case with no request is work outside any request: the zero
+// Accepted.
 func runReceiverCase(t *testing.T, c vectors.Node) paztporthttp.Accepted {
 	t.Helper()
 	r := caseReceiver(t, c)
@@ -154,6 +210,14 @@ func runReceiverCase(t *testing.T, c vectors.Node) paztporthttp.Accepted {
 	req := caseRequest(t, c.Get("request"))
 	peer := casePeer(c.Get("peer"))
 	mode := caseMode(t, c.Get("mode"))
+	if c.Has("earlier") {
+		if c.Get("earlier").Len() == 0 {
+			t.Fatal("the case's earlier holds no request")
+		}
+		c.Get("earlier").Each(func(_ string, e vectors.Node) {
+			r.Accept(t.Context(), caseRequest(t, e), peer, mode)
+		})
+	}
 	uses := c.Get("uses").Int()
 	if uses < 1 {
 		t.Fatalf("the case runs %d times", uses)
@@ -174,7 +238,7 @@ func caseReceiver(t *testing.T, c vectors.Node) *paztporthttp.Receiver {
 	svc := s.Get("svc").Str()
 	origin := s.Get("origin").Bool()
 	now := c.Get("now").Int()
-	priv, _ := vectors.RulesKey(t, svc)
+	priv, _ := vectorkey.Rules(t, svc)
 	r := &paztporthttp.Receiver{
 		Name:   svc,
 		Origin: origin,
@@ -236,8 +300,8 @@ func pinnedVerifier(t testing.TB, material string, cfg verify.Config) *verify.Ve
 	if err != nil {
 		t.Fatalf("ParseRootFile: %v", err)
 	}
-	_, pub := vectors.RulesKey(t, m.PolicyKey)
-	cfg, err = verify.Pinned([]policy.KeyringFile{kf}, []policy.Root{root}, keys.EncodePublic(pub), cfg)
+	_, pub := vectorkey.Rules(t, m.PolicyKey)
+	cfg, err = verify.Pinned([]policy.KeyringFile{kf}, []policy.Root{root}, pub.Text(), cfg)
 	if err != nil {
 		t.Fatalf("Pinned: %v", err)
 	}

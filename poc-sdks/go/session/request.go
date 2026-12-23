@@ -9,6 +9,7 @@ import (
 	"maps"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
+	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
 )
 
@@ -20,9 +21,9 @@ import (
 type Request struct {
 	// ClientRoot is the client's signed root, its notAfter inside it, or nil to ask for an unsafe session.
 	ClientRoot *policy.Root
-	// ClientPolicyKey is the client's policy public key, as base64url SubjectPublicKeyInfo.
+	// ClientPolicyKey is the client's policy public key, a key text.
 	ClientPolicyKey string
-	// ClientKeyring maps each of the client's services, a route node, to its public key.
+	// ClientKeyring maps each of the client's services, a route node, to its public key, a key text.
 	ClientKeyring map[string]string
 	// ClientKeyringSig is the client policy key's signature over the keyring, never empty.
 	ClientKeyringSig string
@@ -56,9 +57,11 @@ func NewRequest(root *policy.Root, policyKey string, kf policy.KeyringFile, nonc
 
 // ParseRequest reads a request from its wire bytes, as a server reads a request it received. It refuses
 // bytes that are not exactly the canonical bytes of one object of the request's six members: clientRoot
-// null or a signed root with exactly its members, string clientPolicyKey and nonce, a clientKeyring object
-// of strings naming each service by a route node, a non-empty string clientKeyringSig and a
-// clientKeyringNotAfter in [0, 2^53 - 1]. A server answers a refusal as Invalid params.
+// null or a signed root with exactly its members, a string nonce, a clientPolicyKey that is a key text, a
+// clientKeyring object naming each service by a route node, its every value a key text, a non-empty string
+// clientKeyringSig and a clientKeyringNotAfter in [0, 2^53 - 1]. A server answers a refusal as Invalid params.
+// A key text is judged by its grammar alone (keys.IsKeyText): one in a suite the server does not implement is
+// not malformed, so the request reads, and the key verifies nothing.
 //
 // It reads; it checks no signature or length. OpensSession and Status judge the request read.
 func ParseRequest(b []byte) (Request, error) {
@@ -123,7 +126,13 @@ func (r Request) check() error {
 	if r.ClientKeyringSig == "" {
 		return errors.New(`the member "clientKeyringSig" is empty`)
 	}
-	return routeNodes(r.ClientKeyring, "clientKeyring")
+	if !keys.IsKeyText(r.ClientPolicyKey) {
+		return errors.New(`the member "clientPolicyKey" is not a key text (<suite>.<base64url>)`)
+	}
+	if err := routeNodes(r.ClientKeyring, "clientKeyring"); err != nil {
+		return err
+	}
+	return keyTexts(r.ClientKeyring, "clientKeyring")
 }
 
 // Wire returns the request's wire bytes, its canonical bytes. It refuses a request ParseRequest would
@@ -211,6 +220,16 @@ func routeNodes(services map[string]string, name string) error {
 	for svc := range services {
 		if policy.ValidNode(svc) != nil {
 			return fmt.Errorf("the member %q names a service by something that is not a route node", name)
+		}
+	}
+	return nil
+}
+
+// keyTexts refuses services, the member name, unless every value is a key text. It quotes no key.
+func keyTexts(services map[string]string, name string) error {
+	for _, text := range services {
+		if !keys.IsKeyText(text) {
+			return fmt.Errorf("the member %q holds a value that is not a key text (<suite>.<base64url>)", name)
 		}
 	}
 	return nil

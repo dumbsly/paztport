@@ -16,7 +16,7 @@ import (
 // codes are every code the package defines.
 var codes = []reason.Code{
 	reason.OK, reason.ChainMissing, reason.BadOrigin, reason.BadSignature, reason.BrokenLink, reason.Expired,
-	reason.RIDMismatch, reason.BindingMismatch, reason.Replay, reason.PathNotAllowed, reason.SessionUnknown,
+	reason.RIDMismatch, reason.BindingMismatch, reason.ProofMismatch, reason.Replay, reason.PathNotAllowed, reason.SessionUnknown,
 	reason.InfluenceMismatch, reason.PeerMismatch, reason.PolicyExpired, reason.TimeMismatch,
 	reason.PromptMismatch, reason.OutsideSession, reason.InfluenceDenied, reason.UnsafeSession,
 	reason.ExtensionMismatch, reason.ExtensionNotAllowed, reason.ExtensionRequired, reason.IntentMismatch,
@@ -26,7 +26,7 @@ var codes = []reason.Code{
 // profile are the codes only the MCP profile and the client's local gate give, which the module leaves
 // out with the profile.
 var profile = []string{
-	"PROOF_MISMATCH", "RULES_MISMATCH", "VERDICT_MISMATCH", "CLIENT_PATH_NOT_ALLOWED", "SCOPE_DENIED", "UNCHECKABLE",
+	"RULES_MISMATCH", "VERDICT_MISMATCH", "CLIENT_PATH_NOT_ALLOWED", "SCOPE_DENIED", "UNCHECKABLE",
 }
 
 // TestCodesAreTheSpecs checks the codes against the table in verification.md's "Reason codes": each code's

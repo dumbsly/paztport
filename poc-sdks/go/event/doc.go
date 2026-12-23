@@ -8,12 +8,12 @@
 // An [Event] travels as its canonical (JCS) bytes, which [Event.Wire] writes, inside a signed [Envelope]:
 // [SignEnvelope] signs the base64url text of those bytes, the payload, over the bytes
 //
-//	utf8("paztport-event\n" || payload)
+//	utf8("paztport-event\n") || utf8(suite) || 0x0A || utf8(payload)
 //
-// that [EnvelopeSigningBytes] returns, and [Envelope.Wire] writes the body sent to the responder. The
-// prefix, [Domain], keeps an event signature from being read as a stamp, or as anything else the same key
-// signs. This package sends nothing: the code that embeds it carries the body, over HTTP as a POST to the
-// responder's /events path.
+// with suite the name of the signing key's suite, that [EnvelopeSigningBytes] returns, and [Envelope.Wire] writes
+// the body sent to the responder. The prefix, [Domain], keeps an event signature from being read as a stamp, or
+// as anything else the same key signs. This package sends nothing: the code that embeds it carries the body, over
+// HTTP as a POST to the responder's /events path.
 //
 // Anyone who can reach a responder can send it a body, so a [Responder] accepts an event only when an
 // allowed signer signed it, its ts is within [WindowMs] of the responder's clock, either way, and its id is

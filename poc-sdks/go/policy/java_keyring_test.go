@@ -4,7 +4,6 @@
 package policy_test
 
 import (
-	"crypto/ed25519"
 	"os"
 	"path/filepath"
 	"testing"
@@ -70,8 +69,8 @@ func TestReadsTheJavaKeyring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := keys.EncodePublic(priv.Public().(ed25519.PublicKey)); got != pin {
-		t.Fatalf("policy.key's public key is %s, not policy.pub's %s", got, pin)
+	if priv.Public().Text() != pin {
+		t.Fatal("policy.key's public key is not policy.pub's")
 	}
 	if _, err := influence.LoadBoundaryKey(filepath.Join(dir, "boundary.key")); err != nil {
 		t.Fatal(err)

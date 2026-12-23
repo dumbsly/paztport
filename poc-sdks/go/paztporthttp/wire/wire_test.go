@@ -5,7 +5,6 @@ package wire_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -15,9 +14,12 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/handover"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
+	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp/wire"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
 	"github.com/dumbsly/paztport/poc-sdks/go/reason"
@@ -425,8 +427,10 @@ func TestCheckResponseReceiver(t *testing.T) {
 	refused(t, check(t, c, c.header), c, reason.BindingMismatch)
 }
 
-// TestCheckResponseProof checks the route with the proof the caller sent; with none, or one that can't be
-// written, the route is not proved.
+// TestCheckResponseProof checks the response with the proof the caller sent, which its own request stamp, the
+// last of the chain sent, committed to (check 8b). Checked with none, or with one that can't be written and so
+// could not have been sent, the proof is not the one that stamp signed for: PROOF_MISMATCH, which holds unless
+// the caller itself is at fault, names no one and spends no key.
 func TestCheckResponseProof(t *testing.T) {
 	rc := okCase(t)
 	unwritable := rc.proof
@@ -438,8 +442,7 @@ func TestCheckResponseProof(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CheckResponse: %v", err)
 			}
-			// with no peer an unproven route names no one: no stamp covers the proof
-			w := verify.Result{Reason: reason.PathNotAllowed}
+			w := verify.Result{Reason: reason.ProofMismatch}
 			if got.Result != w {
 				t.Fatalf("Result = %+v, want %+v", got.Result, w)
 			}
@@ -618,7 +621,7 @@ func TestEncodeChain(t *testing.T) {
 	}
 }
 
-// TestEncodeProof writes the mesh proof's token as v4.json holds it, and refuses a proof that can't be
+// TestEncodeProof writes the mesh proof's token as v5.json holds it, and refuses a proof that can't be
 // written.
 func TestEncodeProof(t *testing.T) {
 	rc := okCase(t)
@@ -626,7 +629,7 @@ func TestEncodeProof(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeProof: %v", err)
 	}
-	want := vectors.Load(t, "v4.json").Get("policies").Get("mesh").Get("proofTokens").Get("gateway/orders/payment").Str()
+	want := vectors.Load(t, "v5.json").Get("policies").Get("mesh").Get("proofTokens").Get("gateway/orders/payment").Str()
 	if tok != want {
 		t.Fatalf("EncodeProof = %s, want %s", tok, want)
 	}
@@ -738,18 +741,18 @@ func FuzzCheckResponseHeader(f *testing.F) {
 // influence is the extension the "response ok" case's caller acts on.
 const influence = "influence"
 
-// okCase returns http-v4.json's "response ok" case, read.
+// okCase returns http-v5.json's "response ok" case, read.
 func okCase(t testing.TB) responseCase {
 	t.Helper()
 	var rc *responseCase
-	vectors.Load(t, "http-v4.json").Get("responses").Each(func(name string, c vectors.Node) {
+	vectors.Load(t, "http-v5.json").Get("responses").Each(func(name string, c vectors.Node) {
 		if name == "response ok" {
 			r := readResponseCase(t, c)
 			rc = &r
 		}
 	})
 	if rc == nil {
-		t.Fatal(`http-v4.json has no "response ok" case`)
+		t.Fatal(`http-v5.json has no "response ok" case`)
 	}
 	return *rc
 }
@@ -855,23 +858,35 @@ func signedCall(t *testing.T, rc responseCase, sentBlocks stamp.Blocks, respBloc
 	t.Helper()
 	now := rc.cfg.Now()
 	sign := func(s stamp.Stamp) stamp.Stamp {
-		key, _ := vectors.VectorKey(t, s.Svc)
+		key, _ := vectorkey.Vector(t, s.Svc)
 		signed, err := stamp.Sign(s, key)
 		if err != nil {
 			t.Fatalf("Sign: %v", err)
 		}
 		return signed
 	}
+	link := func(s stamp.Stamp) string {
+		prev, err := stamp.PrevOf(s.Sig)
+		if err != nil {
+			t.Fatalf("PrevOf: %v", err)
+		}
+		return prev
+	}
+	// The caller's own request stamp, the last sent, commits to the proof it sent with the call.
+	commitment, err := policy.CommitProof(&rc.proof)
+	if err != nil {
+		t.Fatalf("CommitProof: %v", err)
+	}
 	gw := sign(stamp.Stamp{Svc: "gateway", Inst: "gw-1", RID: "rid-blocks", TS: now - 1000, Rcv: "orders", Bind: "b",
 		Ext: sentBlocks[0].Commit()})
 	ord := sign(stamp.Stamp{Svc: "orders", Inst: "ord-1", RID: "rid-blocks", TS: now - 500, Rcv: "payment", Bind: "b",
-		Ext: sentBlocks[1].Commit(), Prev: gw.Sig})
+		Ext: sentBlocks[1].Commit(), Proof: commitment, Prev: link(gw)})
 	bind, err := stamp.ResponseBinding(wire.ResultHash(rc.status, rc.body), "rid-blocks")
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp := sign(stamp.Stamp{Svc: "payment", Inst: "pay-1", RID: "rid-blocks", TS: now, Rcv: "orders", Bind: bind,
-		Ext: respBlock.Commit(), Prev: ord.Sig})
+		Ext: respBlock.Commit(), Prev: link(ord)})
 	header, err := wire.EncodeResponse(resp, respBlock)
 	if err != nil {
 		t.Fatalf("EncodeResponse: %v", err)
@@ -914,35 +929,44 @@ func (c *recordingCache) TTL() int64 { return verify.NonceTTLMs }
 func TestCheckResponseNonceKeyKeepsTheOperation(t *testing.T) {
 	rc := okCase(t)
 	now := rc.cfg.Now()
-	gwKey, _ := vectors.VectorKey(t, "gateway")
-	ordKey, _ := vectors.VectorKey(t, "orders")
-	sign := func(s stamp.Stamp, k ed25519.PrivateKey) stamp.Stamp {
+	gwKey, _ := vectorkey.Vector(t, "gateway")
+	ordKey, _ := vectorkey.Vector(t, "orders")
+	sign := func(s stamp.Stamp, k keys.Private) stamp.Stamp {
 		signed, err := stamp.Sign(s, k)
 		if err != nil {
 			t.Fatalf("Sign: %v", err)
 		}
 		return signed
 	}
+	// The caller's own request stamp commits to the proof it sent, which check 8b holds the response to.
+	salt := []byte("0123456789abcdef")
+	proof := policy.Proof{LeafSalt: b64.Encode(salt), RootID: "ops"}
+	commitment, err := policy.CommitProof(&proof)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sent := stamp.Chain{sign(stamp.Stamp{Svc: "gateway", Inst: "gw-1", RID: "rid-op", TS: now, Rcv: "orders#createOrder",
-		Bind: "b"}, gwKey)}
+		Bind: "b", Proof: commitment}, gwKey)}
+	link, err := stamp.PrevOf(sent[0].Sig)
+	if err != nil {
+		t.Fatal(err)
+	}
 	hash := wire.ResultHash(200, []byte("ok"))
 	bind, err := stamp.ResponseBinding(hash, "rid-op")
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp := sign(stamp.Stamp{Svc: "orders", Inst: "ord-1", RID: "rid-op", TS: now, Rcv: "gateway", Bind: bind,
-		Prev: sent[0].Sig}, ordKey)
+		Prev: link}, ordKey)
 	header, err := wire.EncodeResponse(resp, stamp.EmptyBlock)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	salt := []byte("0123456789abcdef")
 	root, err := policy.LeafHash(salt, "gateway/orders#createOrder")
 	if err != nil {
 		t.Fatal(err)
 	}
-	proof := policy.Proof{LeafSalt: salt, RootID: "ops"}
 	rc.cfg.Roots = []verify.PinnedRoot{{Root: root, RootID: "ops", NotAfter: rc.cfg.PolicyNotAfter}}
 	rc.cfg.AllowedOrigins = []string{"gateway"}
 	cache := verify.NewMemoryNonceCache(verify.NonceTTLMs)

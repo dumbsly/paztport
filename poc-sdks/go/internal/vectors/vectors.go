@@ -72,7 +72,7 @@ type value struct {
 	kids  []*value // an object's member values or an array's items, in file order
 }
 
-// Load returns the root of vector file file (such as "v4.json"), found in the poc-sdks/spec/vectors
+// Load returns the root of vector file file (such as "v5.json"), found in the poc-sdks/spec/vectors
 // directory at or above the working directory. It fails t if the file cannot be read, is not JSON, or
 // repeats a member name in an object.
 func Load(t testing.TB, file string) Node {
@@ -471,16 +471,21 @@ const (
 	spkiPrefix  = "\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00"
 )
 
-// keyFiles are the version 4 vector files with a keys section.
-var keyFiles = []string{"v4.json", "events.json", "http-v4.json"}
+// suite is the suite every key of the vector files' own is in, and the prefix of its key text.
+const suite = "ed25519."
 
-// VectorKey returns the vector key called name, derived by the vector files' rule: its seed is
-// SHA-256("paztport-v3-vector-key:" + name), a seed string both version 4 files keep from version 3's, as their
-// about says. It fails the test unless some vector file's keys lists name, and every file that lists it gives
-// this key's priv (PKCS#8) and pub (SPKI) as base64url.
-func VectorKey(t testing.TB, name string) (ed25519.PrivateKey, ed25519.PublicKey) {
+// keyFiles are the vector files with a keys section.
+var keyFiles = []string{"v5.json", "events.json", "http-v5.json"}
+
+// VectorKey returns the vector key called name as its key texts, private then public, derived by the vector
+// files' rule: its seed is SHA-256("paztport-v3-vector-key:" + name), a seed string the files keep from version
+// 3's, as their about says, and each text is "ed25519." then the base64url of the key's PKCS#8 or SPKI. It fails
+// the test unless some vector file's keys lists name, and every file that lists it gives these two texts as its
+// priv and pub. An entry with no priv, such as events.json's payment-mldsa44, is not one of a file's own keys and
+// is not a vector key: a test reads its pub from the file.
+func VectorKey(t testing.TB, name string) (priv, pub string) {
 	t.Helper()
-	priv, pub, wantPriv, wantPub := derivedKey(name)
+	_, wantPriv, wantPub := derivedKey(name)
 	listed := false
 	for _, file := range keyFiles {
 		keys := Load(t, file).Get("keys")
@@ -488,24 +493,42 @@ func VectorKey(t testing.TB, name string) (ed25519.PrivateKey, ed25519.PublicKey
 			continue
 		}
 		listed = true
-		key := keys.Get(name)
-		if key.Get("priv").Str() != wantPriv || key.Get("pub").Str() != wantPub {
-			t.Fatalf("vectors: %s gives key %q other than the vector files' rule derives", file, name)
-		}
+		checkKey(t, file+"'s keys", keys.Get(name), name, wantPriv, wantPub)
 	}
 	if !listed {
 		t.Fatalf("vectors: no vector file lists the key %q", name)
 	}
-	return priv, pub
+	return wantPriv, wantPub
 }
 
-// derivedKey returns the vector key called name, derived by the vector files' rule, and its priv (PKCS#8) and pub
-// (SPKI) as a keys section gives them, in base64url.
-func derivedKey(name string) (priv ed25519.PrivateKey, pub ed25519.PublicKey, privText, pubText string) {
+// checkKey fails the test unless key, the entry called name in where, gives the texts the rule derives.
+func checkKey(t testing.TB, where string, key Node, name, wantPriv, wantPub string) {
+	t.Helper()
+	if !key.Has("priv") {
+		t.Fatalf("vectors: %s give %q no priv, so it is not one of the file's own keys", where, name)
+	}
+	if key.Get("priv").Str() != wantPriv || key.Get("pub").Str() != wantPub {
+		t.Fatalf("vectors: %s give key %q other than the vector files' rule derives", where, name)
+	}
+}
+
+// RawSign returns the bare Ed25519 signature of the vector key called name over msg exactly as given, with no
+// domain prefix or suite line added. A test signs with it the bytes no SDK signer would sign: a message as an
+// earlier wire version signed it, or one that names another suite than the key's own.
+func RawSign(t testing.TB, name string, msg []byte) []byte {
+	t.Helper()
+	RulesKey(t, name) // fails the test unless the rules, or a vector file, list the key
+	priv, _, _ := derivedKey(name)
+	return ed25519.Sign(priv, msg)
+}
+
+// derivedKey returns the vector key called name, derived by the vector files' rule, and the key texts a keys
+// section gives as its priv (PKCS#8) and pub (SPKI).
+func derivedKey(name string) (priv ed25519.PrivateKey, privText, pubText string) {
 	seed := sha256.Sum256([]byte("paztport-v3-vector-key:" + name))
 	priv = ed25519.NewKeyFromSeed(seed[:])
-	pub = priv.Public().(ed25519.PublicKey)
-	privText = base64.RawURLEncoding.EncodeToString([]byte(pkcs8Prefix + string(seed[:])))
-	pubText = base64.RawURLEncoding.EncodeToString([]byte(spkiPrefix + string(pub)))
-	return priv, pub, privText, pubText
+	pub := priv.Public().(ed25519.PublicKey)
+	privText = suite + base64.RawURLEncoding.EncodeToString([]byte(pkcs8Prefix+string(seed[:])))
+	pubText = suite + base64.RawURLEncoding.EncodeToString([]byte(spkiPrefix+string(pub)))
+	return priv, privText, pubText
 }

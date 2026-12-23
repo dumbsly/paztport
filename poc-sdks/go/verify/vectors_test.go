@@ -13,54 +13,76 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/handover"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
+	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
 	"github.com/dumbsly/paztport/poc-sdks/go/reason"
 	"github.com/dumbsly/paztport/poc-sdks/go/verify"
 )
 
-// The core's replays of v4.json live in stamp, verify, offline, session, policy and keys. As spec/README.md's
+// The core's replays of v5.json live in stamp, verify, offline, session, policy and keys. As spec/README.md's
 // Conformance section says of the SDKs that do not implement it, the MCP profile's sections are not replayed:
 // recordedLocalStep, responseAttestation, sessionParams, sessionResult, bindMcpCall and bindResult. The member
 // influence, the extension's sections, is replayed by the influence package, and its recordedCall by offline.
 
-// TestVectors replays v4.json's verify cases. Each builds its Config directly, with a fixed clock, a fresh
+// TestVectors replays v5.json's verify cases. Each builds its Config directly, with a fixed clock, a fresh
 // MemoryNonceCache of the case's nonceTtlMs and the extension settings the case gives, runs the verifier uses times
-// against that one cache, each use sent by its peer, and expects the last result, its hand-over included. A case
-// reads only its tokens, never the readable values beside them. A case that carries keyrings or roots gives the
+// against that one cache, each use sent by its peer with the proof the case gives that use, and expects the last
+// result, its hand-over included. Where a case states keySpent, the cache is then asked for the case's nonce key
+// once, at the case's now, and must have seen it exactly when keySpent says; and no case refused at check 8b,
+// PROOF_MISMATCH, has spent its key, whether or not it states keySpent. A case reads only its tokens, never the
+// readable values beside them. A case that carries keyrings or roots gives the
 // pinning factory's policyNotAfter for them: the earlier of the latest keyring notAfter and the latest root notAfter.
 func TestVectors(t *testing.T) {
-	v4 := vectors.Load(t, "v4.json")
-	cases := v4.Get("verify")
-	if cases.Len() != 95 {
-		t.Fatalf("v4.json has %d verify cases, want 95", cases.Len())
+	v5 := vectors.Load(t, "v5.json")
+	cases := v5.Get("verify")
+	if cases.Len() != 139 {
+		t.Fatalf("v5.json has %d verify cases, want 139", cases.Len())
 	}
 	// The codes the section exists for, from its data, so that a filtered run still checks they occur.
 	occur := map[reason.Code]bool{}
 	cases.Each(func(_ string, c vectors.Node) { occur[reason.Code(c.Get("expected").Get("reason").Str())] = true })
 	for _, code := range []reason.Code{
 		reason.ExtensionMismatch, reason.ExtensionNotAllowed, reason.ExtensionRequired, reason.PeerMismatch,
+		reason.ProofMismatch, reason.BrokenLink, reason.BadSignature, reason.PathNotAllowed,
 	} {
 		if !occur[code] {
 			t.Fatalf("no verify case expects %s", code)
 		}
 	}
+	stated, mismatches := 0, 0
 	cases.Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
 			if c.Has("keyrings") || c.Has("roots") {
 				policyNotAfter := c.Get("policyNotAfter").Int()
-				got := pinnedNotAfter(keyrings(t, c, policyNotAfter), roots(t, v4.With(t), c, policyNotAfter))
+				got := pinnedNotAfter(keyrings(t, c, policyNotAfter), roots(t, v5.With(t), c, policyNotAfter))
 				if got != policyNotAfter {
 					t.Fatalf("the members give policyNotAfter %d, the case %d", got, policyNotAfter)
 				}
 			}
-			got := replay(t, v4.With(t), c)
+			got, spent := replaySpending(t, v5.With(t), c)
 			matches(t, got, c)
 			if got.OK() != (got.Reason == reason.OK) {
 				t.Fatalf("OK() = %t for %s", got.OK(), got.Reason)
 			}
+			if c.Has("keySpent") {
+				stated++
+				if spent != c.Get("keySpent").Bool() {
+					t.Fatalf("the nonce key is spent: %t, want %t", spent, c.Get("keySpent").Bool())
+				}
+			}
+			if got.Reason == reason.ProofMismatch {
+				mismatches++
+				if spent {
+					t.Fatal("a request refused at check 8b spent its nonce key")
+				}
+			}
 		})
 	})
+	if stated != 30 || mismatches != 19 {
+		t.Fatalf("%d cases state keySpent and %d are PROOF_MISMATCH; want 30 and 19", stated, mismatches)
+	}
 }
 
 // matches checks got against what case c expects: its reason and suspect, and its hand-over, which is null for
@@ -90,8 +112,8 @@ func withoutHandOver(r verify.Result) verify.Result {
 // keyring that holds a signer's key the chain is BAD_SIGNATURE, and with another policy's root in place of
 // the one the proof comes from it is PATH_NOT_ALLOWED; so it is under a root past its window.
 func TestVectorsReadTheOptionalArrays(t *testing.T) {
-	v4 := vectors.Load(t, "v4.json")
-	v4.Get("verify").Each(func(name string, c vectors.Node) {
+	v5 := vectors.Load(t, "v5.json")
+	v5.Get("verify").Each(func(name string, c vectors.Node) {
 		if c.Has("keyrings") || c.Has("roots") {
 			return // already written as arrays: TestVectors replays it
 		}
@@ -99,12 +121,12 @@ func TestVectorsReadTheOptionalArrays(t *testing.T) {
 			t.Run(name+", split "+strconv.FormatBool(split), func(t *testing.T) {
 				c := c.With(t)
 				window := string(c.Get("policyNotAfter").Raw())
-				matches(t, replay(t, v4.With(t), asArrays(c, window, split)), c)
+				matches(t, replay(t, v5.With(t), asArrays(c, window, split)), c)
 			})
 		}
 	})
 	var ok vectors.Node
-	v4.Get("verify").Each(func(name string, c vectors.Node) {
+	v5.Get("verify").Each(func(name string, c vectors.Node) {
 		if name == "mcp call ok" {
 			ok = c
 		}
@@ -119,21 +141,21 @@ func TestVectorsReadTheOptionalArrays(t *testing.T) {
 	}
 	short := split.Rewrite([]string{"keyrings"},
 		vectors.Member{Name: "keyrings", Text: "[" + strings.Join(some, ", ") + "]"})
-	if got := replay(t, v4, short); got.Reason != reason.BadSignature {
+	if got := replay(t, v5, short); got.Reason != reason.BadSignature {
 		t.Errorf("without the second keyring: Verify = %+v, want BAD_SIGNATURE", got)
 	}
 	elsewhere := asArrays(ok, window, false).Rewrite([]string{"roots"},
 		vectors.Member{Name: "roots", Text: `[{"policy": "server", "notAfter": ` + window + `}]`})
-	if got := replay(t, v4, elsewhere); got.Reason != reason.PathNotAllowed {
+	if got := replay(t, v5, elsewhere); got.Reason != reason.PathNotAllowed {
 		t.Errorf("under another policy's root: Verify = %+v, want PATH_NOT_ALLOWED", got)
 	}
 	past := strconv.FormatInt(ok.Get("now").Int()-1, 10)
-	if got := replay(t, v4, asArrays(ok, past, false)); got.Reason != reason.BadSignature {
+	if got := replay(t, v5, asArrays(ok, past, false)); got.Reason != reason.BadSignature {
 		t.Errorf("under members past their windows: Verify = %+v, want BAD_SIGNATURE", got)
 	}
 	lapsed := asArrays(ok, window, false).Rewrite([]string{"roots"},
 		vectors.Member{Name: "roots", Text: `[{"policy": "client", "notAfter": ` + past + `}]`})
-	if got := replay(t, v4, lapsed); got.Reason != reason.PathNotAllowed {
+	if got := replay(t, v5, lapsed); got.Reason != reason.PathNotAllowed {
 		t.Errorf("under a root past its window: Verify = %+v, want PATH_NOT_ALLOWED", got)
 	}
 }
@@ -142,9 +164,9 @@ func TestVectorsReadTheOptionalArrays(t *testing.T) {
 // root has no notAfter, a shape the format gives only offline cases, rather than pinning it with a window
 // of its own choosing.
 func TestVectorsRefuseALiveMemberWithNoWindow(t *testing.T) {
-	v4 := vectors.Load(t, "v4.json")
+	v5 := vectors.Load(t, "v5.json")
 	var ok vectors.Node
-	v4.Get("verify").Each(func(name string, c vectors.Node) {
+	v5.Get("verify").Each(func(name string, c vectors.Node) {
 		if name == "mcp call ok" {
 			ok = c
 		}
@@ -162,7 +184,7 @@ func TestVectorsRefuseALiveMemberWithNoWindow(t *testing.T) {
 		want string
 	}{
 		{"a keyring", func(tb testing.TB) { keyrings(tb, keyringless.With(tb), single) }, "keyrings[0] has no"},
-		{"a root", func(tb testing.TB) { roots(tb, v4.With(tb), rootless.With(tb), single) }, "roots[0] has no"},
+		{"a root", func(tb testing.TB) { roots(tb, v5.With(tb), rootless.With(tb), single) }, "roots[0] has no"},
 	} {
 		if got := fatal(t, tt.pin); !strings.Contains(got, tt.want) {
 			t.Errorf("%s with no notAfter: the replay failed with %q, want %q", tt.name, got, tt.want)
@@ -213,20 +235,29 @@ func pinnedNotAfter(keyrings []verify.PinnedKeyring, roots []verify.PinnedRoot) 
 	return min(latestKeyring, latestRoot)
 }
 
-// replay runs case c of v4.json's verify section and returns the last result. Its settings act on the case's
-// actsOn and, where allowedExtensions is not null, carry only those names; each use is sent by the case's peer, or
-// by peers[i] for use i.
-func replay(t *testing.T, v4, c vectors.Node) verify.Result {
+// replay runs case c of v5.json's verify section and returns the last result: see replaySpending.
+func replay(t *testing.T, v5, c vectors.Node) verify.Result {
 	t.Helper()
-	p := v4.Get("policies").Get(c.Get("policy").Str())
+	got, _ := replaySpending(t, v5, c)
+	return got
+}
+
+// replaySpending runs case c of v5.json's verify section and returns the last result, and whether the case's
+// nonce key is then spent: the case's cache, asked for the key once after the last use, at the case's now, had
+// seen it. A case with no nonce key has none to spend. Its settings act on the case's actsOn and, where
+// allowedExtensions is not null, carry only those names; each use is sent by the case's peer, or by peers[i] for
+// use i, and receives the proof proofOf gives that use.
+func replaySpending(t *testing.T, v5, c vectors.Node) (verify.Result, bool) {
+	t.Helper()
 	now, policyNotAfter := c.Get("now").Int(), c.Get("policyNotAfter").Int()
+	nonces := verify.NewMemoryNonceCache(c.Get("nonceTtlMs").Int())
 	cfg := verify.Config{
 		Keyrings:       keyrings(t, c, policyNotAfter),
-		Roots:          roots(t, v4, c, policyNotAfter),
+		Roots:          roots(t, v5, c, policyNotAfter),
 		PolicyNotAfter: policyNotAfter,
 		AllowedOrigins: c.Get("allowedOrigins").Strs(),
 		Sess:           c.Get("sess").Str(),
-		Nonces:         verify.NewMemoryNonceCache(c.Get("nonceTtlMs").Int()),
+		Nonces:         nonces,
 		Now:            func() int64 { return now },
 		CallMaxAgeMs:   c.Get("callMaxAgeMs").Int(),
 		RunMaxAgeMs:    c.Get("runMaxAgeMs").Int(),
@@ -239,10 +270,6 @@ func replay(t *testing.T, v4, c vectors.Node) verify.Result {
 		Receiver:        c.Get("receiver").Str(),
 		ReceiverInRoute: c.Get("receiverInRoute").Bool(),
 		NonceKey:        optional(c.Get("nonceKey")),
-	}
-	if route := c.Get("proofRoute"); !route.IsNull() {
-		tok := p.Get("proofTokens").Get(route.Str()).Str()
-		in.Proof = &tok
 	}
 	uses := c.Get("uses").Int()
 	if uses < 1 {
@@ -264,12 +291,47 @@ func replay(t *testing.T, v4, c vectors.Node) verify.Result {
 		if !peer.IsNull() {
 			in.Peer = &verify.Peer{Svc: peer.Get("svc").Str(), Inst: peer.Get("inst").Str()}
 		}
+		in.Proof = proofOf(t, v5, c, int(i), int(uses))
 		var err error
 		if got, err = v.Verify(t.Context(), in); err != nil {
 			t.Fatalf("Verify: %v", err)
 		}
 	}
-	return got
+	if in.NonceKey == nil {
+		return got, false
+	}
+	spent, err := nonces.SeenBefore(t.Context(), *in.NonceKey, now)
+	if err != nil {
+		t.Fatalf("the nonce cache: %v", err)
+	}
+	return got, spent
+}
+
+// proofOf returns the token of the proof use i of case c receives, nil for none (spec README, v5.json): the
+// case's proofToken, the token received as it is, where it has one, the same for every use; otherwise the proof
+// of proofRoutes[i] in the case's policy, where it has proofRoutes, one for each use, the last of them being
+// proofRoute; otherwise the proof of proofRoute. A null route is no proof received.
+func proofOf(t testing.TB, v5, c vectors.Node, i, uses int) *string {
+	t.Helper()
+	if c.Has("proofToken") {
+		if c.Has("proofRoutes") {
+			t.Fatal("the case gives a proofToken and proofRoutes")
+		}
+		return optional(c.Get("proofToken"))
+	}
+	route := c.Get("proofRoute")
+	if c.Has("proofRoutes") {
+		routes := c.Get("proofRoutes")
+		if routes.Len() != uses || string(routes.Index(uses-1).Raw()) != string(route.Raw()) {
+			t.Fatalf("the case gives %d proofRoutes for %d uses, or its proofRoute is not the last", routes.Len(), uses)
+		}
+		route = routes.Index(i)
+	}
+	if route.IsNull() {
+		return nil
+	}
+	tok := v5.Get("policies").Get(c.Get("policy").Str()).Get("proofTokens").Get(route.Str()).Str()
+	return &tok
 }
 
 // expected returns the result case c expects.
@@ -304,34 +366,49 @@ func keyrings(t testing.TB, c vectors.Node, single int64) []verify.PinnedKeyring
 // roots returns the roots case c pins: its roots, each a policy's root until its own notAfter, which a
 // live member always has; otherwise its policy's root, until single. With roots, policy names only where
 // the case's proof comes from.
-func roots(t testing.TB, v4, c vectors.Node, single int64) []verify.PinnedRoot {
+func roots(t testing.TB, v5, c vectors.Node, single int64) []verify.PinnedRoot {
 	t.Helper()
 	if !c.Has("roots") {
-		return []verify.PinnedRoot{pinnedRoot(t, v4, c.Get("policy").Str(), single)}
+		return []verify.PinnedRoot{pinnedRoot(t, v5, c.Get("policy").Str(), single)}
 	}
 	var out []verify.PinnedRoot
 	for i := range c.Get("roots").Len() {
 		r := c.Get("roots").Index(i)
-		out = append(out, pinnedRoot(t, v4, r.Get("policy").Str(), window(t, r, "roots", i)))
+		out = append(out, pinnedRoot(t, v5, r.Get("policy").Str(), window(t, r, "roots", i)))
 	}
 	return out
 }
 
-// keyring returns the keyring ring names: each service to the vector key of the name it maps to.
+// keyring returns the keyring ring names: each service to the key of the name it maps to, a key of the file's
+// own, which is checked against the rule that derives it, or one of otherKeys, a key text the verifier cannot
+// use. A malformed text is never a keyring's: no verify case names one.
 func keyring(t testing.TB, ring vectors.Node) policy.Keyring {
 	t.Helper()
+	other := vectors.Load(t, "v5.json").Get("otherKeys")
 	k := policy.Keyring{}
 	for _, svc := range ring.Names() {
-		_, pub := vectors.VectorKey(t, ring.Get(svc).Str())
+		name := ring.Get(svc).Str()
+		if !other.Has(name) {
+			_, pub := vectorkey.Vector(t, name)
+			k[svc] = pub
+			continue
+		}
+		pub, err := keys.ParsePublic(other.Get(name).Str())
+		if err != nil {
+			t.Fatalf("the keyring names %q, which is not a key text: %v", name, err)
+		}
+		if pub.Usable() {
+			t.Fatalf("otherKeys' %q is a key the SDK can use", name)
+		}
 		k[svc] = pub
 	}
 	return k
 }
 
-// pinnedRoot returns the root of v4.json's policy name, until notAfter.
-func pinnedRoot(t testing.TB, v4 vectors.Node, name string, notAfter int64) verify.PinnedRoot {
+// pinnedRoot returns the root of v5.json's policy name, until notAfter.
+func pinnedRoot(t testing.TB, v5 vectors.Node, name string, notAfter int64) verify.PinnedRoot {
 	t.Helper()
-	p := v4.Get("policies").Get(name)
+	p := v5.Get("policies").Get(name)
 	root, err := b64.Decode(p.Get("root").Str())
 	if err != nil {
 		t.Fatalf("the policy's root: %v", err)

@@ -4,7 +4,6 @@
 package session
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 
@@ -26,16 +25,19 @@ func NewNonce() string {
 	return b64.Encode(b)
 }
 
-// OpensSession reports whether a request read by ParseRequest may open a session at all: its nonce is 16
-// bytes, its client root's signature, when it has a root, is 64 bytes, and its policy key and keyring have
-// canonical bytes, so that it has a session id. A server answers a request that fails this with an error
-// other than Method not found, and leaves its current session, if any, in place.
+// OpensSession reports whether a request read by ParseRequest may open a session at all (sessions.md, The
+// request): its nonce is 16 bytes, and its client root's sig, when it has a root, is canonical base64url, so
+// that there are bytes to hash and the session has an id. A server answers a request that fails this with an
+// error other than Method not found, over HTTP 400 NO_SESSION, and leaves its current session, if any, in place.
+//
+// The length of the root's sig is not looked at: an empty one and one of 63 bytes open a session. A sig of the
+// wrong length for its key's suite is a signature that does not verify, so Status opens that session unsafe.
 func OpensSession(req Request) bool {
 	nonce, err := b64.Decode(req.Nonce)
 	if err != nil || len(nonce) != nonceSize {
 		return false
 	}
-	if sig := rootSig(req.ClientRoot); sig != nil && len(sig) != ed25519.SignatureSize {
+	if _, ok := rootSig(req.ClientRoot); !ok {
 		return false
 	}
 	_, ok := keysHash(req.ClientPolicyKey, req.ClientKeyring)
@@ -43,20 +45,21 @@ func OpensSession(req Request) bool {
 }
 
 // DeriveID returns the session id, which binds both roots, both nonces and the client's policy key and
-// keyring:
+// keyring (sessions.md, The session id):
 //
-//	b64url(SHA-256(0x02 || flags || clientRootSig || serverRootSig || clientNonce || serverNonce || keysHash))
+//	b64url(SHA-256(0x02 || flags || SHA-256(clientRootSig) || SHA-256(serverRootSig) ||
+//	               clientNonce || serverNonce || keysHash))
 //
 // where flags is 0x01 when the client root is present plus 0x02 when the server root is, and keysHash is
 // SHA-256(JCS({"clientKeyring": clientKeyring, "clientPolicyKey": clientPolicyKey})). A nil root signature
-// means that side's root is absent; any other, an empty one included, is a present root's decoded sig. It
-// returns false, and no id, unless each root signature present is 64 bytes, each nonce 16, and the policy
-// key and keyring have canonical bytes. It takes the parts decoded; ID takes a handshake's messages.
+// means that side's root is absent, and its hash is left out; any other, an empty one included, is a present
+// root's decoded sig, of any length: the id takes its hash, so every part has a fixed length whatever suite the
+// root's key is in. It returns false, and no id, unless each nonce is 16 bytes and the policy key and keyring
+// have canonical bytes. It takes the parts decoded; ID takes a handshake's messages.
 func DeriveID(clientRootSig, serverRootSig, clientNonce, serverNonce []byte, clientPolicyKey string,
 	clientKeyring map[string]string) (string, bool) {
 	digest, ok := keysHash(clientPolicyKey, clientKeyring)
-	if !ok || !rootSigSize(clientRootSig) || !rootSigSize(serverRootSig) ||
-		len(clientNonce) != nonceSize || len(serverNonce) != nonceSize {
+	if !ok || len(clientNonce) != nonceSize || len(serverNonce) != nonceSize {
 		return "", false
 	}
 	var flags byte
@@ -68,8 +71,12 @@ func DeriveID(clientRootSig, serverRootSig, clientNonce, serverNonce []byte, cli
 	}
 	h := sha256.New()
 	h.Write([]byte{idDomain, flags})
-	h.Write(clientRootSig)
-	h.Write(serverRootSig)
+	for _, sig := range [][]byte{clientRootSig, serverRootSig} {
+		if sig != nil {
+			sum := sha256.Sum256(sig)
+			h.Write(sum[:])
+		}
+	}
 	h.Write(clientNonce)
 	h.Write(serverNonce)
 	h.Write(digest)
@@ -78,30 +85,37 @@ func DeriveID(clientRootSig, serverRootSig, clientNonce, serverNonce []byte, cli
 
 // ID returns the session id of a handshake of req and a reply with serverRoot, the server's root or nil
 // for none, and serverNonce, as base64url: DeriveID over the request's and the reply's members as they
-// travel. A root whose sig does not decode is still a present root, so it has no id, never the id of a
-// handshake without it. A server fills its reply's Sess with it, and a client checks the reply's Sess
-// against it. It returns false, and no id, where DeriveID does.
+// travel. A root whose sig is not canonical base64url is still a present root with no bytes to hash, so the
+// handshake has no id, never the id of one without that root. A server fills its reply's Sess with it, and a
+// client checks the reply's Sess against it. It returns false, and no id, for such a root and where DeriveID
+// does.
 func ID(req Request, serverRoot *policy.Root, serverNonce string) (string, bool) {
+	clientSig, ok := rootSig(req.ClientRoot)
+	if !ok {
+		return "", false
+	}
+	serverSig, ok := rootSig(serverRoot)
+	if !ok {
+		return "", false
+	}
 	// A nonce that does not decode is no bytes, which DeriveID refuses as it refuses any length but 16.
 	clientNonce, _ := b64.Decode(req.Nonce)
 	nonce, _ := b64.Decode(serverNonce)
-	return DeriveID(rootSig(req.ClientRoot), rootSig(serverRoot), clientNonce, nonce, req.ClientPolicyKey,
-		req.ClientKeyring)
+	return DeriveID(clientSig, serverSig, clientNonce, nonce, req.ClientPolicyKey, req.ClientKeyring)
 }
 
-// rootSig returns root's decoded sig, or nil when there is no root. A present root's sig is never nil,
-// even when it does not decode, so that DeriveID refuses it rather than taking the root as absent.
-func rootSig(root *policy.Root) []byte {
+// rootSig returns root's decoded sig, nil when there is no root, and false when a present root's sig is not
+// canonical base64url. A present root's sig is never nil, even when it is empty, so that DeriveID never takes
+// the root as absent.
+func rootSig(root *policy.Root) ([]byte, bool) {
 	if root == nil {
-		return nil
+		return nil, true
 	}
-	sig, _ := b64.Decode(root.Sig) // a sig that does not decode is no bytes, which no length allows
-	return append([]byte{}, sig...)
-}
-
-// rootSigSize reports whether sig is absent (nil) or 64 bytes.
-func rootSigSize(sig []byte) bool {
-	return sig == nil || len(sig) == ed25519.SignatureSize
+	sig, err := b64.Decode(root.Sig)
+	if err != nil {
+		return nil, false
+	}
+	return append([]byte{}, sig...), true
 }
 
 // keysHash returns SHA-256 of the canonical bytes of {clientKeyring, clientPolicyKey}, and false when they

@@ -4,16 +4,17 @@
 package chaincheck_test
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/chaincheck"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
-	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
+	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
 	"github.com/dumbsly/paztport/poc-sdks/go/reason"
 	"github.com/dumbsly/paztport/poc-sdks/go/stamp"
@@ -29,9 +30,13 @@ func chain(t *testing.T, rid string) (stamp.Chain, policy.Keyring) {
 	}
 	for i, s := range c {
 		if i > 0 {
-			s.Prev = c[i-1].Sig
+			prev, err := stamp.PrevOf(c[i-1].Sig)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Prev = prev
 		}
-		priv, pub := vectors.VectorKey(t, s.Svc)
+		priv, pub := vectorkey.Vector(t, s.Svc)
 		keyring[s.Svc] = pub
 		signed, err := stamp.Sign(s, priv)
 		if err != nil {
@@ -292,28 +297,268 @@ func TestCurrent(t *testing.T) {
 }
 
 // TestKeysFor checks that the keys keyrings give a service are looked up by its own name in each, in their
-// order, each distinct key once however many keyrings hold it, and that none is none.
+// order, each distinct key once however many keyrings hold it, and that none is none. Keys are told apart by
+// their text: the same bytes under another suite are another key, and a key the SDK cannot use is kept.
 func TestKeysFor(t *testing.T) {
-	_, a := vectors.VectorKey(t, "gateway")
-	_, b := vectors.VectorKey(t, "orders")
-	copyOfA := ed25519.PublicKey(slices.Clone(a))
+	_, a := vectorkey.Vector(t, "gateway")
+	_, b := vectorkey.Vector(t, "orders")
+	again, err := keys.ParsePublic(a.Text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	relabelled, err := keys.ParsePublic(vectorkey.Relabel(t, a.Text(), "mldsa44"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	keyrings := []policy.Keyring{
 		{"orders": a},
 		nil,
-		{"orders": copyOfA, "Orders": b},
+		{"orders": again, "Orders": b},
 		{"orders": b, "gateway": a},
 		{"orders-1": b},
+		{"orders": relabelled},
+		{"orders": relabelled},
 	}
 	got := chaincheck.KeysFor(keyrings, "orders")
-	if len(got) != 2 || !got[0].Equal(a) || !got[1].Equal(b) {
-		t.Fatalf("KeysFor = %x, want %x then %x", got, a, b)
+	if !slices.Equal(got, []keys.Public{a, b, relabelled}) {
+		t.Fatalf("KeysFor = %v, want the two keys then the relabelled one, each once", got)
+	}
+	if got[2].Usable() {
+		t.Fatal("the relabelled key is usable")
 	}
 	for _, svc := range []string{"payment", "", "Orders "} {
 		if got := chaincheck.KeysFor(keyrings[:2], svc); len(got) != 0 {
-			t.Errorf("KeysFor(%q) = %x, want none", svc, got)
+			t.Errorf("KeysFor(%q) = %v, want none", svc, got)
 		}
 	}
 	if got := chaincheck.KeysFor(nil, "orders"); len(got) != 0 {
-		t.Errorf("KeysFor of no keyring = %x, want none", got)
+		t.Errorf("KeysFor of no keyring = %v, want none", got)
 	}
+}
+
+// TestAKeyThatCannotBeUsedVerifiesNothing holds check 3 to the suites rule: a service whose only keys cannot be
+// used is BAD_SIGNATURE, as under a wrong key; such a key for one service leaves every other service verifying;
+// and a service with one unusable and one good key verifies under the good one.
+func TestAKeyThatCannotBeUsedVerifiesNothing(t *testing.T) {
+	c, keyring := chain(t, "rid-1")
+	stamps := func(keyrings ...policy.Keyring) reason.Code {
+		return chaincheck.Stamps(c, keyrings, []string{"gateway"}, "", "payment", nil)
+	}
+	if got := stamps(keyring); got != reason.OK {
+		t.Fatalf("the chain the cases edit is %s", got)
+	}
+	orders := keyring["orders"].Text()
+	for name, text := range map[string]string{
+		"orders' bytes under a suite no SDK builds": vectorkey.Relabel(t, orders, "mldsa44"),
+		"ed25519 bytes that are not a key":          orders[:len(orders)-2] + "g",
+	} {
+		unusable, err := keys.ParsePublic(text)
+		if err != nil || unusable.Usable() {
+			t.Fatalf("%s: the key reads %v and is usable %v", name, err, unusable.Usable())
+		}
+		only := policy.Keyring{"gateway": keyring["gateway"], "orders": unusable}
+		if got := stamps(only); got != reason.BadSignature {
+			t.Errorf("%s as orders' only key: Stamps = %s, want BAD_SIGNATURE", name, got)
+		}
+		// Unusable keys for other services change nothing for this chain's signers.
+		others := policy.Keyring{"gateway": keyring["gateway"], "orders": keyring["orders"], "payment": unusable,
+			"search": unusable}
+		if got := stamps(others); got != reason.OK {
+			t.Errorf("%s as other services' key: Stamps = %s, want OK", name, got)
+		}
+		// One unusable and one good key across two keyrings, in either order.
+		if got := stamps(only, keyring); got != reason.OK {
+			t.Errorf("%s then the good key: Stamps = %s, want OK", name, got)
+		}
+		if got := stamps(keyring, only); got != reason.OK {
+			t.Errorf("the good key then %s: Stamps = %s, want OK", name, got)
+		}
+	}
+	// A service in no keyring is BAD_SIGNATURE too: the verifier has no code for an unknown key.
+	if got := stamps(policy.Keyring{"gateway": keyring["gateway"]}); got != reason.BadSignature {
+		t.Errorf("Stamps with no key for orders = %s, want BAD_SIGNATURE", got)
+	}
+}
+
+// TestTheLinkIsTheHashOfTheSigBefore holds check 3's link to stamp.PrevOf: the chain is signed whole each time,
+// so each case fails for its prev alone.
+func TestTheLinkIsTheHashOfTheSigBefore(t *testing.T) {
+	gatewayKey, gatewayPub := vectorkey.Vector(t, "gateway")
+	ordersKey, ordersPub := vectorkey.Vector(t, "orders")
+	keyring := policy.Keyring{"gateway": gatewayPub, "orders": ordersPub}
+	origin, err := stamp.Sign(stamp.Stamp{Svc: "gateway", Inst: "gw-1", RID: "r", TS: 1, Rcv: "orders", Bind: "b0"},
+		gatewayKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := stamp.PrevOf(origin.Sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sigBytes, err := b64.Decode(origin.Sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bare := sha256.Sum256(sigBytes)
+	for _, tt := range []struct {
+		name, prev string
+		want       reason.Code
+	}{
+		{"the hash of the sig before, under its prefix", link, reason.OK},
+		{"the sig before in full, as an earlier wire version linked", origin.Sig, reason.BrokenLink},
+		{"the hash of the sig before with no prefix", b64.Encode(bare[:]), reason.BrokenLink},
+		{"nothing", "", reason.BrokenLink},
+		{"the link with a character changed", "A" + link[1:], reason.BrokenLink},
+	} {
+		next, err := stamp.Sign(stamp.Stamp{Svc: "orders", Inst: "o-1", RID: "r", TS: 2, Rcv: "payment", Bind: "b1",
+			Prev: tt.prev}, ordersKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := chaincheck.Stamps(stamp.Chain{origin, next}, []policy.Keyring{keyring}, []string{"gateway"}, "", "payment", nil)
+		if got != tt.want {
+			t.Errorf("prev %s: Stamps = %s, want %s", tt.name, got, tt.want)
+		}
+	}
+	// An origin whose prev is not "" is a broken link too, signed as it is.
+	odd, err := stamp.Sign(stamp.Stamp{Svc: "gateway", Inst: "gw-1", RID: "r", TS: 1, Rcv: "payment", Bind: "b0",
+		Prev: link}, gatewayKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := chaincheck.Stamps(stamp.Chain{odd}, []policy.Keyring{keyring}, []string{"gateway"}, "", "payment", nil); got != reason.BrokenLink {
+		t.Errorf("an origin with a prev: Stamps = %s, want BROKEN_LINK", got)
+	}
+}
+
+// proofToken returns the token of a proof that reads, labelled by rootID, and its commitment.
+func proofToken(t *testing.T, rootID string) (tok, commitment string) {
+	t.Helper()
+	p := policy.Proof{LeafSalt: b64.Encode(make([]byte, 16)), Siblings: []string{b64.Encode(make([]byte, 32))},
+		Dirs: "L", RootID: rootID}
+	tok, err := p.Token()
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitment, err = policy.CommitProof(&p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok, commitment
+}
+
+// TestProof pins check 8b on chains of one, two and three stamps. The check reads only each stamp's proof, so
+// the stamps are unsigned, and each case differs from one that passes in the one thing its name says.
+func TestProof(t *testing.T) {
+	tok, c := proofToken(t, "r1")
+	otherTok, otherC := proofToken(t, "r2")
+	if c == otherC || c == "" {
+		t.Fatal("the two proofs share a commitment, or one has none")
+	}
+	// A token that is base64url of JSON and fails step 1: dirs one short.
+	p, _ := policy.ReadProof(tok)
+	w, _ := p.Wire()
+	unreadable := b64.Encode([]byte(strings.Replace(string(w), `"dirs":"L"`, `"dirs":""`, 1)))
+	if _, err := policy.ReadProof(unreadable); err == nil {
+		t.Fatal("the unreadable token reads")
+	}
+	sum := sha256.Sum256(mustDecode(t, unreadable))
+	ofUnreadable := b64.Encode(sum[:])
+	notBase64 := "*"
+	chainOf := func(proofs ...string) stamp.Chain {
+		out := make(stamp.Chain, len(proofs))
+		for i, proof := range proofs {
+			out[i] = stamp.Stamp{Svc: "s", Proof: proof}
+		}
+		return out
+	}
+	for _, tt := range []struct {
+		name    string
+		chain   stamp.Chain
+		inRoute bool
+		tok     *string
+		want    reason.Code
+	}{
+		// A call: the last stamp commits.
+		{"a call, the proof its last stamp commits to", chainOf("", c), true, &tok, reason.OK},
+		{"a call, no proof and none committed to", chainOf("", ""), true, nil, reason.OK},
+		{"a call, the proof dropped", chainOf("", c), true, nil, reason.ProofMismatch},
+		{"a call, another route's proof", chainOf("", c), true, &otherTok, reason.ProofMismatch},
+		{"a call, a proof beside a stamp that holds none", chainOf("", ""), true, &tok, reason.ProofMismatch},
+		{"a call, only the first stamp commits", chainOf(c, ""), true, &tok, reason.ProofMismatch},
+		{"a call, the first stamp's proof is other text", chainOf("anything", c), true, &tok, reason.OK},
+		{"a call, a stamp holding the token itself", chainOf("", tok), true, &tok, reason.ProofMismatch},
+		{"a call of one stamp", chainOf(c), true, &tok, reason.OK},
+		// A proof that does not read is none received.
+		{"an unreadable proof beside a stamp that holds none", chainOf("", ""), true, &unreadable, reason.OK},
+		{"an unreadable proof beside a commitment", chainOf("", c), true, &unreadable, reason.ProofMismatch},
+		{"an unreadable proof beside the commitment to its own bytes", chainOf("", ofUnreadable), true, &unreadable,
+			reason.ProofMismatch},
+		{"a token that is not base64url beside a stamp that holds none", chainOf("", ""), true, &notBase64, reason.OK},
+		{"a token that is not base64url beside a commitment", chainOf("", c), true, &notBase64, reason.ProofMismatch},
+		// A response: the stamp before the last commits, and the last is not compared.
+		{"a response, the stamp before the last commits", chainOf("", c, ""), false, &tok, reason.OK},
+		{"a response, the response stamp commits too", chainOf("", c, c), false, &tok, reason.OK},
+		{"a response, the response stamp holds other text", chainOf("", c, "x"), false, &tok, reason.OK},
+		{"a response, only the response stamp commits", chainOf("", "", c), false, &tok, reason.ProofMismatch},
+		{"a response, only the first stamp commits", chainOf(c, "", ""), false, &tok, reason.ProofMismatch},
+		{"a response, the proof dropped", chainOf("", c, ""), false, nil, reason.ProofMismatch},
+		{"a response of two stamps", chainOf(c, ""), false, &tok, reason.OK},
+		{"a response of one stamp, with a proof", chainOf(c), false, &tok, reason.ProofMismatch},
+		{"a response of one stamp, with none", chainOf(""), false, nil, reason.ProofMismatch},
+		{"no stamps", nil, true, nil, reason.ProofMismatch},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, code := chaincheck.Proof(tt.chain, tt.inRoute, tt.tok)
+			if code != tt.want {
+				t.Fatalf("Proof = %s, want %s", code, tt.want)
+			}
+			// What check 12 is then handed: the proof received when it read and matched, and otherwise none.
+			wantProof := code == reason.OK && tt.tok != nil && *tt.tok == tok
+			if (got != nil) != wantProof {
+				t.Fatalf("Proof handed on %v", got)
+			}
+			if got != nil && got.RootID != "r1" {
+				t.Fatalf("Proof handed on another proof: %+v", got)
+			}
+		})
+	}
+}
+
+// TestSuspect pins whom a result names with no peer: the last stamp for OK and for a call's unproven route, and
+// no one for a response's unproven route, a proof mismatch and every other code.
+func TestSuspect(t *testing.T) {
+	last := stamp.Stamp{Svc: "orders", Inst: "ord-1"}
+	for _, tt := range []struct {
+		code    reason.Code
+		inRoute bool
+		named   bool
+	}{
+		{reason.OK, true, true},
+		{reason.OK, false, true},
+		{reason.PathNotAllowed, true, true},
+		{reason.PathNotAllowed, false, false},
+		{reason.ProofMismatch, true, false},
+		{reason.ProofMismatch, false, false},
+		{reason.BadSignature, true, false},
+		{reason.BindingMismatch, true, false},
+		{reason.ExtensionMismatch, true, false},
+		{reason.Replay, true, false},
+		{reason.PeerMismatch, true, false},
+		{reason.PolicyExpired, true, false},
+	} {
+		svc, inst := chaincheck.Suspect(tt.code, tt.inRoute, last)
+		if tt.named && (svc != "orders" || inst != "ord-1") || !tt.named && (svc != "" || inst != "") {
+			t.Errorf("Suspect(%s, inRoute %v) = %q, %q", tt.code, tt.inRoute, svc, inst)
+		}
+	}
+}
+
+func mustDecode(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := b64.Decode(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

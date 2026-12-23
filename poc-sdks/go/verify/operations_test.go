@@ -4,6 +4,7 @@
 package verify_test
 
 import (
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"testing"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
@@ -24,7 +25,7 @@ func leaf(t *testing.T, route string) (policy.Proof, []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return policy.Proof{LeafSalt: salt, RootID: "ops"}, root
+	return policy.Proof{LeafSalt: b64.Encode(salt), RootID: "ops"}, root
 }
 
 // operations returns the mesh fixture with the gateway naming gatewayRcv, and the proof it sends proving
@@ -44,7 +45,7 @@ func operations(t *testing.T, gatewayRcv, proofRoute string) *setup {
 		{Svc: "orders", Inst: "ord-1", RID: "rid-1", TS: now - 500, Rcv: "payment#charge", Bind: "bind-1"},
 	}
 	s.in.Receiver = "payment#charge"
-	s.in.Proof = &tok
+	s.send(&tok)
 	return s
 }
 

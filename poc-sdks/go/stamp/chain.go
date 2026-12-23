@@ -35,7 +35,7 @@ func RouteOf(c Chain, inRoute bool) string {
 }
 
 // stampMembers are a stamp's member names: every one is required, and no other is allowed.
-var stampMembers = []string{"bind", "ext", "inst", "prev", "rcv", "rid", "sess", "sig", "svc", "ts", "v"}
+var stampMembers = []string{"bind", "ext", "inst", "prev", "proof", "rcv", "rid", "sess", "sig", "svc", "ts", "v"}
 
 // ReadChain reads a chain from its token, the base64url of its wire bytes, as ParseChain reads the bytes.
 // A token that is not canonical base64url, or is over the token limit, is CHAIN_MISSING.
@@ -50,10 +50,12 @@ func ReadChain(tok string) (Chain, reason.Code) {
 // ParseChain reads a chain from its wire bytes, as check 1 of a verifier does (verification.md, The live
 // order), and answers with the stamps and OK, or with no stamps and CHAIN_MISSING, unless the bytes are wire
 // bytes, canonical and within the limit, of a non-empty array whose every item is a stamp: an object of exactly
-// a stamp's eleven members, with v the number Version, ts a protocol integer, every other member a string, and
-// sig canonical base64url (wire.md, Stamp field rules). A version 3 stamp, with v 3 or an infl member, does not
-// read. A field holding "|" reads like any other. The reader checks sig's encoding, not its length: a sig of the
-// wrong length reads, and fails the signature check that follows; ext is a string and is never decoded.
+// a stamp's twelve members, with v the number Version, ts a protocol integer, every other member a string, and
+// sig canonical base64url (wire.md, Stamp field rules). A stamp of an earlier version does not read: one whose v
+// is 1 to 4, one with an infl member, or one with no proof. A field holding "|" reads like any other. The reader
+// checks sig's encoding, not its length: a sig of the wrong length reads, and fails the signature check that
+// follows, by its key's suite. ext, proof and prev are strings, compared as text and never decoded, so a value of
+// another length reads and matches nothing.
 // ParseChain never panics, whatever the bytes.
 func ParseChain(wire []byte) (Chain, reason.Code) {
 	v, err := json.ReadWire(wire)
@@ -110,6 +112,9 @@ func stampFromValue(o json.Value) (Stamp, error) {
 		return Stamp{}, err
 	}
 	if s.Ext, err = json.String(o, "ext"); err != nil {
+		return Stamp{}, err
+	}
+	if s.Proof, err = json.String(o, "proof"); err != nil {
 		return Stamp{}, err
 	}
 	if s.Prev, err = json.String(o, "prev"); err != nil {

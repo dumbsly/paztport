@@ -4,14 +4,15 @@
 package paztporthttp_test
 
 import (
-	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/influence"
-	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
 	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp/wire"
@@ -150,13 +151,15 @@ func TestNewReceiversCopies(t *testing.T) {
 }
 
 // originCaller returns a gateway that is an origin, with a proof for gateway/orders only, and that proof.
-func originCaller(t *testing.T) (*paztporthttp.Caller, ed25519.PublicKey, policy.Proof) {
+func originCaller(t *testing.T) (*paztporthttp.Caller, keys.Public, policy.Proof) {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(nil)
+	priv, err := keys.Generate()
 	if err != nil {
 		t.Fatal(err)
 	}
-	proof := policy.Proof{LeafSalt: make([]byte, 16), Siblings: [][]byte{make([]byte, 32)}, Dirs: "L", RootID: "r"}
+	pub := priv.Public()
+	proof := policy.Proof{LeafSalt: b64.Encode(make([]byte, 16)), Siblings: []string{b64.Encode(make([]byte, 32))},
+		Dirs: "L", RootID: "r"}
 	return &paztporthttp.Caller{
 		Stamper: &stamp.Stamper{
 			Svc: "gateway", Inst: "gw-1", Key: priv, Origin: true,
@@ -197,17 +200,21 @@ func TestCallerExtProcOrigin(t *testing.T) {
 		s.Rcv != "orders" || s.Bind != bind || s.Ext != "" || s.Prev != "" {
 		t.Fatalf("the origin stamp is %+v", s)
 	}
-	msg, err := s.SigningBytes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	sig, err := base64.RawURLEncoding.DecodeString(s.Sig)
-	if err != nil || !keys.Verify(pub, msg, sig) {
+	if !s.VerifiesUnder(pub) {
 		t.Fatal("the origin stamp's signature does not verify under the gateway's key")
 	}
 	wantProof, err := wire.EncodeProof(proof)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The origin commits to the proof it sends: its stamp's proof is the hash of the bytes the X-Path-Proof
+	// header decodes to, computed here and not by the SDK.
+	sentProof, err := base64.RawURLEncoding.DecodeString(o.Headers[1].Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := sha256.Sum256(sentProof); s.Proof != base64.RawURLEncoding.EncodeToString(h[:]) {
+		t.Fatalf("the origin stamp's proof is %q, not the hash of the proof header's bytes", s.Proof)
 	}
 	if rcv := o.Sent[len(o.Sent)-1].Rcv; o.Headers[1].Value != wantProof || o.Proof == nil || rcv != "orders" {
 		t.Fatalf("the proof header %q, Proof %v, receiver %q", o.Headers[1].Value, o.Proof, rcv)
@@ -287,7 +294,7 @@ func TestCallerStampLeavesItsInputs(t *testing.T) {
 // counts in signed each stamp it signs.
 func hopCaller(t *testing.T, ext verify.Extensions, signed *int) *paztporthttp.Caller {
 	t.Helper()
-	priv, _ := vectors.RulesKey(t, "orders")
+	priv, _ := vectorkey.Rules(t, "orders")
 	return &paztporthttp.Caller{
 		Stamper: &stamp.Stamper{Svc: "orders", Inst: "ord-1", Key: priv, Now: func() int64 {
 			*signed++

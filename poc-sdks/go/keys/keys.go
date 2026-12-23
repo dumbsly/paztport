@@ -4,118 +4,269 @@
 package keys
 
 import (
-	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/text"
 )
 
-// The DER that opens each encoding, the same for every Ed25519 key. SubjectPublicKeyInfo is
-// SEQUENCE { SEQUENCE { OID 1.3.101.112 }, BIT STRING { no unused bits, the 32-byte key } }, and PKCS#8
-// SEQUENCE { INTEGER 0, SEQUENCE { OID 1.3.101.112 }, OCTET STRING { OCTET STRING { the 32-byte seed } } }.
-var (
-	spkiPrefix  = []byte{0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00}
-	pkcs8Prefix = []byte{0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20}
-)
+// maxSuiteName is the most characters a suite name holds.
+const maxSuiteName = 32
 
-const (
-	notPublic  = "not the base64url of an Ed25519 public key's 44-byte SubjectPublicKeyInfo"
-	notPrivate = "not the base64url of an Ed25519 private key's 48-byte PKCS#8"
-)
+// notKeyText says what a key text is, for a refusal of one that is not. It never holds the text refused.
+const notKeyText = "not a key text (<suite>.<base64url>)"
 
 var (
-	errPublic  = errors.New("paztport keys: " + notPublic)
-	errPrivate = errors.New("paztport keys: " + notPrivate)
-	errSigning = errors.New("paztport keys: the signing key is not a 64-byte Ed25519 private key")
+	errKeyText     = errors.New("paztport keys: " + notKeyText)
+	errSuite       = errors.New("paztport keys: the private key is in a signature suite this SDK does not implement")
+	errNotPrivate  = errors.New("paztport keys: the key text is in the suite ed25519 and its bytes are not a private key of it")
+	errNoSigning   = errors.New("paztport keys: there is no signing key")
+	errOlderFormat = "a key that names no signature suite was written for an earlier wire version, so make new keys"
 )
 
-// ParsePublic returns the public key whose SubjectPublicKeyInfo tok encodes. It refuses tok unless it is
-// canonical base64url of exactly 44 bytes: the fixed 12-byte prefix, then the 32-byte key.
-func ParsePublic(tok string) (ed25519.PublicKey, error) {
-	der, err := b64.Decode(tok)
-	if err != nil || len(der) != len(spkiPrefix)+ed25519.PublicKeySize || !bytes.HasPrefix(der, spkiPrefix) {
-		return nil, errPublic
-	}
-	return ed25519.PublicKey(der[len(spkiPrefix):]), nil
+// Public is a public key as its key text gives it: the suite the text names, and the key when this package can
+// use it. The zero Public is no key and verifies nothing. A Public never changes, and two are equal, by ==,
+// exactly when their key texts are.
+type Public struct {
+	text   string
+	suite  string
+	point  [ed25519PublicSize]byte // the Ed25519 key A, when usable
+	usable bool
 }
 
-// EncodePublic returns the base64url of pub's SubjectPublicKeyInfo. It panics if pub is not
-// ed25519.PublicKeySize bytes long, as the ed25519 package's own functions do.
-func EncodePublic(pub ed25519.PublicKey) string {
-	if len(pub) != ed25519.PublicKeySize {
-		panic("paztport keys: an Ed25519 public key is 32 bytes")
-	}
-	return b64.Encode(append(bytes.Clone(spkiPrefix), pub...))
+// Private is a private key this process signs with, and its public key. The zero Private is no key: [Sign]
+// refuses it. A Private never changes. Its text is the secret: nothing in this module prints it, and its String
+// and Format give the suite alone, whatever the verb.
+type Private struct {
+	text string
+	key  [ed25519PrivateSize]byte // the Ed25519 seed, then the public key, as crypto/ed25519 holds a private key
+	pub  Public
 }
 
-// ParsePrivate returns the private key whose PKCS#8 tok encodes. It refuses tok unless it is canonical
-// base64url of exactly 48 bytes: the fixed 16-byte prefix, then the 32-byte seed.
-func ParsePrivate(tok string) (ed25519.PrivateKey, error) {
-	der, err := b64.Decode(tok)
-	if err != nil || len(der) != len(pkcs8Prefix)+ed25519.SeedSize || !bytes.HasPrefix(der, pkcs8Prefix) {
-		return nil, errPrivate
-	}
-	return ed25519.NewKeyFromSeed(der[len(pkcs8Prefix):]), nil
+// IsKeyText reports whether s is a key text by its grammar alone (spec wire.md, Suites): a suite name, which
+// matches [a-z0-9]+(-[a-z0-9]+)* and is at most 32 characters, then '.', then the canonical base64url of at least
+// one byte. It says nothing of the suite or the bytes, so every reader, whatever suites it builds, agrees on
+// which texts are key texts. A key with no suite, as earlier wire versions wrote it, is not one.
+func IsKeyText(s string) bool {
+	_, _, ok := split(s)
+	return ok
 }
 
-// EncodePrivate returns the base64url of priv's PKCS#8, which holds its seed. It panics if priv is not
-// ed25519.PrivateKeySize bytes long, as the ed25519 package's own functions do.
-func EncodePrivate(priv ed25519.PrivateKey) string {
-	if len(priv) != ed25519.PrivateKeySize {
-		panic("paztport keys: an Ed25519 private key is 64 bytes")
+// split returns the suite name and the decoded bytes of key text s, and whether s is a key text.
+func split(s string) (suite string, der []byte, ok bool) {
+	suite, encoded, found := strings.Cut(s, ".")
+	if !found || !isSuiteName(suite) {
+		return "", nil, false
 	}
-	return b64.Encode(append(bytes.Clone(pkcs8Prefix), priv.Seed()...))
+	der, err := b64.Decode(encoded)
+	if err != nil || len(der) == 0 {
+		return "", nil, false
+	}
+	return suite, der, true
 }
 
-// LoadPrivate reads a private key file, such as <svc>.key or policy.key: the PKCS#8 text ParsePrivate
-// reads, with the space, tab, line feed and carriage return around it trimmed. A refusal names the file and
-// never quotes it.
-func LoadPrivate(path string) (ed25519.PrivateKey, error) {
+// isSuiteName reports whether s is a suite name: runs of a to z and 0 to 9, joined by single hyphens, at most
+// 32 characters in all.
+func isSuiteName(s string) bool {
+	if s == "" || len(s) > maxSuiteName {
+		return false
+	}
+	hyphen := true // whether the character before was a hyphen, or there was none
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case 'a' <= c && c <= 'z' || '0' <= c && c <= '9':
+			hyphen = false
+		case c == '-' && !hyphen:
+			hyphen = true
+		default:
+			return false
+		}
+	}
+	return !hyphen
+}
+
+// Implements reports whether this package builds the suite called suite: only [Ed25519]. A caller that must tell
+// a key it cannot use for its suite from one whose bytes are not a key of a suite it builds asks this.
+func Implements(suite string) bool {
+	return suite == Ed25519
+}
+
+// ParsePublic reads a public key from its key text. The error is for a text that is not a key text, and never
+// quotes it. A key text in a suite this package does not build, or in [Ed25519] with bytes that are not the
+// 44-byte SubjectPublicKeyInfo, reads: it is a key that is not [Public.Usable], under which nothing verifies.
+func ParsePublic(keyText string) (Public, error) {
+	suite, der, ok := split(keyText)
+	if !ok {
+		return Public{}, errKeyText
+	}
+	p := Public{text: keyText, suite: suite}
+	if Implements(suite) {
+		p.point, p.usable = ed25519Public(der)
+	}
+	return p, nil
+}
+
+// Text returns the key text the key was read from: "" for the zero Public.
+func (p Public) Text() string {
+	return p.text
+}
+
+// Suite returns the name of the key's suite: "" for the zero Public.
+func (p Public) Suite() string {
+	return p.suite
+}
+
+// Usable reports whether this package builds the key's suite and the key's bytes pass that suite's key rule: for
+// [Ed25519], rule 1, the 44-byte SubjectPublicKeyInfo. It does not say that any signature verifies under the
+// key: a point of small order is usable, and rule 4 refuses every signature under it.
+func (p Public) Usable() bool {
+	return p.usable
+}
+
+// String returns the key's suite, in a form for a log. It leaves the key text out, so that printing a value
+// that holds keys does not write them; Text gives the text.
+func (p Public) String() string {
+	return "keys.Public(" + p.suite + ")"
+}
+
+// Format writes String for every verb, so that no verb, %#v and %d among them, prints the key's fields.
+func (p Public) Format(f fmt.State, _ rune) {
+	io.WriteString(f, p.String())
+}
+
+// ParsePrivate reads a private key this process is to sign with from its key text. It refuses a text that is
+// not a key text, one in a suite this package does not build, and one in [Ed25519] whose bytes are not the
+// 48-byte PKCS#8 of a private key, a public key's text among them. No error quotes the text.
+func ParsePrivate(keyText string) (Private, error) {
+	suite, der, ok := split(keyText)
+	if !ok {
+		return Private{}, errKeyText
+	}
+	if !Implements(suite) {
+		return Private{}, errSuite
+	}
+	key, pub, ok := ed25519Private(der)
+	if !ok {
+		return Private{}, errNotPrivate
+	}
+	public, err := ParsePublic(Ed25519 + "." + b64.Encode(pub))
+	if err != nil || !public.usable {
+		// The public key is written by this package from 32 bytes, so it always reads.
+		return Private{}, errNotPrivate
+	}
+	return Private{text: keyText, key: key, pub: public}, nil
+}
+
+// Generate returns a new private key in the suite [Ed25519], from the system's random source.
+func Generate() (Private, error) {
+	der, err := ed25519Generate()
+	if err != nil {
+		return Private{}, fmt.Errorf("paztport keys: can't make a key: %w", err)
+	}
+	return ParsePrivate(Ed25519 + "." + b64.Encode(der))
+}
+
+// Text returns the private key's key text, the secret a key file holds: "" for the zero Private.
+func (k Private) Text() string {
+	return k.text
+}
+
+// Suite returns the name of the key's suite: "" for the zero Private.
+func (k Private) Suite() string {
+	return k.pub.suite
+}
+
+// Public returns the key's public key: the zero Public for the zero Private.
+func (k Private) Public() Public {
+	return k.pub
+}
+
+// String returns the key's suite and nothing of the key, so that printing a value that holds a private key
+// does not write the secret.
+func (k Private) String() string {
+	return "keys.Private(" + k.pub.suite + ")"
+}
+
+// Format writes String for every verb, so that no verb, %#v and %d among them, prints the secret's fields.
+func (k Private) Format(f fmt.State, _ rune) {
+	io.WriteString(f, k.String())
+}
+
+// LoadPrivate reads a private key file, such as <svc>.key or policy.key: the key text ParsePrivate reads, with
+// the space, tab, line feed and carriage return around it trimmed. A refusal names the file, says which fault
+// it is, and never quotes the file. A file whose value is not a key text is refused with the reason an operator
+// most often meets: it was written for an earlier wire version.
+func LoadPrivate(path string) (Private, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("paztport keys: can't read the key file: %w", err)
+		return Private{}, fmt.Errorf("paztport keys: can't read the key file: %w", err)
 	}
 	key, err := ParsePrivate(text.TrimFileSpace(string(b)))
-	if err != nil {
-		return nil, errors.New("paztport keys: " + path + ": " + notPrivate)
+	switch {
+	case errors.Is(err, errKeyText):
+		return Private{}, errors.New("paztport keys: " + path + ": " + notKeyText + ": " + errOlderFormat)
+	case errors.Is(err, errSuite):
+		return Private{}, errors.New("paztport keys: " + path +
+			": the private key is in a signature suite this SDK does not implement")
+	case err != nil:
+		return Private{}, errors.New("paztport keys: " + path +
+			": the key text is in the suite ed25519 and its bytes are not a private key of it")
 	}
 	return key, nil
 }
 
 // LoadPin reads a pinned policy key, such as policy.pub: the file's text with the space, tab, line feed and
-// carriage return around it trimmed. The pin is not decoded here; a keyring or certificate that names
-// another text, or a pin that is not a key, never verifies under it.
+// carriage return around it trimmed. It refuses a file whose value is not a key text, naming the file and never
+// quoting it: one written for an earlier wire version, whose key names no suite, is such a file. It checks the
+// grammar and nothing more: a pin in a suite this package does not build, or whose bytes are not a key, reads,
+// and nothing verifies under it. A keyring or certificate that names another text never verifies under the pin.
 func LoadPin(path string) (string, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return "", fmt.Errorf("paztport keys: can't read the pin file: %w", err)
 	}
-	return text.TrimFileSpace(string(b)), nil
-}
-
-// Sign returns key's Ed25519 signature over msg. It refuses a key that is not ed25519.PrivateKeySize bytes
-// long, where ed25519.Sign would panic.
-func Sign(key ed25519.PrivateKey, msg []byte) ([]byte, error) {
-	if len(key) != ed25519.PrivateKeySize {
-		return nil, errSigning
+	pin := text.TrimFileSpace(string(b))
+	if !IsKeyText(pin) {
+		return "", errors.New("paztport keys: " + path + ": " + notKeyText + ": " + errOlderFormat)
 	}
-	return ed25519.Sign(key, msg), nil
+	return pin, nil
 }
 
-// Verify reports whether sig is pub's Ed25519 signature over msg under the signature rule (spec wire.md,
-// Signatures): crypto/ed25519's check of [S]B = R + [k]A with no multiplication by the cofactor, which RFC
-// 8032 §5.1.7 permits in place of its cofactored equation, and in front of it S below the group order, and R
-// and A canonical and not of small order. Libraries choose differently on those encodings; checking them
-// here makes every SDK refuse the same bytes. Rule 1, that the key is exactly the Ed25519
-// SubjectPublicKeyInfo, is ParsePublic's. Verify never panics: a key that is not ed25519.PublicKeySize bytes
-// or a signature that is not ed25519.SignatureSize bytes is false.
-func Verify(pub ed25519.PublicKey, msg, sig []byte) bool {
-	if len(pub) != ed25519.PublicKeySize || len(sig) != ed25519.SignatureSize || !strictEncodings(pub, sig) {
+// SignedBytes returns the bytes a signature is over (spec wire.md, Suites):
+//
+//	utf8(domain) || utf8(suite) || 0x0A || body
+//
+// with domain the message kind's domain prefix, which ends in a line feed, and suite the name of the suite of
+// the key that signs or verifies. It is the one place a prefix, a suite name and a body meet: [Sign] and
+// [Verify] call it, and so does each message's own SigningBytes, for the vectors that pin the bytes.
+func SignedBytes(domain, suite string, body []byte) []byte {
+	out := make([]byte, 0, len(domain)+len(suite)+1+len(body))
+	out = append(out, domain...)
+	out = append(out, suite...)
+	out = append(out, '\n')
+	return append(out, body...)
+}
+
+// Sign returns key's signature, by its suite, over the signed bytes of body under domain ([SignedBytes]). It
+// refuses the zero Private, which is no key.
+func Sign(key Private, domain string, body []byte) ([]byte, error) {
+	if key.pub.suite != Ed25519 || !key.pub.usable {
+		return nil, errNoSigning
+	}
+	return ed25519Sign(key.key, SignedBytes(domain, key.pub.suite, body)), nil
+}
+
+// Verify reports whether sig is pub's signature, by pub's suite, over the signed bytes of body under domain
+// ([SignedBytes]). A key that is not [Public.Usable] verifies nothing: one in a suite this package does not
+// build, one whose bytes are not a key of its suite, and the zero Public. For [Ed25519] the signature is held
+// to the suite's five rules (spec wire.md, The ed25519 suite). Verify never panics, whatever the lengths.
+func Verify(pub Public, domain string, body, sig []byte) bool {
+	if !pub.usable || pub.suite != Ed25519 {
 		return false
 	}
-	return ed25519.Verify(pub, msg, sig)
+	return ed25519Verify(pub.point[:], SignedBytes(domain, pub.suite, body), sig)
 }

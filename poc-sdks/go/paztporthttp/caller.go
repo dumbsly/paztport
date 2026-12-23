@@ -167,7 +167,7 @@ type Caller struct {
 // [Caller.Check] checks its response against.
 type Outbound struct {
 	// Headers are the headers to set on the call, in order: X-Path-Chain, then X-Path-Proof when the
-	// bundle holds a proof for the route, then X-Path-Extensions, which every call carries, the empty blocks of
+	// bundle holds a proof for the route, which the call's stamp commits to, then X-Path-Extensions, which every call carries, the empty blocks of
 	// an origin's call included.
 	// The adapter first removes every header the request carries that [wire.IsPaztport] names, all values,
 	// then sets each one of these, replacing and never appending. A gateway's external processor also
@@ -179,7 +179,9 @@ type Outbound struct {
 	// Blocks are the blocks sent, one per stamp of Sent: those the request carried, unchanged, then this call's
 	// own, to which its stamp commits.
 	Blocks stamp.Blocks
-	// Proof is the proof sent with it, or nil for none.
+	// Proof is the proof sent with it, in X-Path-Proof, or nil for none. The last stamp of Sent commits to it,
+	// and holds "" where there is none (wire.md, The proof commitment), so [Caller.Check] checks the response
+	// with this proof and no other.
 	Proof *policy.Proof
 	// Key is the call's key value, "" for none: the one the receiver's operation table gave for the call
 	// when the stamp names an operation that declares a key. [Caller.Check] keeps it in the response's

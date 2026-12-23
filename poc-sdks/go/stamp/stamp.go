@@ -4,7 +4,7 @@
 package stamp
 
 import (
-	"crypto/ed25519"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 
@@ -16,13 +16,16 @@ import (
 
 // Version is the protocol version this package reads and writes, a stamp's v. It is the one place in the module
 // the number is written: the reader, the writer and the signed bytes all take it from here.
-const Version = 4
+const Version = 5
 
 // signingPrefix is the stamp's domain prefix, which starts its signed bytes (wire.md, Encodings).
 const signingPrefix = "paztport-stamp\n"
 
+// prevPrefix names what a link hashes (wire.md, Chains): it is hashed, never signed.
+const prevPrefix = "paztport-prev\n"
+
 // Stamp is one hop's signed statement about a request. On the wire it is the object {v, svc, inst, rid,
-// ts, sess, rcv, bind, ext, prev, sig}, with v always Version, which a writer adds.
+// ts, sess, rcv, bind, ext, proof, prev, sig}, with v always Version, which a writer adds.
 type Stamp struct {
 	// Svc is the signing service, whose key a verifier looks up by this name.
 	Svc string
@@ -43,24 +46,47 @@ type Stamp struct {
 	// Ext is the commitment to the block of claims the signer attaches (Block.Commit): "" for the empty block.
 	// It is compared as text and never decoded.
 	Ext string
-	// Prev is the previous stamp's Sig, exactly as written, or "" at the origin.
+	// Proof is the commitment to the route proof the signer sends with the stamp (policy.CommitProof): "" when
+	// it sends none, as every response stamp does. It is compared as text and never decoded.
+	Proof string
+	// Prev is the link to the stamp before (PrevOf of its Sig), or "" at the origin. It is compared as text and
+	// never decoded.
 	Prev string
-	// Sig is the base64url of the signer's Ed25519 signature over the stamp's signing bytes.
+	// Sig is the base64url of the signature, by the signer's key and that key's suite, over the stamp's signed
+	// bytes.
 	Sig string
 }
 
-// Sign returns f signed with key: f with Sig set to the base64url of key's signature over f's signing
-// bytes. Any Sig f holds is ignored. Sign refuses what SigningBytes refuses, and a key that is not
-// ed25519.PrivateKeySize bytes.
-func Sign(f Stamp, key ed25519.PrivateKey) (Stamp, error) {
+// PrevOf returns the link a stamp holds to the stamp before it, whose sig is sig (wire.md, Chains):
+//
+//	b64url(SHA-256(utf8("paztport-prev\n") || sigBytes))
+//
+// with sigBytes the bytes sig decodes to. A chain so holds each signature once, whatever length its suite gives
+// it. It is the one place the link is computed: the stamper's writers and the verifiers' link check call it. It
+// refuses a sig that is not canonical base64url, which no stamp that reads holds; the signature's length is
+// not looked at.
+func PrevOf(sig string) (string, error) {
+	sigBytes, err := b64.Decode(sig)
+	if err != nil {
+		return "", errors.New("paztport stamp: no link follows a sig that is not canonical base64url")
+	}
+	h := sha256.New()
+	h.Write([]byte(prevPrefix))
+	h.Write(sigBytes)
+	return b64.Encode(h.Sum(nil)), nil
+}
+
+// Sign returns f signed with key: f with Sig set to the base64url of key's signature, by its suite, over f's
+// signed bytes. Any Sig f holds is ignored. Sign refuses what SigningBytes refuses, and the zero key.
+func Sign(f Stamp, key keys.Private) (Stamp, error) {
 	if err := f.fault(); err != nil {
 		return Stamp{}, fmt.Errorf("paztport stamp: can't sign: %w", err)
 	}
-	msg, err := f.signingBytes()
+	body, err := f.body()
 	if err != nil {
 		return Stamp{}, fmt.Errorf("paztport stamp: can't sign: %w", err)
 	}
-	sig, err := keys.Sign(key, msg)
+	sig, err := keys.Sign(key, signingPrefix, body)
 	if err != nil {
 		return Stamp{}, fmt.Errorf("paztport stamp: can't sign: %w", err)
 	}
@@ -68,24 +94,40 @@ func Sign(f Stamp, key ed25519.PrivateKey) (Stamp, error) {
 	return f, nil
 }
 
-// SigningBytes returns the bytes the stamp's signature covers (wire.md, Fields and signed bytes):
+// VerifiesUnder reports whether the stamp's Sig is pub's signature over its signed bytes, by pub's suite: check
+// 3's signature half, for one key. A key that cannot be used (keys.Public.Usable) verifies nothing, and so does
+// a Sig that is not canonical base64url or a stamp that has no signed bytes. It never panics.
+func (s Stamp) VerifiesUnder(pub keys.Public) bool {
+	if s.fault() != nil {
+		return false
+	}
+	body, err := s.body()
+	if err != nil {
+		return false
+	}
+	sig, err := b64.Decode(s.Sig)
+	return err == nil && keys.Verify(pub, signingPrefix, body, sig)
+}
+
+// SigningBytes returns the bytes the stamp's signature covers under a key in the suite called suite (wire.md,
+// Fields and signed bytes):
 //
-//	utf8("paztport-stamp\n") || utf8(JCS(the stamp without sig))
+//	utf8("paztport-stamp\n") || utf8(suite) || 0x0A || utf8(JCS(the stamp without sig))
 //
-// the domain prefix, then the canonical bytes of an object of the ten members other than sig, v included. JCS
-// escapes every string, so two different stamps never share signed bytes, and a field holding "|" signs like
-// any other. They do not depend on Sig. It refuses a stamp no signer may sign: a TS outside [0, 2^53 - 1], or a
-// string field that is not valid UTF-8 (the bytes of a lone surrogate among them) or holds a noncharacter. The
-// error names the field and never quotes it.
-func (s Stamp) SigningBytes() ([]byte, error) {
+// the domain prefix, the suite of the signer's key, then the canonical bytes of an object of the eleven members
+// other than sig, v included. JCS escapes every string, so two different stamps never share signed bytes, and a
+// field holding "|" signs like any other. They do not depend on Sig. It refuses a stamp no signer may sign: a TS
+// outside [0, 2^53 - 1], or a string field that is not valid UTF-8 (the bytes of a lone surrogate among them) or
+// holds a noncharacter. The error names the field and never quotes it.
+func (s Stamp) SigningBytes(suite string) ([]byte, error) {
 	if err := s.fault(); err != nil {
 		return nil, fmt.Errorf("paztport stamp: no signing bytes: %w", err)
 	}
-	msg, err := s.signingBytes()
+	body, err := s.body()
 	if err != nil {
 		return nil, fmt.Errorf("paztport stamp: no signing bytes: %w", err)
 	}
-	return msg, nil
+	return keys.SignedBytes(signingPrefix, suite, body), nil
 }
 
 // Wire returns the stamp's wire bytes, its canonical bytes. It refuses what SigningBytes refuses, and a
@@ -97,14 +139,11 @@ func (s Stamp) Wire() ([]byte, error) {
 	return wire(s.value())
 }
 
-// signingBytes returns the signing bytes of s, whose fields fault has passed. The writer refuses only what fault
-// has refused, and an object over the wire limit, which no chain that reads holds.
-func (s Stamp) signingBytes() ([]byte, error) {
-	b, err := json.Wire(s.object(false))
-	if err != nil {
-		return nil, err
-	}
-	return append([]byte(signingPrefix), b...), nil
+// body returns the body of the signed bytes of s, whose fields fault has passed: the canonical bytes of the
+// stamp without its sig. The writer refuses only what fault has refused, and an object over the wire limit,
+// which no chain that reads holds.
+func (s Stamp) body() ([]byte, error) {
+	return json.Wire(s.object(false))
 }
 
 // fault says why no signer may sign s, naming the field, or returns nil if one may.
@@ -132,7 +171,7 @@ type field struct {
 func (s Stamp) signed() []field {
 	return []field{
 		{"svc", s.Svc}, {"inst", s.Inst}, {"rid", s.RID}, {"sess", s.Sess}, {"rcv", s.Rcv},
-		{"bind", s.Bind}, {"ext", s.Ext}, {"prev", s.Prev},
+		{"bind", s.Bind}, {"ext", s.Ext}, {"proof", s.Proof}, {"prev", s.Prev},
 	}
 }
 
@@ -165,6 +204,7 @@ func (s Stamp) object(withSig bool) json.Value {
 		{Name: "rcv", Value: json.S(s.Rcv)},
 		{Name: "bind", Value: json.S(s.Bind)},
 		{Name: "ext", Value: json.S(s.Ext)},
+		{Name: "proof", Value: json.S(s.Proof)},
 		{Name: "prev", Value: json.S(s.Prev)},
 	}
 	if withSig {

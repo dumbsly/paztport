@@ -17,14 +17,14 @@ import (
 var checks = []session.Check{session.Attested, session.Unsafe, session.MalformedReply, session.PinMismatch,
 	session.BadSignature, session.ExtensionRequired}
 
-// FuzzParseReply reads any bytes as a reply, seeded with v4.json's sessionReply replies. It never panics.
+// FuzzParseReply reads any bytes as a reply, seeded with v5.json's sessionReply replies. It never panics.
 // A reply that reads writes back to exactly the bytes it was read from and has signing bytes, and the
 // client's check of any bytes, against the first case's request, pin and entry service and a client that
 // requires influence, is one of its outcomes, MALFORMED_REPLY exactly when the bytes do not read. The offline
 // reading, steps 1 to 4, attests only bytes the live check finds attested, whatever they list.
 func FuzzParseReply(f *testing.F) {
-	v4 := vectors.Load(f, "v4.json")
-	cases := section(f, v4, "sessionReply")
+	v5 := vectors.Load(f, "v5.json")
+	cases := section(f, v5, "sessionReply")
 	cases.Each(func(_ string, c vectors.Node) {
 		b, err := b64.Decode(c.Get("replyToken").Str())
 		if err != nil {
@@ -37,7 +37,7 @@ func FuzzParseReply(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	pin := v4.Get("keys").Get(first.Get("pin").Str()).Get("pub").Str()
+	pin := v5.Get("keys").Get(first.Get("pin").Str()).Get("pub").Str()
 	entry, now := first.Get("serverEntry").Str(), first.Get("now").Int()
 	need, err := session.NewRequirement([]string{"influence"}, false)
 	if err != nil {
@@ -62,18 +62,18 @@ func FuzzParseReply(f *testing.F) {
 		if w, err := reply.Wire(); err != nil || !bytes.Equal(w, b) {
 			t.Fatalf("Wire = %q, %v; want the bytes read", w, err)
 		}
-		if _, err := reply.SigningBytes(); err != nil {
+		if _, err := reply.SigningBytes("ed25519"); err != nil {
 			t.Fatalf("SigningBytes: %v", err)
 		}
 	})
 }
 
-// FuzzParseRequest reads any bytes as a request, seeded with v4.json's sessionRequest requests. It never
+// FuzzParseRequest reads any bytes as a request, seeded with v5.json's sessionRequest requests. It never
 // panics, a request that reads writes back to exactly the bytes it was read from, and the server's own
 // checks of it never panic either.
 func FuzzParseRequest(f *testing.F) {
-	v4 := vectors.Load(f, "v4.json")
-	section(f, v4, "sessionRequest").Each(func(_ string, c vectors.Node) {
+	v5 := vectors.Load(f, "v5.json")
+	section(f, v5, "sessionRequest").Each(func(_ string, c vectors.Node) {
 		b, err := b64.Decode(c.Get("requestToken").Str())
 		if err != nil {
 			f.Fatal(err)

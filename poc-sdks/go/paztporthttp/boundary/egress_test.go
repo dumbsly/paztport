@@ -19,6 +19,7 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/handover"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp/boundary"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp/wire"
@@ -1183,7 +1184,7 @@ func TestOutcomeInfluenceAsGiven(t *testing.T) {
 // kept; at the notAfter itself the attested session is kept.
 func TestOwnMaterialExpired(t *testing.T) {
 	m := vectors.RulesMaterial(t, vectors.Rules(t).Get("egress").Index(0).Get("egress").Get("material").Str())
-	policyKey, _ := vectors.RulesKey(t, m.PolicyKey)
+	policyKey, _ := vectorkey.Rules(t, m.PolicyKey)
 	for _, earlier := range []string{"root", "keyring"} {
 		t.Run(earlier, func(t *testing.T) {
 			f := newFixture(t, []string{"attested", "unsafe"}, "unsafe", ok200, ok200, ok200)
@@ -1256,8 +1257,8 @@ func TestConfigCopied(t *testing.T) {
 	f.cfg.BoundaryKey[0] ^= 0xFF
 	f.cfg.Stamper.Inst = "changed"
 	f.cfg.Keyring.Services["payment"] = "changed"
-	proof.LeafSalt[0] ^= 0xFF
-	proof.Siblings[0][0] ^= 0xFF
+	// The proof's siblings are a slice the caller's bundle shares: changed after New, they are not the egress's.
+	proof.Siblings[0] = "changed"
 	delete(f.cfg.Bundle.Proofs, route)
 
 	x, step := f.begin(t)
@@ -1317,6 +1318,39 @@ func TestNewRefuses(t *testing.T) {
 		if e, err := boundary.New(cfg); err == nil || e != nil || !strings.Contains(err.Error(), "Config.Bundle") {
 			t.Errorf("New with %s = %v, %v; want a refusal naming Config.Bundle", name, e, err)
 		}
+	}
+	// The two policy keys are key texts, and the partner's pin one the SDK can use, since nothing verifies under
+	// any other: each refusal names the field and quotes no key. An own policy key in a suite the SDK does not
+	// implement is the partner's to judge, so it is kept.
+	partner, own := good.PartnerPolicyKey, good.PolicyKey
+	for _, tc := range []struct {
+		name, field string
+		mutate      func(*boundary.Config)
+	}{
+		{"a partner policy key with no suite", "Config.PartnerPolicyKey",
+			func(c *boundary.Config) { c.PartnerPolicyKey = vectorkey.Bare(t, partner) }},
+		{"a partner policy key in a suite not implemented", "Config.PartnerPolicyKey",
+			func(c *boundary.Config) { c.PartnerPolicyKey = vectorkey.Relabel(t, partner, "mldsa44") }},
+		{"a partner policy key whose bytes are not a key", "Config.PartnerPolicyKey",
+			func(c *boundary.Config) { c.PartnerPolicyKey = partner[:len(partner)-2] + "g" }},
+		{"an own policy key with no suite", "Config.PolicyKey",
+			func(c *boundary.Config) { c.PolicyKey = vectorkey.Bare(t, own) }},
+	} {
+		cfg := good
+		tc.mutate(&cfg)
+		e, err := boundary.New(cfg)
+		if err == nil || e != nil || !strings.Contains(err.Error(), tc.field) {
+			t.Errorf("New with %s = %v, %v; want a refusal naming %s", tc.name, e, err, tc.field)
+			continue
+		}
+		if vectorkey.Quotes(t, err.Error(), partner) || vectorkey.Quotes(t, err.Error(), own) {
+			t.Errorf("New with %s: the refusal quotes a key: %v", tc.name, err)
+		}
+	}
+	kept := good
+	kept.PolicyKey = vectorkey.Relabel(t, own, "mldsa44")
+	if _, err := boundary.New(kept); err != nil {
+		t.Errorf("New refused an own policy key in a suite not implemented: %v", err)
 	}
 	if _, err := boundary.New(good); err != nil {
 		t.Fatalf("New: %v", err)

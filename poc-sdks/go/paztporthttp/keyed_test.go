@@ -5,12 +5,13 @@ package paztporthttp_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
+	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp/wire"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
@@ -62,7 +63,7 @@ func (r *recordingNonces) TTL() int64 { return r.cache.TTL() }
 // keyedPolicy is a policy of one-leaf trees, one for each route, signed by nobody: its roots are pinned
 // directly.
 type keyedPolicy struct {
-	gw, ord ed25519.PrivateKey
+	gw, ord keys.Private
 	roots   []verify.PinnedRoot
 	bundle  policy.ProofBundle
 }
@@ -81,7 +82,7 @@ func newKeyedPolicy(t testing.TB, routes ...string) keyedPolicy {
 			t.Fatalf("LeafHash: %v", err)
 		}
 		p.roots = append(p.roots, verify.PinnedRoot{Root: root, RootID: id, NotAfter: keyedNotAfter})
-		p.bundle.Proofs[route] = policy.Proof{LeafSalt: salt, RootID: id}
+		p.bundle.Proofs[route] = policy.Proof{LeafSalt: b64.Encode(salt), RootID: id}
 	}
 	return p
 }
@@ -106,12 +107,17 @@ func (p keyedPolicy) verifier(t testing.TB, nonces verify.NonceCache, services .
 }
 
 // keyPair returns the key of service svc, derived from its name so that a test can ask again.
-func keyPair(t testing.TB, svc string) (ed25519.PrivateKey, ed25519.PublicKey) {
+func keyPair(t testing.TB, svc string) (keys.Private, keys.Public) {
 	t.Helper()
-	seed := make([]byte, ed25519.SeedSize)
-	copy(seed, "keyed-test:"+svc)
-	priv := ed25519.NewKeyFromSeed(seed)
-	return priv, priv.Public().(ed25519.PublicKey)
+	// The PKCS#8 of an Ed25519 key is a fixed prefix, then its 32-byte seed.
+	pkcs8 := append([]byte{0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20},
+		make([]byte, 32)...)
+	copy(pkcs8[16:], "keyed-test:"+svc)
+	priv, err := keys.ParsePrivate(keys.Ed25519 + "." + b64.Encode(pkcs8))
+	if err != nil {
+		t.Fatalf("the key of %s: %v", svc, err)
+	}
+	return priv, priv.Public()
 }
 
 // toOrders returns the request gateway sends orders: POST target, its stamp addressed to named, in the

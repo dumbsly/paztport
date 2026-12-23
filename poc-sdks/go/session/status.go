@@ -20,6 +20,11 @@ import (
 //   - the request's keyring, with its window, verifies under its policy key (see Request.KeyringFile);
 //   - at now, the client's root and keyring and the server's own are all current.
 //
+// The request's policy key is compared with the pinned keys as text. A pinned key in a suite this SDK does not
+// implement, or whose bytes are not a key of its suite, verifies nothing, so that client's sessions open unsafe.
+// The length of the client root's sig is not looked at: one of the wrong length does not verify, so the session
+// is unsafe.
+//
 // With no pinned key every session is unsafe: anyone can make a policy key and sign a root and keyring with
 // it. ownKeyring is judged by its window only, never its signature: the caller verified it under
 // ownPolicyKey when it loaded it, and passes that keyring and no other. A server whose own root or keyring

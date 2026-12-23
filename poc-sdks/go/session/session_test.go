@@ -5,7 +5,8 @@ package session_test
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"crypto/sha256"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -14,11 +15,13 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
+	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
 	"github.com/dumbsly/paztport/poc-sdks/go/session"
 )
 
-// handshake is a handshake to change: v4.json's sessionReply case "entry-key form attested", read.
+// handshake is a handshake to change: v5.json's sessionReply case "entry-key form attested", read.
 type handshake struct {
 	req    session.Request
 	reply  session.Reply
@@ -26,16 +29,16 @@ type handshake struct {
 	pin    string // the server's policy key
 	entry  string // the server's entry service
 	now    int64
-	signer ed25519.PrivateKey // the entry service's key, which signs the reply
-	client ed25519.PrivateKey // the client's policy key
-	server ed25519.PrivateKey // the server's policy key
+	signer keys.Private // the entry service's key, which signs the reply
+	client keys.Private // the client's policy key
+	server keys.Private // the server's policy key
 }
 
 func attestedHandshake(t *testing.T) handshake {
 	t.Helper()
-	v4 := vectors.Load(t, "v4.json")
+	v5 := vectors.Load(t, "v5.json")
 	var c vectors.Node
-	v4.Get("sessionReply").Each(func(name string, n vectors.Node) {
+	v5.Get("sessionReply").Each(func(name string, n vectors.Node) {
 		if name == "entry-key form attested" {
 			c = n.With(t)
 		}
@@ -49,11 +52,11 @@ func attestedHandshake(t *testing.T) handshake {
 	if err != nil {
 		t.Fatalf("ParseReply: %v", err)
 	}
-	h := handshake{req: req, reply: reply, wire: wire, pin: pub(t, v4, c.Get("pin").Str()),
+	h := handshake{req: req, reply: reply, wire: wire, pin: pub(t, v5, c.Get("pin").Str()),
 		entry: c.Get("serverEntry").Str(), now: c.Get("now").Int()}
-	h.signer, _ = vectors.VectorKey(t, h.entry)
-	h.client, _ = vectors.VectorKey(t, "client-policy")
-	h.server, _ = vectors.VectorKey(t, "server-policy")
+	h.signer, _ = vectorkey.Vector(t, h.entry)
+	h.client, _ = vectorkey.Vector(t, "client-policy")
+	h.server, _ = vectorkey.Vector(t, "server-policy")
 	if got := session.CheckReply(wire, req, h.pin, h.entry, h.now, session.Requirement{}); got != session.Attested {
 		t.Fatalf("the handshake's reply is %s", got)
 	}
@@ -61,7 +64,7 @@ func attestedHandshake(t *testing.T) handshake {
 }
 
 // sign returns reply, its session id derived again from req and signed by key, as its bytes.
-func (h handshake) sign(t *testing.T, req session.Request, reply session.Reply, key ed25519.PrivateKey) []byte {
+func (h handshake) sign(t *testing.T, req session.Request, reply session.Reply, key keys.Private) []byte {
 	t.Helper()
 	id, ok := session.ID(req, reply.ServerRoot, reply.Nonce)
 	if !ok {
@@ -80,7 +83,8 @@ func (h handshake) sign(t *testing.T, req session.Request, reply session.Reply, 
 }
 
 // TestID checks the session id a handshake's messages give: the vector's own, the one DeriveID gives for
-// their decoded parts, and none for a present root whose sig does not decode or a nonce of another length.
+// their decoded parts, one for a root sig of any length, an empty one included, and none for a present root
+// whose sig is not canonical base64url or a nonce of another length.
 func TestID(t *testing.T) {
 	h := attestedHandshake(t)
 	id, ok := session.ID(h.req, h.reply.ServerRoot, h.reply.Nonce)
@@ -101,25 +105,48 @@ func TestID(t *testing.T) {
 	if got, ok := session.ID(h.req, &root, h.reply.Nonce); ok {
 		t.Errorf("ID took a server root whose sig does not decode, as %q", got)
 	}
-	req := h.req
-	clientRoot := *req.ClientRoot
-	clientRoot.Sig = ""
-	req.ClientRoot = &clientRoot
-	if got, ok := session.ID(req, h.reply.ServerRoot, h.reply.Nonce); ok {
-		t.Errorf("ID took a client root with an empty sig, as %q", got)
+	// A root sig of any length has a hash, so the handshake has an id, each its own: one byte short, empty,
+	// and much longer than any suite built here gives. None is the id of the handshake without the root.
+	absent := h.req
+	absent.ClientRoot = nil
+	without, ok := session.ID(absent, h.reply.ServerRoot, h.reply.Nonce)
+	if !ok {
+		t.Fatal("ID: no id for a handshake with no client root")
+	}
+	ids := map[string]bool{id: true, without: true}
+	sigBytes := decode(t, h.req.ClientRoot.Sig)
+	for _, sig := range []string{b64.Encode(sigBytes[:63]), "", b64.Encode(bytes.Repeat(sigBytes, 40))} {
+		req := h.req
+		clientRoot := *req.ClientRoot
+		clientRoot.Sig = sig
+		req.ClientRoot = &clientRoot
+		got, ok := session.ID(req, h.reply.ServerRoot, h.reply.Nonce)
+		if !ok || ids[got] {
+			t.Errorf("ID of a client root sig of %d characters = %q, %v; want an id of its own", len(sig), got, ok)
+		}
+		ids[got] = true
+	}
+	for _, sig := range []string{"A", h.req.ClientRoot.Sig[:85] + "B", h.req.ClientRoot.Sig + "="} {
+		req := h.req
+		clientRoot := *req.ClientRoot
+		clientRoot.Sig = sig
+		req.ClientRoot = &clientRoot
+		if got, ok := session.ID(req, h.reply.ServerRoot, h.reply.Nonce); ok {
+			t.Errorf("ID took a client root whose sig is not canonical base64url, as %q", got)
+		}
 	}
 	if got, ok := session.ID(h.req, h.reply.ServerRoot, h.reply.Nonce[1:]); ok {
 		t.Errorf("ID took a server nonce of another length, as %q", got)
 	}
 }
 
-// signersByPub returns the private key of each of v4.json's keys, by its public key.
-func signersByPub(t *testing.T, v4 vectors.Node) map[string]ed25519.PrivateKey {
+// signersByPub returns the private key of each of v5.json's keys, by its public key.
+func signersByPub(t *testing.T, v5 vectors.Node) map[string]keys.Private {
 	t.Helper()
-	signers := map[string]ed25519.PrivateKey{}
-	for _, name := range v4.With(t).Get("keys").Names() {
-		priv, _ := vectors.VectorKey(t, name)
-		signers[pub(t, v4, name)] = priv
+	signers := map[string]keys.Private{}
+	for _, name := range v5.With(t).Get("keys").Names() {
+		priv, _ := vectorkey.Vector(t, name)
+		signers[pub(t, v5, name)] = priv
 	}
 	return signers
 }
@@ -186,7 +213,7 @@ func TestNullServerRoot(t *testing.T) {
 	for _, form := range []struct {
 		name  string
 		reply session.Reply
-		key   ed25519.PrivateKey
+		key   keys.Private
 	}{
 		{"entry-key form", h.reply, h.signer},
 		{"policy-key form", policyForm, h.server},
@@ -206,7 +233,7 @@ func TestNullServerRoot(t *testing.T) {
 			if read.ServerRoot != nil {
 				t.Fatalf("ParseReply read the root %+v from null", *read.ServerRoot)
 			}
-			roundTrip(t, read, wire)
+			roundTrip(t, read, wire, signerOf(read))
 			if got := session.CheckReply(wire, h.req, h.pin, h.entry, h.now, session.Requirement{}); got != session.Unsafe {
 				t.Fatalf("CheckReply = %s, want %s", got, session.Unsafe)
 			}
@@ -307,7 +334,7 @@ func TestUnsafeReplyServerRoot(t *testing.T) {
 // them gives the earlier one's code.
 func TestCheckOrder(t *testing.T) {
 	h := attestedHandshake(t)
-	other := pub(t, vectors.Load(t, "v4.json"), "client-policy")
+	other := pub(t, vectors.Load(t, "v5.json"), "client-policy")
 
 	// Malformed, and naming another policy key.
 	wire := replace(t, replace(t, h.wire, "serverPolicyKey", json.S(other)), "status", json.S("pending"))
@@ -383,7 +410,7 @@ func TestAttestedOffline(t *testing.T) {
 	}
 }
 
-// TestParseRequestRefuses checks each member's rule in reading a request, beyond the cases v4.json pins:
+// TestParseRequestRefuses checks each member's rule in reading a request, beyond the cases v5.json pins:
 // each request here is the attested handshake's with one member changed.
 func TestParseRequestRefuses(t *testing.T) {
 	h := attestedHandshake(t)
@@ -424,7 +451,7 @@ func TestParseRequestRefuses(t *testing.T) {
 	}
 }
 
-// TestParseReplyRefuses checks each member's rule in reading a reply, beyond the cases v4.json pins: each
+// TestParseReplyRefuses checks each member's rule in reading a reply, beyond the cases v5.json pins: each
 // reply here is the attested handshake's with one member changed, and the client's check of it is
 // MALFORMED_REPLY.
 func TestParseReplyRefuses(t *testing.T) {
@@ -524,25 +551,89 @@ func TestWritersRefuse(t *testing.T) {
 		if _, err := reply.Wire(); err == nil {
 			t.Errorf("Reply.Wire wrote %s", name)
 		}
-		if _, err := reply.SigningBytes(); err == nil {
+		if _, err := reply.SigningBytes(keys.Ed25519); err == nil {
 			t.Errorf("SigningBytes signed %s", name)
 		}
 		if _, err := session.SignReply(reply, h.signer); err == nil {
 			t.Errorf("SignReply signed %s", name)
 		}
 	}
-	if _, err := session.SignReply(h.reply, nil); err == nil {
+	if _, err := session.SignReply(h.reply, keys.Private{}); err == nil {
 		t.Error("SignReply signed with no key")
 	}
 }
 
 // signedAs returns wire, an object, signed by key over its every member but sig, whatever its members: a
 // reply the writer would refuse, signed as a server could sign it.
-func signedAs(t *testing.T, wire []byte, key ed25519.PrivateKey) []byte {
+func signedAs(t *testing.T, wire []byte, key keys.Private) []byte {
 	t.Helper()
 	body := edit(t, wire, "sig", nil)
-	sig := ed25519.Sign(key, append([]byte("paztport-session-reply\n"), body...))
+	sig, err := keys.Sign(key, "paztport-session-reply\n", body)
+	if err != nil {
+		t.Fatalf("Sign: %v", err)
+	}
 	return replace(t, body, "sig", json.S(b64.Encode(sig)))
+}
+
+// signerOf returns the key text of the key reply's form names as its signer: the certificate's key in the
+// entry-key form, and the server policy key otherwise.
+func signerOf(reply session.Reply) string {
+	if reply.ServerReplyCert != nil {
+		return reply.ServerReplyCert.Key
+	}
+	return reply.ServerPolicyKey
+}
+
+// TestTheReplysSuiteLineIsSigned holds the reply's signature to the suite line of its signed bytes, in both
+// forms. Each reply is the attested one with another sig, made by the genuine signer's key over bytes that
+// differ from the reply's own in the suite line alone, so it fails for that line and nothing else: the control,
+// signed over the reply's own bytes in the same way, is attested.
+func TestTheReplysSuiteLineIsSigned(t *testing.T) {
+	h := attestedHandshake(t)
+	policyForm := h.reply
+	policyForm.ServerKeyringSig, policyForm.ServerKeyringNotAfter, policyForm.ServerReplyCert = nil, nil, nil
+	for _, form := range []struct {
+		name   string
+		reply  session.Reply
+		signer string // the vector key that signs the form
+	}{
+		{"the entry-key form", h.reply, h.entry},
+		{"the policy-key form", policyForm, "server-policy"},
+	} {
+		t.Run(form.name, func(t *testing.T) {
+			own, err := form.reply.SigningBytes(keys.Ed25519)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(msg []byte) session.Check {
+				r := form.reply
+				r.Sig = vectorkey.RawSig(t, form.signer, msg)
+				wire, err := r.Wire()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return session.CheckReply(wire, h.req, h.pin, h.entry, h.now, session.Requirement{})
+			}
+			if got := check(own); got != session.Attested {
+				t.Fatalf("the control, signed over the reply's own bytes, is %s", got)
+			}
+			const prefix = "paztport-session-reply\n"
+			noLine := append([]byte(prefix), bytes.TrimPrefix(own, []byte(prefix+"ed25519\n"))...)
+			if len(noLine) != len(own)-len("ed25519\n") {
+				t.Fatal("the reply's bytes do not open with the prefix and the suite line")
+			}
+			if got := check(noLine); got != session.BadSignature {
+				t.Errorf("a reply signed over the bytes with no suite line is %s, want BAD_SIGNATURE", got)
+			}
+			other, err := form.reply.SigningBytes("mldsa44")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := check(other); got != session.BadSignature {
+				t.Errorf("a reply signed over another suite's line is %s, want BAD_SIGNATURE", got)
+			}
+		})
+	}
 }
 
 // TestReplyExtensions checks the reply's extensions: each malformed form, though signed and attested, is
@@ -654,7 +745,7 @@ func TestReplyExtensions(t *testing.T) {
 	if err != nil || !slices.Equal(read.Extensions, []string{"example", "influence"}) {
 		t.Fatalf("ParseReply read %q, %v", read.Extensions, err)
 	}
-	roundTrip(t, read, several)
+	roundTrip(t, read, several, signerOf(read))
 }
 
 // TestCheckAndReadReplyGivesTheReplyItChecked checks that CheckAndReadReply gives CheckReply's outcome and the
@@ -768,7 +859,8 @@ func TestNewRequest(t *testing.T) {
 	}
 }
 
-// TestOpensSession checks the lengths a request must have to open a session at all.
+// TestOpensSession checks what a request that reads must hold to open a session at all: a 16-byte nonce and,
+// when it has a root, a root sig that is canonical base64url. The length of that sig is not looked at.
 func TestOpensSession(t *testing.T) {
 	h := attestedHandshake(t)
 	if !session.OpensSession(h.req) {
@@ -787,21 +879,41 @@ func TestOpensSession(t *testing.T) {
 		}
 	}
 	for name, change := range map[string]func(*session.Request){
-		"a 15-byte nonce":                  func(r *session.Request) { r.Nonce = b64.Encode(make([]byte, 15)) },
-		"a 17-byte nonce":                  func(r *session.Request) { r.Nonce = b64.Encode(make([]byte, 17)) },
-		"a nonce that is not base64url":    func(r *session.Request) { r.Nonce = r.Nonce + "=" },
-		"a 63-byte root signature":         sig(b64.Encode(make([]byte, 63))),
-		"a 65-byte root signature":         sig(b64.Encode(make([]byte, 65))),
-		"an empty root signature":          sig(""),
-		"a root signature not base64url":   sig(strings.Repeat("A", 85) + "="),
-		"a policy key that is not UTF-8":   func(r *session.Request) { r.ClientPolicyKey = "\xff" },
-		"a keyring key that is not UTF-8":  func(r *session.Request) { r.ClientKeyring = map[string]string{"pi": "\xff"} },
-		"a keyring name that is not UTF-8": func(r *session.Request) { r.ClientKeyring = map[string]string{"\xff": "k"} },
+		"a 15-byte nonce":                           func(r *session.Request) { r.Nonce = b64.Encode(make([]byte, 15)) },
+		"a 17-byte nonce":                           func(r *session.Request) { r.Nonce = b64.Encode(make([]byte, 17)) },
+		"a nonce that is not base64url":             func(r *session.Request) { r.Nonce = r.Nonce + "=" },
+		"a root signature with padding":             sig(h.req.ClientRoot.Sig + "="),
+		"a root signature with non-zero spare bits": sig(h.req.ClientRoot.Sig[:85] + "B"),
+		"a root signature of an impossible length":  sig("A"),
+		"a policy key that is not UTF-8":            func(r *session.Request) { r.ClientPolicyKey = "\xff" },
+		"a keyring key that is not UTF-8":           func(r *session.Request) { r.ClientKeyring = map[string]string{"pi": "\xff"} },
+		"a keyring name that is not UTF-8":          func(r *session.Request) { r.ClientKeyring = map[string]string{"\xff": "k"} },
 	} {
 		req := h.req
 		change(&req)
 		if session.OpensSession(req) {
 			t.Errorf("OpensSession = true for %s", name)
+		}
+	}
+	// A root signature of the wrong length for its key's suite is one that does not verify, not a request that
+	// opens no session: the session opens, and Status gives it as unsafe.
+	pinned := []string{h.req.ClientPolicyKey}
+	ownRing := policy.KeyringFile{NotAfter: h.now}
+	if got := session.Status(h.req, h.reply.ServerRoot, ownRing, h.pin, pinned, h.now); got != session.StatusAttested {
+		t.Fatalf("the status of the request the cases edit is %s", got)
+	}
+	for name, change := range map[string]func(*session.Request){
+		"a 63-byte root signature": sig(b64.Encode(decode(t, h.req.ClientRoot.Sig)[:63])),
+		"a 65-byte root signature": sig(b64.Encode(append(decode(t, h.req.ClientRoot.Sig), 0))),
+		"an empty root signature":  sig(""),
+	} {
+		req := h.req
+		change(&req)
+		if !session.OpensSession(req) {
+			t.Errorf("OpensSession = false for %s", name)
+		}
+		if got := session.Status(req, h.reply.ServerRoot, ownRing, h.pin, pinned, h.now); got != session.StatusUnsafe {
+			t.Errorf("Status = %s for %s, want unsafe", got, name)
 		}
 	}
 }
@@ -817,8 +929,8 @@ func TestNewNonce(t *testing.T) {
 	}
 }
 
-// TestDeriveIDLengths checks that every part of a session id must be exactly its length, a root signature
-// that is present and empty included, or there is none.
+// TestDeriveIDLengths checks that each nonce must be exactly 16 bytes, or there is no id, and that a root
+// signature of any length has one, an empty one included: the id takes its hash.
 func TestDeriveIDLengths(t *testing.T) {
 	sig, nonce := make([]byte, 64), make([]byte, 16)
 	keyring := map[string]string{"pi": "k"}
@@ -839,33 +951,49 @@ func TestDeriveIDLengths(t *testing.T) {
 			}
 		}
 	}
-	for _, n := range []int{0, 63, 65} {
-		wrong := make([]byte, n)
-		if _, ok := session.DeriveID(wrong, sig, nonce, nonce, "p", keyring); ok {
-			t.Errorf("DeriveID took a %d-byte client root signature", n)
-		}
-		if _, ok := session.DeriveID(sig, wrong, nonce, nonce, "p", keyring); ok {
-			t.Errorf("DeriveID took a %d-byte server root signature", n)
+	both, _ := session.DeriveID(sig, sig, nonce, nonce, "p", keyring)
+	ids := map[string]string{both: "64-byte signatures"}
+	for _, n := range []int{0, 63, 65, 2484} {
+		other := make([]byte, n)
+		for side, parts := range map[string][2][]byte{"client": {other, sig}, "server": {sig, other}} {
+			id, ok := session.DeriveID(parts[0], parts[1], nonce, nonce, "p", keyring)
+			if !ok {
+				t.Errorf("DeriveID gave no id for a %d-byte %s root signature", n, side)
+			}
+			name := fmt.Sprintf("a %d-byte %s root signature", n, side)
+			if was, dup := ids[id]; dup {
+				t.Errorf("DeriveID gave %s the id of %s", name, was)
+			}
+			ids[id] = name
 		}
 	}
 	if _, ok := session.DeriveID(sig, sig, nonce, nonce, "\xff", keyring); ok {
 		t.Error("DeriveID took a policy key that is not UTF-8")
 	}
-	both, _ := session.DeriveID(sig, sig, nonce, nonce, "p", keyring)
 	clientOnly, _ := session.DeriveID(sig, nil, nonce, nonce, "p", keyring)
 	serverOnly, _ := session.DeriveID(nil, sig, nonce, nonce, "p", keyring)
-	if both == clientOnly || both == serverOnly || clientOnly == serverOnly {
+	// A present root with an empty signature is not an absent root: the flags differ.
+	emptyClient, _ := session.DeriveID([]byte{}, nil, nonce, nonce, "p", keyring)
+	neither, _ := session.DeriveID(nil, nil, nonce, nonce, "p", keyring)
+	if both == clientOnly || both == serverOnly || clientOnly == serverOnly || emptyClient == neither {
 		t.Fatal("DeriveID gave one id for different roots present")
+	}
+	// The layout, written out: 0x02, flags, the hash of each root signature present, the nonces, the keys' hash.
+	keys := sha256.Sum256([]byte(`{"clientKeyring":{"pi":"k"},"clientPolicyKey":"p"}`))
+	c, s := sha256.Sum256(sig[:63]), sha256.Sum256(sig)
+	want := sha256.Sum256(slices.Concat([]byte{0x02, 0x03}, c[:], s[:], nonce, nonce, keys[:]))
+	if got, _ := session.DeriveID(sig[:63], sig, nonce, nonce, "p", keyring); got != b64.Encode(want[:]) {
+		t.Fatalf("DeriveID = %s, want the hash of the spec's layout, %s", got, b64.Encode(want[:]))
 	}
 }
 
-// TestStatus checks the server's status beyond the cases v4.json pins: no client root, no root of the
+// TestStatus checks the server's status beyond the cases v5.json pins: no client root, no root of the
 // server's own, an own root that does not verify under the server's own policy key, and no pinned client
 // key.
 func TestStatus(t *testing.T) {
-	v4 := vectors.Load(t, "v4.json")
+	v5 := vectors.Load(t, "v5.json")
 	var c vectors.Node
-	v4.Get("sessionStatus").Each(func(name string, n vectors.Node) {
+	v5.Get("sessionStatus").Each(func(name string, n vectors.Node) {
 		if name == "attested" {
 			c = n.With(t)
 		}
@@ -882,7 +1010,7 @@ func TestStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseKeyringFile: %v", err)
 	}
-	own, client := pub(t, v4, "server-policy"), pub(t, v4, "client-policy")
+	own, client := pub(t, v5, "server-policy"), pub(t, v5, "client-policy")
 	now := c.Get("now").Int()
 	if got := session.Status(req, &root, kf, own, []string{client}, now); got != session.StatusAttested {
 		t.Fatalf("Status = %q for the attested case", got)
@@ -942,7 +1070,7 @@ func TestCertificateForEntry(t *testing.T) {
 }
 
 // signed returns reply signed by key, as its bytes, its session id left as it is.
-func signed(t *testing.T, reply session.Reply, key ed25519.PrivateKey) []byte {
+func signed(t *testing.T, reply session.Reply, key keys.Private) []byte {
 	t.Helper()
 	r, err := session.SignReply(reply, key)
 	if err != nil {
@@ -964,29 +1092,33 @@ func TestResponseNotAfterOffline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Bytes: %v", err)
 	}
-	rootUntil := func(notAfter int64, key ed25519.PrivateKey) *policy.Root {
+	rootUntil := func(notAfter int64, key keys.Private) *policy.Root {
 		root, err := policy.SignRoot(rootBytes, h.reply.ServerRoot.RootID, notAfter, key)
 		if err != nil {
 			t.Fatalf("SignRoot: %v", err)
 		}
 		return &root
 	}
-	withRing := func(r session.Reply, notAfter int64, key ed25519.PrivateKey) session.Reply {
-		ring, err := policy.SignKeyring(r.ServerKeyring, h.pin, notAfter, key)
+	// withRing gives r a keyring window and its signature by the vector key called signer, over the signed
+	// bytes of the keyring naming the pin: the server policy key's own, or another key's, which the SDK's signer
+	// refuses to make since it never verifies.
+	withRing := func(r session.Reply, notAfter int64, signer string) session.Reply {
+		msg, err := policy.KeyringSigningBytes(h.pin, r.ServerKeyring, notAfter)
 		if err != nil {
-			t.Fatalf("SignKeyring: %v", err)
+			t.Fatalf("KeyringSigningBytes: %v", err)
 		}
-		r.ServerKeyringSig, r.ServerKeyringNotAfter = &ring.Sig, &ring.NotAfter
+		sig := vectorkey.RawSig(t, signer, msg)
+		r.ServerKeyringSig, r.ServerKeyringNotAfter = &sig, &notAfter
 		return r
 	}
-	ringFirst := withRing(h.reply, h.now+1, h.server)
+	ringFirst := withRing(h.reply, h.now+1, "server-policy")
 	ringFirst.ServerRoot = rootUntil(h.now+2, h.server)
-	rootFirst := withRing(h.reply, h.now+2, h.server)
+	rootFirst := withRing(h.reply, h.now+2, "server-policy")
 	rootFirst.ServerRoot = rootUntil(h.now+1, h.server)
 	policyForm := h.reply
 	policyForm.ServerKeyringSig, policyForm.ServerKeyringNotAfter, policyForm.ServerReplyCert = nil, nil, nil
 	policyForm.ServerRoot = rootUntil(h.now+3, h.server)
-	expired := withRing(h.reply, 2, h.server)
+	expired := withRing(h.reply, 2, "server-policy")
 	expired.ServerRoot = rootUntil(1, h.server)
 	unsafe := ringFirst
 	unsafe.Status = session.StatusUnsafe
@@ -1018,11 +1150,10 @@ func TestResponseNotAfterOffline(t *testing.T) {
 	policyRootless.ServerRoot = nil
 	otherRoot := h.reply
 	otherRoot.ServerRoot = rootUntil(h.now+1, h.client)
-	otherRing := withRing(h.reply, h.now+1, h.client)
+	otherRing := withRing(h.reply, h.now+1, "client-policy")
 	unsigned := replace(t, h.wire, "serverKeyringNotAfter", json.I(h.now))
 	shapeless := edit(t, edit(t, h.wire, "disabled", nil), "sig", nil)
-	sig := ed25519.Sign(h.signer, append([]byte("paztport-session-reply\n"), shapeless...))
-	shapeless = replace(t, shapeless, "sig", json.S(b64.Encode(sig)))
+	shapeless = signedAs(t, replace(t, shapeless, "sig", json.S("")), h.signer)
 	none := []struct {
 		name       string
 		reply      []byte

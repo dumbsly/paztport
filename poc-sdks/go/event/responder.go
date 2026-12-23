@@ -4,7 +4,7 @@
 package event
 
 import (
-	"crypto/ed25519"
+	"maps"
 	"slices"
 	"sync"
 
@@ -26,10 +26,10 @@ const (
 	MalformedEnvelope Refusal = "MALFORMED_ENVELOPE"
 	// SignerNotAllowed means the signer is not one the responder takes events from.
 	SignerNotAllowed Refusal = "SIGNER_NOT_ALLOWED"
-	// UnknownSigner means the signer is allowed, but no keyring has a key for it.
+	// UnknownSigner means the signer is allowed, but no keyring has a key for it, usable or not.
 	UnknownSigner Refusal = "UNKNOWN_SIGNER"
 	// BadSignature means the signature does not decode, or does not verify under any key the keyrings give
-	// the signer.
+	// the signer: a signer whose only keys cannot be used gets this, not UnknownSigner.
 	BadSignature Refusal = "BAD_SIGNATURE"
 	// MalformedEvent means the signed payload is not an event.
 	MalformedEvent Refusal = "MALFORMED_EVENT"
@@ -62,8 +62,8 @@ type Responder struct {
 // NewResponder returns a responder that takes events from allowedSigners alone, looks each signer's key up
 // by its own name in every one of keyrings, and reads the time, in milliseconds since the Unix epoch, from
 // now. A responder holds one or more keyrings, so that a rollover can hold the old and the new together;
-// they come from its own configuration, and carry no window. It keeps its own copy of keyrings, every key
-// in them, and allowedSigners, so changing them later changes nothing. It remembers no ids yet. No keyring,
+// they come from its own configuration, and carry no window. It keeps its own copy of keyrings and
+// allowedSigners, so changing them later changes nothing. It remembers no ids yet. No keyring,
 // or no allowed signer, is not a fault: the responder then refuses every event, an allowed signer's as
 // UnknownSigner. NewResponder panics if now is nil: no responder can run without a clock, and that is a
 // fault in the program, not in any event.
@@ -73,10 +73,7 @@ func NewResponder(keyrings []policy.Keyring, allowedSigners []string, now func()
 	}
 	own := make([]policy.Keyring, len(keyrings))
 	for i, keyring := range keyrings {
-		own[i] = make(policy.Keyring, len(keyring))
-		for svc, key := range keyring {
-			own[i][svc] = slices.Clone(key)
-		}
+		own[i] = maps.Clone(keyring)
 	}
 	return &Responder{
 		keyrings: own,
@@ -92,9 +89,11 @@ func NewResponder(keyrings []policy.Keyring, allowedSigners []string, now func()
 //  1. body is exactly the canonical bytes of an envelope, an object of exactly a string signer, payload
 //     and sig (MalformedEnvelope);
 //  2. the signer is allowed (SignerNotAllowed);
-//  3. some keyring has a key for the signer, under its own name (UnknownSigner);
-//  4. sig is canonical base64url, and verifies over EnvelopeSigningBytes(payload) under one of the keys
-//     the keyrings give the signer, each distinct key tried once (BadSignature);
+//  3. some keyring has a key for the signer, under its own name, whether or not the responder can use it
+//     (UnknownSigner);
+//  4. sig is canonical base64url, and verifies, by the key's suite, over the signed bytes of payload under one
+//     of the keys the keyrings give the signer, each distinct key tried once; a key that cannot be used
+//     verifies nothing (BadSignature);
 //  5. payload is canonical base64url of exactly the canonical bytes of an event, every member of its type
 //     and no other member, but for an absent or null eventId, which is left to check 6 (MalformedEvent);
 //  6. eventId is present and is neither null nor "": any other string is an id (NoEventID);
@@ -124,8 +123,8 @@ func (r *Responder) Accept(body []byte) (Event, Refusal) {
 	if err != nil {
 		return Event{}, BadSignature
 	}
-	msg := EnvelopeSigningBytes(env.Payload)
-	if !slices.ContainsFunc(candidates, func(key ed25519.PublicKey) bool { return keys.Verify(key, msg, sig) }) {
+	payloadText := []byte(env.Payload)
+	if !slices.ContainsFunc(candidates, func(key keys.Public) bool { return keys.Verify(key, Domain, payloadText, sig) }) {
 		return Event{}, BadSignature
 	}
 	payload, err := b64.Decode(env.Payload)

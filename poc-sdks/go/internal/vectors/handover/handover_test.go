@@ -18,7 +18,7 @@ import (
 // as a block that does not name the extension, each item as its canonical text.
 func TestExpectedReadsTheVectorForm(t *testing.T) {
 	var labelled []byte
-	vectors.Load(t, "http-v4.json").Get("responses").Each(func(name string, c vectors.Node) {
+	vectors.Load(t, "http-v5.json").Get("responses").Each(func(name string, c vectors.Node) {
 		if name == "a block naming influence with a label" {
 			labelled = c.Get("expected").Get("handOver").Raw()
 		}

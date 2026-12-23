@@ -15,6 +15,7 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/exact"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
+	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp/wire"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
@@ -74,15 +75,14 @@ type Config struct {
 	// egress presents the material it was built with, so renewed files need a new Egress.
 	Root    policy.Root
 	Keyring policy.KeyringFile
-	// PolicyKey is the egress's own policy public key, as base64url SubjectPublicKeyInfo: the key the
-	// partner pinned.
+	// PolicyKey is the egress's own policy public key, as its key text: the key the partner pinned.
 	PolicyKey string
 	// Partner is the partner's entry service, from this side's configuration: the receiver of every
 	// boundary stamp, the service whose key a handshake's reply must be signed by, and the source,
 	// "http:<Partner>", of every answer the partner gives.
 	Partner string
-	// PartnerPolicyKey is the partner's policy public key, as base64url SubjectPublicKeyInfo, pinned out of
-	// band: a reply is checked against it.
+	// PartnerPolicyKey is the partner's policy public key, as its key text, pinned out of band: a reply is
+	// checked against it. It must be a key this SDK can use, since nothing verifies under any other.
 	PartnerPolicyKey string
 	// BoundaryKey is the egress's boundary key, influence.KeyLength bytes, which salts the commitments it
 	// sends and never leaves the sender (see influence.LoadBoundaryKey). New keeps its own copy.
@@ -136,8 +136,11 @@ type partnerSession struct {
 // New returns an egress, with no session open yet, configured by its own copy of cfg, the stamper, keyring
 // and proof included, so that nothing the caller changes later reaches an exchange. It refuses a
 // configuration with no stamper or one whose Svc is empty, a bundle that is not the stamper's service's
-// or holds no proof for the route <Svc>/<Partner>, no partner, no partner policy key or own policy key,
-// a boundary key that is not influence.KeyLength bytes, an IdleMs that is not positive, or no clock.
+// or holds no proof for the route <Svc>/<Partner>, no partner, no partner policy key or own policy key, either
+// of them text that is not a key text, as an earlier wire version's key with no suite is, a partner policy key
+// this SDK cannot use, in a suite it does not implement or with bytes that are not a public key, under which
+// no reply would ever verify, a boundary key that is not influence.KeyLength bytes, an IdleMs that is not
+// positive, or no clock. No refusal quotes a key.
 func New(cfg Config) (*Egress, error) {
 	if cfg.Stamper == nil || cfg.Stamper.Svc == "" {
 		return nil, errors.New("paztport boundary: Config.Stamper must name the egress service")
@@ -151,6 +154,12 @@ func New(cfg Config) (*Egress, error) {
 		return nil, errors.New("paztport boundary: Config.PartnerPolicyKey must be the partner's pinned policy key")
 	case cfg.PolicyKey == "":
 		return nil, errors.New("paztport boundary: Config.PolicyKey must be the egress's own policy key")
+	case !keys.IsKeyText(cfg.PolicyKey):
+		return nil, errors.New("paztport boundary: Config.PolicyKey is not a key text (<suite>.<base64url>)")
+	case !usable(cfg.PartnerPolicyKey):
+		return nil, errors.New("paztport boundary: Config.PartnerPolicyKey is not a policy key this SDK can use: " +
+			"it is not a key text (<suite>.<base64url>), or is in a suite the SDK does not implement, or its " +
+			"bytes are not a public key of its suite")
 	case len(cfg.BoundaryKey) != influence.KeyLength:
 		return nil, errors.New("paztport boundary: Config.BoundaryKey must be 32 bytes")
 	case cfg.IdleMs < 1:
@@ -163,20 +172,21 @@ func New(cfg Config) (*Egress, error) {
 		return nil, errors.New("paztport boundary: Config.Bundle holds no proof for the route <egress>/<partner>")
 	}
 	stamper := *cfg.Stamper
-	stamper.Key = bytes.Clone(stamper.Key)
 	cfg.Stamper = &stamper
 	cfg.Keyring.Services = maps.Clone(cfg.Keyring.Services)
 	cfg.BoundaryKey = bytes.Clone(cfg.BoundaryKey)
-	proof.LeafSalt = bytes.Clone(proof.LeafSalt)
 	proof.Siblings = slices.Clone(proof.Siblings)
-	for i, sib := range proof.Siblings {
-		proof.Siblings[i] = bytes.Clone(sib)
-	}
 	bundle := policy.ProofBundle{
 		Service: cfg.Bundle.Service, RootID: cfg.Bundle.RootID, Proofs: map[string]policy.Proof{route: proof},
 	}
 	cfg.Bundle = policy.ProofBundle{}
 	return &Egress{cfg: cfg, bundle: bundle}, nil
+}
+
+// usable reports whether pin is a key text of a public key this SDK can use.
+func usable(pin string) bool {
+	pub, err := keys.ParsePublic(pin)
+	return err == nil && pub.Usable()
 }
 
 // Step is one POST the embedder sends to the partner, then feeds the answer back to its Exchange: a

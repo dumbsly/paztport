@@ -14,32 +14,59 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/handover"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
+	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/offline"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
 	"github.com/dumbsly/paztport/poc-sdks/go/reason"
 	"github.com/dumbsly/paztport/poc-sdks/go/verify"
 )
 
-// TestVectors replays v4.json's offline cases: each runs the offline verifier once, with the case's extension
+// TestVectors replays v5.json's offline cases: each runs the offline verifier once, with the case's extension
 // settings, in a record set that has already spent the case's seen keys, and expects its result, its hand-over
-// included. A case reads only its tokens, never the readable values beside them.
+// included. Where a case states keySpent, the record set's spent keys hold the case's nonce key afterwards
+// exactly when it says so; and no record refused at check 8b, PROOF_MISMATCH, has spent its key. A case reads
+// only its tokens, never the readable values beside them.
 func TestVectors(t *testing.T) {
-	v4 := vectors.Load(t, "v4.json")
-	cases := v4.Get("offline")
-	if cases.Len() != 21 {
-		t.Fatalf("v4.json has %d offline cases, want 21", cases.Len())
+	v5 := vectors.Load(t, "v5.json")
+	cases := v5.Get("offline")
+	if cases.Len() != 28 {
+		t.Fatalf("v5.json has %d offline cases, want 28", cases.Len())
 	}
 	occur := map[reason.Code]bool{}
 	cases.Each(func(_ string, c vectors.Node) { occur[reason.Code(c.Get("expected").Get("reason").Str())] = true })
-	if !occur[reason.ExtensionMismatch] || !occur[reason.ExtensionNotAllowed] {
-		t.Fatal("no offline case expects EXTENSION_MISMATCH, or none EXTENSION_NOT_ALLOWED")
+	if !occur[reason.ExtensionMismatch] || !occur[reason.ExtensionNotAllowed] || !occur[reason.ProofMismatch] ||
+		!occur[reason.PathNotAllowed] {
+		t.Fatal("no offline case expects EXTENSION_MISMATCH, EXTENSION_NOT_ALLOWED, PROOF_MISMATCH or PATH_NOT_ALLOWED")
 	}
+	stated, mismatches := 0, 0
 	cases.Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
-			matches(t, replay(t, v4.With(t), c), c)
+			got, records := replayIn(t, v5.With(t), c)
+			matches(t, got, c)
+			key := optional(c.Get("nonceKey"))
+			spent := key != nil && records.Spent(*key)
+			if c.Has("keySpent") {
+				stated++
+				if slices.Contains(c.Get("seen").Strs(), *key) {
+					t.Fatal("a case that states keySpent has its key among the keys already seen")
+				}
+				if spent != c.Get("keySpent").Bool() {
+					t.Fatalf("the nonce key is spent: %t, want %t", spent, c.Get("keySpent").Bool())
+				}
+			}
+			if got.Reason == reason.ProofMismatch {
+				mismatches++
+				if spent {
+					t.Fatal("a record refused at check 8b spent its nonce key")
+				}
+			}
 		})
 	})
+	if stated != 6 || mismatches != 4 {
+		t.Fatalf("%d cases state keySpent and %d are PROOF_MISMATCH; want 6 and 4", stated, mismatches)
+	}
 }
 
 // matches checks got against what case c expects: its reason and suspect, and its hand-over, which is null for
@@ -64,60 +91,69 @@ func matches(t *testing.T, got verify.Result, c vectors.Node) {
 // service to a keyring. And each member's window is the one it gives: a record later than every keyring's
 // or every root's notAfter is POLICY_EXPIRED, and one at it is not.
 func TestVectorsReadTheOptionalArrays(t *testing.T) {
-	v4 := vectors.Load(t, "v4.json")
-	v4.Get("offline").Each(func(name string, c vectors.Node) {
+	v5 := vectors.Load(t, "v5.json")
+	v5.Get("offline").Each(func(name string, c vectors.Node) {
 		if c.Has("keyrings") || c.Has("roots") {
 			return // already written as arrays: TestVectors replays it
 		}
 		for _, split := range []bool{false, true} {
 			t.Run(name+", split "+strconv.FormatBool(split), func(t *testing.T) {
 				c := c.With(t)
-				matches(t, replay(t, v4.With(t), asArrays(c, "", split)), c)
+				matches(t, replay(t, v5.With(t), asArrays(c, "", split)), c)
 			})
 		}
 	})
 	var recorded vectors.Node
-	v4.Get("offline").Each(func(name string, c vectors.Node) {
+	v5.Get("offline").Each(func(name string, c vectors.Node) {
 		if name == "recorded call" {
 			recorded = c
 		}
 	})
 	last := recorded.Get("recordedTs").Get("last").Int()
 	at, before := strconv.FormatInt(last, 10), strconv.FormatInt(last-1, 10)
-	if got := replay(t, v4, asArrays(recorded, at, true)); got.Reason != reason.OK {
+	if got := replay(t, v5, asArrays(recorded, at, true)); got.Reason != reason.OK {
 		t.Errorf("under members until the record's time: Verify = %+v, want OK", got)
 	}
-	if got := replay(t, v4, asArrays(recorded, before, false)); got.Reason != reason.PolicyExpired {
+	if got := replay(t, v5, asArrays(recorded, before, false)); got.Reason != reason.PolicyExpired {
 		t.Errorf("under members until before the record: Verify = %+v, want POLICY_EXPIRED", got)
 	}
 	lapsed := asArrays(recorded, "", false).Rewrite([]string{"roots"},
 		vectors.Member{Name: "roots", Text: `[{"policy": ` + string(recorded.Get("policy").Raw()) + `, "notAfter": ` +
 			before + `}]`})
-	if got := replay(t, v4, lapsed); got.Reason != reason.PolicyExpired {
+	if got := replay(t, v5, lapsed); got.Reason != reason.PolicyExpired {
 		t.Errorf("under a root until before the record: Verify = %+v, want POLICY_EXPIRED", got)
 	}
 	elsewhere := asArrays(recorded, "", false).Rewrite([]string{"roots"},
 		vectors.Member{Name: "roots", Text: `[{"policy": "server"}]`})
-	if got := replay(t, v4, elsewhere); got.Reason != reason.PathNotAllowed {
+	if got := replay(t, v5, elsewhere); got.Reason != reason.PathNotAllowed {
 		t.Errorf("under another policy's root: Verify = %+v, want PATH_NOT_ALLOWED", got)
 	}
 }
 
-// replay runs case c of v4.json's offline section once, in a record set that has already spent the case's
-// seen keys. A member a case gives with no window counts for every record.
-func replay(t *testing.T, v4, c vectors.Node) verify.Result {
+// replay runs case c of v5.json's offline section once: see replayIn.
+func replay(t *testing.T, v5, c vectors.Node) verify.Result {
+	t.Helper()
+	got, _ := replayIn(t, v5, c)
+	return got
+}
+
+// replayIn runs case c of v5.json's offline section once, in a record set that has already spent the case's
+// seen keys, and returns the result and the record set as the case left it. A member a case gives with no
+// window counts for every record.
+func replayIn(t *testing.T, v5, c vectors.Node) (verify.Result, *offline.RecordSet) {
 	t.Helper()
 	cfg := offline.Config{
 		Keyrings:       keyrings(t, c),
-		Roots:          roots(t, v4, c),
+		Roots:          roots(t, v5, c),
 		AllowedOrigins: c.Get("allowedOrigins").Strs(),
 		Sess:           c.Get("sess").Str(),
 		RunMaxAgeMs:    optionalInt(c.Get("runMaxAgeMs")),
 		CallMaxAgeMs:   optionalInt(c.Get("callMaxAgeMs")),
 		Extensions:     handover.Settings(t, c.Get("actsOn").Raw(), c.Get("allowedExtensions").Raw()),
 	}
-	p := v4.Get("policies").Get(c.Get("policy").Str())
-	return offline.NewRecordSet(c.Get("seen").Strs()...).Verify(input(t, c, p), cfg)
+	p := v5.Get("policies").Get(c.Get("policy").Str())
+	records := offline.NewRecordSet(c.Get("seen").Strs()...)
+	return records.Verify(input(t, c, p), cfg), records
 }
 
 // expected returns the result case c expects.
@@ -150,33 +186,44 @@ func keyrings(t *testing.T, c vectors.Node) []verify.PinnedKeyring {
 // roots returns the roots case c pins: its roots, each a policy's root until its own notAfter or with no
 // window when it gives none; otherwise its policy's root, with no window. With roots, policy names only
 // where the case's proof comes from.
-func roots(t *testing.T, v4, c vectors.Node) []verify.PinnedRoot {
+func roots(t *testing.T, v5, c vectors.Node) []verify.PinnedRoot {
 	t.Helper()
 	if !c.Has("roots") {
-		return []verify.PinnedRoot{pinnedRoot(t, v4, c.Get("policy").Str(), math.MaxInt64)}
+		return []verify.PinnedRoot{pinnedRoot(t, v5, c.Get("policy").Str(), math.MaxInt64)}
 	}
 	var out []verify.PinnedRoot
 	c.Get("roots").Each(func(_ string, r vectors.Node) {
-		out = append(out, pinnedRoot(t, v4, r.Get("policy").Str(), window(r)))
+		out = append(out, pinnedRoot(t, v5, r.Get("policy").Str(), window(r)))
 	})
 	return out
 }
 
-// keyring returns the keyring ring names: each service to the vector key of the name it maps to.
+// keyring returns the keyring ring names: each service to the key of the name it maps to, a key of the file's
+// own or one of otherKeys, a key text the verifier cannot use.
 func keyring(t *testing.T, ring vectors.Node) policy.Keyring {
 	t.Helper()
+	other := vectors.Load(t, "v5.json").Get("otherKeys")
 	k := policy.Keyring{}
 	for _, svc := range ring.Names() {
-		_, pub := vectors.VectorKey(t, ring.Get(svc).Str())
+		name := ring.Get(svc).Str()
+		if !other.Has(name) {
+			_, pub := vectorkey.Vector(t, name)
+			k[svc] = pub
+			continue
+		}
+		pub, err := keys.ParsePublic(other.Get(name).Str())
+		if err != nil || pub.Usable() {
+			t.Fatalf("otherKeys' %q reads %v and is usable %v", name, err, pub.Usable())
+		}
 		k[svc] = pub
 	}
 	return k
 }
 
-// pinnedRoot returns the root of v4.json's policy name, until notAfter.
-func pinnedRoot(t *testing.T, v4 vectors.Node, name string, notAfter int64) verify.PinnedRoot {
+// pinnedRoot returns the root of v5.json's policy name, until notAfter.
+func pinnedRoot(t *testing.T, v5 vectors.Node, name string, notAfter int64) verify.PinnedRoot {
 	t.Helper()
-	p := v4.Get("policies").Get(name)
+	p := v5.Get("policies").Get(name)
 	return verify.PinnedRoot{Root: decode(t, p.Get("root").Str()), RootID: p.Get("rootId").Str(), NotAfter: notAfter}
 }
 
@@ -210,18 +257,18 @@ func asArrays(c vectors.Node, notAfter string, split bool) vectors.Node {
 		vectors.Member{Name: "roots", Text: `[{"policy": ` + string(c.Get("policy").Raw()) + until + `}]`})
 }
 
-// TestRecordedHandshakeVectors replays v4.json's recordedHandshake cases: whether each opened an attested
+// TestRecordedHandshakeVectors replays v5.json's recordedHandshake cases: whether each opened an attested
 // session at all and at each of its times, and the limit on a response recorded in it.
 func TestRecordedHandshakeVectors(t *testing.T) {
-	v4 := vectors.Load(t, "v4.json")
-	cases := v4.Get("recordedHandshake")
-	if cases.Len() == 0 {
-		t.Fatal("v4.json has no recordedHandshake case")
+	v5 := vectors.Load(t, "v5.json")
+	cases := v5.Get("recordedHandshake")
+	if cases.Len() != 23 {
+		t.Fatalf("v5.json has %d recordedHandshake cases, want 23", cases.Len())
 	}
 	cases.Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
-			s := record(t, v4, c)
+			s := record(t, v5, c)
 			e := c.Get("expected")
 			if got, want := s.Attested(), e.Get("attested").Bool(); got != want {
 				t.Errorf("Attested = %t, want %t", got, want)
@@ -247,15 +294,15 @@ func TestRecordedHandshakeVectors(t *testing.T) {
 	})
 }
 
-// TestRecordedCallVectors replays v4.json's recordedCall cases. Each case is one record set: its calls are
+// TestRecordedCallVectors replays v5.json's recordedCall cases. Each case is one record set: its calls are
 // checked in order against one set of spent keys, each by Call in the session of the handshake it names, with the
 // config that session gives (CallConfig: that request's client keyring and root, that reply's session id), which
 // holds a call that verifies to that session's limits at its last stamp's ts. No extension's items are read.
 func TestRecordedCallVectors(t *testing.T) {
-	v4 := vectors.Load(t, "v4.json")
-	cases := v4.Get("recordedCall")
+	v5 := vectors.Load(t, "v5.json")
+	cases := v5.Get("recordedCall")
 	if cases.Len() != 7 {
-		t.Fatalf("v4.json has %d recordedCall cases, want 7", cases.Len())
+		t.Fatalf("v5.json has %d recordedCall cases, want 7", cases.Len())
 	}
 	// The section's shape, from its data, so that a filtered run still checks it: eleven calls, and at least
 	// one that is OUTSIDE_SESSION.
@@ -275,22 +322,22 @@ func TestRecordedCallVectors(t *testing.T) {
 	cases.Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
-			if got, want := replayCalls(t, v4, c, nil), answers(c); !slices.Equal(got, want) {
+			if got, want := replayCalls(t, v5, c, nil), answers(c); !slices.Equal(got, want) {
 				t.Fatalf("the calls give %v, want %v", got, want)
 			}
 		})
 	})
 }
 
-// TestInfluenceRecordedCallVectors replays v4.json's influence.recordedCall as TestRecordedCallVectors replays
+// TestInfluenceRecordedCallVectors replays v5.json's influence.recordedCall as TestRecordedCallVectors replays
 // recordedCall, at a verifier that acts on influence, whose item check is influence.Items: the items are read once
 // the offline order gives OK, before the call is held to its session's limits (verification.md, Offline
 // verification), so a call past the limits whose items do not read is INFLUENCE_MISMATCH, not OUTSIDE_SESSION.
 func TestInfluenceRecordedCallVectors(t *testing.T) {
-	v4 := vectors.Load(t, "v4.json")
-	cases := v4.Get("influence").Get("recordedCall")
+	v5 := vectors.Load(t, "v5.json")
+	cases := v5.Get("influence").Get("recordedCall")
 	if cases.Len() != 1 {
-		t.Fatalf("v4.json has %d influence.recordedCall cases, want 1", cases.Len())
+		t.Fatalf("v5.json has %d influence.recordedCall cases, want 1", cases.Len())
 	}
 	cases.Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
@@ -305,13 +352,13 @@ func TestInfluenceRecordedCallVectors(t *testing.T) {
 				reason.OutsideSession}) {
 				t.Fatalf("the case expects %v", want)
 			}
-			if got := replayCalls(t, v4, c, influence.Items); !slices.Equal(got, want) {
+			if got := replayCalls(t, v5, c, influence.Items); !slices.Equal(got, want) {
 				t.Fatalf("the calls give %v, want %v", got, want)
 			}
 			// With no item check the same calls are judged by the core alone, so the session's limits decide: the
 			// third call, whose items do not read and which is past them, is OUTSIDE_SESSION.
 			core := []reason.Code{reason.OK, reason.OK, reason.OutsideSession, reason.OutsideSession}
-			if got := replayCalls(t, v4, c, nil); !slices.Equal(got, core) {
+			if got := replayCalls(t, v5, c, nil); !slices.Equal(got, core) {
 				t.Fatalf("with no item check, the calls give %v, want %v", got, core)
 			}
 		})
@@ -320,18 +367,18 @@ func TestInfluenceRecordedCallVectors(t *testing.T) {
 
 // replayCalls checks case c's calls in order against one fresh set of spent keys, each by Call with items in the
 // session of the handshake it names, with the config that session gives, and returns each call's reason.
-func replayCalls(t *testing.T, v4, c vectors.Node, items offline.ItemCheck) []reason.Code {
+func replayCalls(t *testing.T, v5, c vectors.Node, items offline.ItemCheck) []reason.Code {
 	t.Helper()
 	var sessions []offline.RecordedSession
 	c.Get("handshakes").Each(func(_ string, h vectors.Node) {
-		sessions = append(sessions, record(t, v4, h.With(t)))
+		sessions = append(sessions, record(t, v5, h.With(t)))
 	})
 	records := offline.NewRecordSet()
 	if c.Get("calls").Len() != c.Get("expected").Len() {
 		t.Fatalf("the case gives %d calls and %d answers", c.Get("calls").Len(), c.Get("expected").Len())
 	}
 	var got []reason.Code
-	policies := v4.With(t).Get("policies")
+	policies := v5.With(t).Get("policies")
 	for i := range c.Get("calls").Len() {
 		call := c.Get("calls").Index(i)
 		s := sessions[call.Get("handshake").Int()]
@@ -365,7 +412,7 @@ func answers(c vectors.Node) []reason.Code {
 // record reads h, a handshake in the recordedHandshake shape, from its tokens, its pin named in file's keys.
 func record(t *testing.T, file, h vectors.Node) offline.RecordedSession {
 	t.Helper()
-	pin := file.With(t).Get("keys").Get(h.Get("pin").Str()).Get("pub").Str()
+	pin := file.With(t).Get("keys").Get(h.Get("pin").Str()).Get("pub").Str() // every recorded pin is the file's own key
 	return offline.Record(decode(t, h.Get("requestToken").Str()), decode(t, h.Get("replyToken").Str()), pin,
 		h.Get("serverEntry").Str())
 }

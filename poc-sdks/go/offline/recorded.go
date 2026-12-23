@@ -9,8 +9,6 @@ import (
 	"slices"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
-	"github.com/dumbsly/paztport/poc-sdks/go/keys"
-	"github.com/dumbsly/paztport/poc-sdks/go/policy"
 	"github.com/dumbsly/paztport/poc-sdks/go/session"
 	"github.com/dumbsly/paztport/poc-sdks/go/verify"
 )
@@ -38,7 +36,7 @@ type RecordedSession struct {
 }
 
 // Record reads a recorded handshake: request and reply, the wire bytes of each message as recorded, pin,
-// the server policy key the client pinned, as base64url SubjectPublicKeyInfo, and serverEntry, the server's
+// the server policy key the client pinned, as its key text, and serverEntry, the server's
 // entry service from the verifier's own configuration, never from the record. A request or reply that does
 // not read is a handshake that opened no attested session. Record keeps its own copy of reply, and never
 // panics.
@@ -130,9 +128,11 @@ func (s RecordedSession) Request() (session.Request, bool) {
 // CallConfig returns the Config the calls recorded in the session are verified with, by RecordSet.Call: the
 // client's keyring and root from the recorded request, each with no window of its own, since the session's
 // limits judge them, the reply's session id, and the allowed origins, age limits and extension settings given,
-// copied. A key in the request's keyring that does not parse is left out, so a stamp under it is BAD_SIGNATURE,
-// and a root that does not decode proves no route. It returns false for a session that is not attested at all,
-// for which no recorded call has a result.
+// copied. Every key in the request's keyring is kept: one the verifier cannot use, in a suite it does not
+// implement or with bytes that are not a key, verifies nothing, so a stamp under it is BAD_SIGNATURE. A request
+// holding a malformed key text does not read, so its session is not attested and has no config. A root that does
+// not decode proves no route. It returns false for a session that is not attested at all, for which no recorded
+// call has a result.
 func (s RecordedSession) CallConfig(
 	origins []string, runMaxAgeMs, callMaxAgeMs *int64, ext verify.Extensions,
 ) (Config, bool) {
@@ -142,11 +142,10 @@ func (s RecordedSession) CallConfig(
 	if !s.Attested() || s.request.ClientRoot == nil {
 		return Config{}, false
 	}
-	keyring := policy.Keyring{}
-	for svc, text := range s.request.ClientKeyring {
-		if pub, err := keys.ParsePublic(text); err == nil {
-			keyring[svc] = pub
-		}
+	// The request read, so every value is a key text; the keyring's own reader says so again.
+	keyring, err := s.request.KeyringFile().Keyring()
+	if err != nil {
+		return Config{}, false
 	}
 	root, err := s.request.ClientRoot.Bytes()
 	if err != nil {

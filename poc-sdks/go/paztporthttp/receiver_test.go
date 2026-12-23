@@ -19,6 +19,8 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/handover"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
+	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp/wire"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
@@ -156,8 +158,8 @@ func TestAcceptChainHeaderValues(t *testing.T) {
 	}
 }
 
-// TestAcceptProofHeaderValues reads the proof header the same way: a value that does not read is no
-// proof, so the route is not allowed.
+// TestAcceptProofHeaderValues reads the proof header the same way: a value that does not read is no proof
+// received, and the case's last stamp commits to the proof its signer sent, so the request is PROOF_MISMATCH.
 func TestAcceptProofHeaderValues(t *testing.T) {
 	c := verifiedCase(t)
 	chain, proof, blocks := header(c, wire.Chain), header(c, wire.Proof), header(c, wire.Extensions)
@@ -182,7 +184,7 @@ func TestAcceptProofHeaderValues(t *testing.T) {
 				wantServed(t, a, true)
 				return
 			}
-			wantRefused(t, a, 403, reason.PathNotAllowed)
+			wantRefused(t, a, 403, reason.ProofMismatch)
 		})
 	}
 }
@@ -444,7 +446,7 @@ func TestAttestUnattested(t *testing.T) {
 	t.Run("a stamper with no key", func(t *testing.T) {
 		c := verifiedCase(t)
 		r := caseReceiver(t, c)
-		r.Stamper.Key = nil
+		r.Stamper.Key = keys.Private{}
 		a := r.Accept(t.Context(), caseRequest(t, c.Get("request")), nil, paztporthttp.ModeEnforce)
 		if h, ok, err := a.Attest(200, nil, nil); h != "" || ok || err == nil {
 			t.Fatalf("Attest = %q, %v, %v; want an error", h, ok, err)
@@ -698,17 +700,18 @@ func TestALabelBesideAnEntryIsOneUntrustedEntry(t *testing.T) {
 }
 
 // mintedChain returns the token of a chain gateway then orders sign for req at payment, at case c's now, in the
-// request rid, their stamps committing to signed[0] and signed[1]. orders' stamp is signed with payment's key
-// where forged, so that the live order gives BAD_SIGNATURE.
+// request rid, their stamps committing to signed[0] and signed[1]. orders stamps with the shop material's proof
+// bundle, so its stamp, the last, commits to the proof of gateway/orders/payment, which the case's request
+// carries. orders' stamp is signed with payment's key where forged, so that the live order gives BAD_SIGNATURE.
 func mintedChain(
 	t *testing.T, c vectors.Node, rid string, req paztporthttp.InboundRequest, signed stamp.Blocks, forged bool,
 ) string {
 	t.Helper()
 	now := c.Get("now").Int()
-	gwKey, _ := vectors.RulesKey(t, "gateway")
-	ordKey, _ := vectors.RulesKey(t, "orders")
+	gwKey, _ := vectorkey.Rules(t, "gateway")
+	ordKey, _ := vectorkey.Rules(t, "orders")
 	if forged {
-		ordKey, _ = vectors.RulesKey(t, "payment")
+		ordKey, _ = vectorkey.Rules(t, "payment")
 	}
 	gw := &stamp.Stamper{Svc: "gateway", Inst: "gw-1", Key: gwKey, Origin: true,
 		NewRID: func() string { return rid }, Now: func() int64 { return now - 1500 }}
@@ -721,9 +724,12 @@ func mintedChain(
 	if err != nil {
 		t.Fatalf("Bind: %v", err)
 	}
-	chain, _, err := ord.Next(first, "payment", bind, signed[1], policy.ProofBundle{})
+	chain, sent, err := ord.Next(first, "payment", bind, signed[1], shopBundle(t, "orders"))
 	if err != nil {
 		t.Fatalf("orders: %v", err)
+	}
+	if sentTok, err := sent.Token(); err != nil || sentTok != req.Proof {
+		t.Fatalf("orders does not commit to the proof the request carries: %v", err)
 	}
 	tok, err := wire.EncodeChain(chain)
 	if err != nil {
@@ -745,6 +751,20 @@ func minted(
 		req.Extensions = blocksHeader(t, sent)
 	}
 	return req
+}
+
+// shopBundle returns the rules' shop material's proofs as the proof bundle of service, read from the file's own
+// text by the bundle's reader.
+func shopBundle(t testing.TB, service string) policy.ProofBundle {
+	t.Helper()
+	m := vectors.Rules(t).Get("material").Get("shop")
+	file := slices.Concat([]byte(`{"service":"`+service+`","rootId":`), m.Get("root").Get("rootId").Raw(),
+		[]byte(`,"proofs":`), m.Get("proofs").Raw(), []byte(`}`))
+	b, err := policy.ParseProofBundleFile(file)
+	if err != nil {
+		t.Fatalf("ParseProofBundleFile: %v", err)
+	}
+	return b
 }
 
 // blocksHeader returns the X-Path-Extensions value holding bs.
@@ -872,11 +892,16 @@ func (c *countingCache) SeenBefore(ctx context.Context, key string, now int64) (
 // result.
 func TestAcceptLiveOrderOnce(t *testing.T) {
 	verified, refused := verifiedCase(t), ruleCase(t, "attestation", "enforce, refused")
-	noProof := func(t *testing.T) paztporthttp.InboundRequest {
+	// The verified request with its proof dropped on the way: check 8b refuses it before the nonce is touched.
+	dropped := func(t *testing.T) paztporthttp.InboundRequest {
 		req := caseRequest(t, verified.Get("request"))
 		req.Proof = ""
 		return req
 	}
+	// A request its signer sent with no proof, its stamp's proof "": it reaches check 11, spends its key, and
+	// fails check 12.
+	unproven := ruleCase(t, "requests", "no proof header, where the last stamp's proof is empty")
+	noProof := func(t *testing.T) paztporthttp.InboundRequest { return caseRequest(t, unproven.Get("request")) }
 	for _, tt := range []struct {
 		name  string
 		c     vectors.Node
@@ -886,7 +911,8 @@ func TestAcceptLiveOrderOnce(t *testing.T) {
 		{"verified", verified, func(t *testing.T) paztporthttp.InboundRequest {
 			return caseRequest(t, verified.Get("request"))
 		}, 1},
-		{"no proof", verified, noProof, 1},
+		{"no proof, as its signer sent it", unproven, noProof, 1},
+		{"the proof dropped on the way", verified, dropped, 0},
 		{"forged", refused, func(t *testing.T) paztporthttp.InboundRequest {
 			return caseRequest(t, refused.Get("request"))
 		}, 0},
@@ -913,11 +939,39 @@ func TestAcceptLiveOrderOnce(t *testing.T) {
 	}
 
 	t.Run("audit reports the first run's result", func(t *testing.T) {
-		a := accept(t, verified, noProof(t), paztporthttp.ModeAudit)
+		a := accept(t, unproven, noProof(t), paztporthttp.ModeAudit)
 		wantServed(t, a, false)
 		if a.Result == nil || a.Result.Reason != reason.PathNotAllowed || !a.Audit || a.Attests() {
 			t.Fatalf("Result %+v, Audit %v, Attests %v; want PATH_NOT_ALLOWED in audit, unattested",
 				a.Result, a.Audit, a.Attests())
+		}
+	})
+	// A proof mismatch in audit mode is served as any failure is: not as verified, and not attested, though the
+	// service holds a stamp key and a verifier. The result it reports is the first run's, naming no one.
+	t.Run("audit serves a proof mismatch unverified and unattested", func(t *testing.T) {
+		a := accept(t, verified, dropped(t), paztporthttp.ModeAudit)
+		wantServed(t, a, false)
+		want := verify.Result{Reason: reason.ProofMismatch}
+		if a.Result == nil || *a.Result != want || !a.Audit || a.Attests() {
+			t.Fatalf("Result %+v, Audit %v, Attests %v; want PROOF_MISMATCH naming no one, in audit, unattested",
+				a.Result, a.Audit, a.Attests())
+		}
+		if h, ok, err := a.Attest(200, nil, nil); h != "" || ok || err != nil {
+			t.Fatalf("Attest = %q, %v, %v; want no header", h, ok, err)
+		}
+		if _, verified := a.Delivery(); verified {
+			t.Fatal("a request that failed check 8b in audit mode has a delivery, as a verified one has")
+		}
+		if a.HandOver != nil && a.HandOver.Verified() {
+			t.Fatal("a request that failed check 8b in audit mode hands its items on as verified")
+		}
+		// The same request under enforce is refused 403, and with no mode, at a service that verifies only to
+		// attest, it is served unattested.
+		wantRefused(t, accept(t, verified, dropped(t), paztporthttp.ModeEnforce), 403, reason.ProofMismatch)
+		none := accept(t, verified, dropped(t), paztporthttp.ModeNone)
+		wantServed(t, none, false)
+		if none.Attests() {
+			t.Fatal("a service that verifies only to attest attests a request whose proof was dropped")
 		}
 	})
 }

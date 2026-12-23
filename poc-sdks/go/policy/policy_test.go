@@ -5,18 +5,20 @@ package policy_test
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"crypto/sha256"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
 	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
 )
@@ -68,10 +70,10 @@ func TestJoinRoute(t *testing.T) {
 	}
 }
 
-// signedKeyring returns the text of v4.json's signed keyring file.
+// signedKeyring returns the text of v5.json's signed keyring file.
 func signedKeyring(t *testing.T) string {
 	t.Helper()
-	return vectors.Load(t, "v4.json").Get("keyring").Index(0).Get("file").Str()
+	return vectors.Load(t, "v5.json").Get("keyring").Index(0).Get("file").Str()
 }
 
 // keyringText returns a keyring file whose members hold the JSON texts given, then extra.
@@ -82,8 +84,8 @@ func keyringText(notAfter, policyKey, services, sig, extra string) string {
 
 // TestKeyringFileRefuses reads keyrings the schema refuses, each for one fault. A refusal quotes nothing.
 func TestKeyringFileRefuses(t *testing.T) {
-	_, pub := vectors.VectorKey(t, "pi")
-	key := `"` + keys.EncodePublic(pub) + `"`
+	_, pub := vectorkey.Vector(t, "pi")
+	key := `"` + pub.Text() + `"`
 	const notAfter, sig = "1798761600000", `"secretsig"`
 	services := `{"pi": ` + key + `}`
 	if _, err := policy.ParseKeyringFile([]byte(keyringText(notAfter, key, services, sig, ""))); err != nil {
@@ -114,7 +116,7 @@ func TestKeyringFileRefuses(t *testing.T) {
 	}
 }
 
-// TestKeyringKeys decodes the keyring's service keys.
+// TestKeyringKeys reads the keyring's service keys, and keeps one the SDK cannot use.
 func TestKeyringKeys(t *testing.T) {
 	kf, err := policy.ParseKeyringFile([]byte(signedKeyring(t)))
 	if err != nil {
@@ -128,23 +130,42 @@ func TestKeyringKeys(t *testing.T) {
 		t.Fatalf("Keyring holds %d keys, want 2", len(k))
 	}
 	for _, svc := range []string{"pi", "session"} {
-		_, pub := vectors.VectorKey(t, svc)
-		if !bytes.Equal(k[svc], pub) {
-			t.Errorf("Keyring()[%q] = %x, want %x", svc, k[svc], pub)
+		_, pub := vectorkey.Vector(t, svc)
+		if k[svc] != pub || !k[svc].Usable() {
+			t.Errorf("Keyring()[%q] is not the vector key, usable", svc)
 		}
 	}
 
-	kf.Services = map[string]string{"pi": kf.Services["pi"] + "AA"}
+	// A key in a suite the SDK does not implement, and ed25519 bytes that are not a key, are kept: each is its
+	// service's key still, and the other service's key is as it was.
+	good := kf.Services["session"]
+	for name, text := range map[string]string{
+		"another suite": vectorkey.Relabel(t, kf.Services["pi"], "mldsa44"),
+		"a short key":   kf.Services["pi"][:len(kf.Services["pi"])-2] + "g",
+	} {
+		kf.Services = map[string]string{"pi": text, "session": good}
+		k, err := kf.Keyring()
+		if err != nil {
+			t.Fatalf("%s: Keyring refused a keyring over one key it cannot use: %v", name, err)
+		}
+		if k["pi"].Usable() || k["pi"].Text() != text || !k["session"].Usable() {
+			t.Errorf("%s: Keyring did not keep the key as unusable beside a usable one", name)
+		}
+	}
+
+	// A value that is not a key text is refused, and the refusal quotes nothing of it.
+	bare := vectorkey.Bare(t, good)
+	kf.Services = map[string]string{"pi": bare}
 	if k, err := kf.Keyring(); err == nil {
-		t.Fatalf("Keyring decoded a key that is not one: %v", k)
-	} else if strings.Contains(err.Error(), "MCow") {
+		t.Fatalf("Keyring read a key with no suite: %v", k)
+	} else if strings.Contains(err.Error(), "MCow") || strings.Contains(err.Error(), bare) {
 		t.Fatalf("the refusal quotes the key: %v", err)
 	}
 }
 
 func TestSignRefuses(t *testing.T) {
-	priv, _ := vectors.VectorKey(t, "client-policy")
-	pin := keys.EncodePublic(priv.Public().(ed25519.PublicKey))
+	priv, _ := vectorkey.Vector(t, "client-policy")
+	pin := priv.Public().Text()
 	services := map[string]string{"pi": pin}
 
 	if _, err := policy.SignKeyring(map[string]string{"a/b": pin}, pin, 1, priv); err == nil {
@@ -165,7 +186,7 @@ func TestSignRefuses(t *testing.T) {
 		if _, err := policy.SignRoot(make([]byte, 32), "v1", notAfter, priv); err == nil {
 			t.Errorf("SignRoot signed a notAfter of %d", notAfter)
 		}
-		if _, err := policy.RootSigningBytes("v1", "AA", notAfter); err == nil {
+		if _, err := policy.RootSigningBytes("v1", "AA", notAfter, keys.Ed25519); err == nil {
 			t.Errorf("RootSigningBytes wrote a notAfter of %d", notAfter)
 		}
 		if _, err := policy.IssueReplyCert(pin, "pi", pin, notAfter, priv); err == nil {
@@ -185,16 +206,73 @@ func TestSignRefuses(t *testing.T) {
 		t.Error("IssueReplyCert signed a service that is not UTF-8")
 	}
 
-	// A key of the wrong length is refused, where ed25519.Sign would panic.
-	short := priv[:63]
-	if _, err := policy.SignKeyring(services, pin, 1, short); err == nil {
-		t.Error("SignKeyring signed with a 63-byte key")
+	// The zero key is no key, and each signer refuses it. The keyring and the certificate name a policy key, so
+	// with no key they refuse for that first; a root names none.
+	if _, err := policy.SignKeyring(services, pin, 1, keys.Private{}); err == nil {
+		t.Error("SignKeyring signed with no key")
 	}
-	if _, err := policy.SignRoot(make([]byte, 32), "v1", 1, short); err == nil {
-		t.Error("SignRoot signed with a 63-byte key")
+	if _, err := policy.SignRoot(make([]byte, 32), "v1", 1, keys.Private{}); err == nil {
+		t.Error("SignRoot signed with no key")
 	}
-	if _, err := policy.IssueReplyCert(pin, "pi", pin, 1, nil); err == nil {
+	if _, err := policy.IssueReplyCert(pin, "pi", pin, 1, keys.Private{}); err == nil {
 		t.Error("IssueReplyCert signed with no key")
+	}
+}
+
+// TestSignRefusesKeyTextNoReaderKeeps checks that a signer signs no keyring or certificate a reader would refuse
+// for its key text, or that names a policy key other than the signing key's own, under which it would never
+// verify. Each call differs from one that signs in the one value named, and no refusal quotes a key.
+func TestSignRefusesKeyTextNoReaderKeeps(t *testing.T) {
+	priv, pub := vectorkey.Vector(t, "client-policy")
+	_, other := vectorkey.Vector(t, "server-policy")
+	pin := pub.Text()
+	if _, err := policy.SignKeyring(map[string]string{"pi": pin}, pin, 1, priv); err != nil {
+		t.Fatalf("the keyring the cases edit is not signed: %v", err)
+	}
+	if _, err := policy.IssueReplyCert(pin, "pi", pin, 1, priv); err != nil {
+		t.Fatalf("the certificate the cases edit is not issued: %v", err)
+	}
+	bare := vectorkey.Bare(t, pin)
+	for name, sign := range map[string]func() error{
+		"a keyring with a service key that names no suite": func() error {
+			_, err := policy.SignKeyring(map[string]string{"pi": bare}, pin, 1, priv)
+			return err
+		},
+		"a keyring naming another policy key": func() error {
+			_, err := policy.SignKeyring(map[string]string{"pi": pin}, other.Text(), 1, priv)
+			return err
+		},
+		"a keyring naming its policy key with no suite": func() error {
+			_, err := policy.SignKeyring(map[string]string{"pi": pin}, bare, 1, priv)
+			return err
+		},
+		"a keyring naming its policy key under another suite": func() error {
+			_, err := policy.SignKeyring(map[string]string{"pi": pin}, vectorkey.Relabel(t, pin, "mldsa44"), 1, priv)
+			return err
+		},
+		"a certificate for a key that names no suite": func() error {
+			_, err := policy.IssueReplyCert(pin, "pi", bare, 1, priv)
+			return err
+		},
+		"a certificate naming another policy key": func() error {
+			_, err := policy.IssueReplyCert(other.Text(), "pi", pin, 1, priv)
+			return err
+		},
+	} {
+		err := sign()
+		if err == nil {
+			t.Errorf("%s was signed", name)
+		} else if vectorkey.Quotes(t, err.Error(), pin) || vectorkey.Quotes(t, err.Error(), other.Text()) {
+			t.Errorf("%s: the refusal quotes a key: %v", name, err)
+		}
+	}
+	// A key in a suite no SDK builds is a key text, so a keyring or a certificate may hold one.
+	unknown := vectorkey.Relabel(t, pin, "mldsa44")
+	if _, err := policy.SignKeyring(map[string]string{"pi": unknown}, pin, 1, priv); err != nil {
+		t.Errorf("SignKeyring refused a service key in another suite: %v", err)
+	}
+	if _, err := policy.IssueReplyCert(pin, "pi", unknown, 1, priv); err != nil {
+		t.Errorf("IssueReplyCert refused a key in another suite: %v", err)
 	}
 }
 
@@ -208,26 +286,25 @@ func TestRefusalText(t *testing.T) {
 		t.Errorf("ParseKeyringFile error = %v, want %s", err, want)
 	}
 
-	priv, _ := vectors.VectorKey(t, "client-policy")
-	pin := keys.EncodePublic(priv.Public().(ed25519.PublicKey))
+	priv, _ := vectorkey.Vector(t, "client-policy")
+	pin := priv.Public().Text()
 	_, signErr := policy.SignKeyring(map[string]string{"": pin}, pin, 1, priv)
 	_, keysErr := policy.KeyringFile{Services: map[string]string{"": pin}}.Keyring()
 	if signErr == nil || keysErr == nil || signErr.Error() != keysErr.Error() {
 		t.Errorf("SignKeyring error = %v, want Keyring's: %v", signErr, keysErr)
 	}
 
-	_, err = policy.SignRoot(make([]byte, 32), "v1", 1, priv[:63])
-	if want := "paztport policy: can't sign the root: paztport keys: "; err == nil ||
-		!strings.HasPrefix(err.Error(), want) {
+	_, err = policy.SignRoot(make([]byte, 32), "v1", 1, keys.Private{})
+	if want := "paztport policy: can't sign the root: "; err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Errorf("SignRoot error = %v, want one starting %q", err, want)
 	}
 }
 
-// TestVerifiesNeverPanics hands the verifiers keys and signatures of the wrong length, where ed25519.Verify
-// would panic or a decoder fail: each says false.
+// TestVerifiesNeverPanics hands the verifiers pins that are not keys and signatures of the wrong length, where
+// a library would panic or a decoder fail: each says false.
 func TestVerifiesNeverPanics(t *testing.T) {
-	priv, pub := vectors.VectorKey(t, "client-policy")
-	pin := keys.EncodePublic(pub)
+	priv, pub := vectorkey.Vector(t, "client-policy")
+	pin := pub.Text()
 	root, err := policy.SignRoot(make([]byte, 32), "v1", 1, priv)
 	if err != nil {
 		t.Fatal(err)
@@ -235,12 +312,13 @@ func TestVerifiesNeverPanics(t *testing.T) {
 	if !root.Verifies(pin) {
 		t.Fatal("a root signed here does not verify")
 	}
-	for _, p := range []string{"", "AA", pin + "AA", b64.Encode(pub)} {
+	notKeys := []string{"", "AA", pin + "AA", vectorkey.Bare(t, pin), "ed25519.AAAA", pin[:len(pin)-2] + "g"}
+	for _, p := range notKeys {
 		if root.Verifies(p) {
-			t.Errorf("Root.Verifies accepted the pin %q", p)
+			t.Errorf("Root.Verifies accepted a pin of %d characters that is not the key", len(p))
 		}
 	}
-	if _, other := vectors.VectorKey(t, "server-policy"); root.Verifies(keys.EncodePublic(other)) {
+	if _, other := vectorkey.Vector(t, "server-policy"); root.Verifies(other.Text()) {
 		t.Error("Root.Verifies accepted another policy key")
 	}
 	sig := decode(t, root.Sig)
@@ -266,22 +344,17 @@ func TestVerifiesNeverPanics(t *testing.T) {
 	if !kf.Verifies(pin) {
 		t.Fatal("a keyring signed here does not verify")
 	}
-	for _, p := range []string{"", "AA", pin + "AA", b64.Encode(pub)} {
+	for _, p := range notKeys {
 		k := kf
 		k.Policy = p
 		if k.Verifies(p) {
-			t.Errorf("KeyringFile.Verifies accepted the pin %q", p)
+			t.Errorf("KeyringFile.Verifies accepted a pin of %d characters that is not the key", len(p))
 		}
 	}
 	k := kf
 	k.Sig = b64.Encode(decode(t, kf.Sig)[:63])
 	if k.Verifies(pin) {
 		t.Error("KeyringFile.Verifies accepted a 63-byte sig")
-	}
-	k = kf
-	k.Services = map[string]string{"pi": pin + "\xed\xa0\x80"}
-	if k.Verifies(pin) {
-		t.Error("KeyringFile.Verifies accepted a keyring with no signing bytes")
 	}
 
 	cert, err := policy.IssueReplyCert(pin, "pi", pin, 1, priv)
@@ -298,66 +371,197 @@ func TestVerifiesNeverPanics(t *testing.T) {
 	}
 }
 
-// TestVerifiesUnderPinOnly checks that a keyring or certificate verifies only under the policy key it names:
-// one signed by the pinned key but naming another policy key fails, though its signature is good.
-func TestVerifiesUnderPinOnly(t *testing.T) {
-	priv, pub := vectors.VectorKey(t, "server-policy")
-	_, other := vectors.VectorKey(t, "client-policy")
-	pin, named := keys.EncodePublic(pub), keys.EncodePublic(other)
+// statement is one of the three statements a policy key signs, built for a test of the suite rules: its
+// signed bytes under a policy key text and a signature, and whether it then verifies under a pin.
+type statement struct {
+	name string
+	// bytes returns the statement's signed bytes when it names policy and the key that signs is in suite.
+	bytes func(t *testing.T, policy, suite string) []byte
+	// verifies reports whether the statement naming policy, with sig, verifies under pin.
+	verifies func(policy, sig, pin string) bool
+}
 
-	kf, err := policy.SignKeyring(map[string]string{"pi": pin}, named, 1, priv)
-	if err != nil {
-		t.Fatal(err)
+func statements(t *testing.T) []statement {
+	_, pi := vectorkey.Vector(t, "pi")
+	services := map[string]string{"pi": pi.Text()}
+	rootText := b64.Encode(make([]byte, 32))
+	must := func(b []byte, err error) []byte {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
 	}
-	if kf.Verifies(pin) || kf.Verifies(named) {
-		t.Error("a keyring naming another policy key verifies")
-	}
-	cert, err := policy.IssueReplyCert(named, "pi", pin, 1, priv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cert.Verifies(pin) || cert.Verifies(named) {
-		t.Error("a certificate naming another policy key verifies")
+	return []statement{
+		{
+			name: "keyring",
+			bytes: func(t *testing.T, pol, suite string) []byte {
+				// The keyring's own bytes name the suite its policy names, so another suite's line is made by
+				// swapping the line in.
+				own := must(policy.KeyringSigningBytes(pol, services, 1))
+				named, _ := keys.ParsePublic(pol)
+				return swapSuiteLine(t, own, "paztport-keyring\n", named.Suite(), suite)
+			},
+			verifies: func(pol, sig, pin string) bool {
+				return policy.KeyringFile{Services: services, Policy: pol, Sig: sig, NotAfter: 1}.Verifies(pin)
+			},
+		},
+		{
+			name: "root",
+			bytes: func(t *testing.T, _, suite string) []byte {
+				return must(policy.RootSigningBytes("v1", rootText, 1, suite))
+			},
+			verifies: func(_, sig, pin string) bool {
+				return policy.Root{RootID: "v1", Root: rootText, Sig: sig, NotAfter: 1}.Verifies(pin)
+			},
+		},
+		{
+			name: "reply certificate",
+			bytes: func(t *testing.T, pol, suite string) []byte {
+				own := must(policy.ReplyCertSigningBytes(pol, "pi", pi.Text(), 1))
+				named, _ := keys.ParsePublic(pol)
+				return swapSuiteLine(t, own, "paztport-reply-cert\n", named.Suite(), suite)
+			},
+			verifies: func(pol, sig, pin string) bool {
+				return policy.ReplyCert{Policy: pol, Svc: "pi", Key: pi.Text(), Sig: sig, NotAfter: 1}.Verifies(pin)
+			},
+		},
 	}
 }
 
-// TestKeyringBuiltInCode holds a keyring built in code to the route-node rule the reader applies: one that
-// names a service a/b, though the policy key signed it, neither verifies nor decodes.
+// swapSuiteLine returns signed bytes msg, which open with prefix and the line of suite from, with the line of
+// suite to in its place; to "" leaves the suite line out, as an earlier wire version signed.
+func swapSuiteLine(t *testing.T, msg []byte, prefix, from, to string) []byte {
+	t.Helper()
+	head := prefix + from + "\n"
+	if !bytes.HasPrefix(msg, []byte(head)) {
+		t.Fatalf("the signed bytes do not open with %q", head)
+	}
+	if to != "" {
+		to += "\n"
+	}
+	return append([]byte(prefix+to), msg[len(head):]...)
+}
+
+// TestTheSuiteLineIsSigned holds each statement's signature to the suite line. Each case signs, with the policy
+// key itself, bytes that differ from the statement's own in the suite line alone, so it fails for that line and
+// for nothing else: the control, signed over the statement's own bytes by the same helper, verifies.
+func TestTheSuiteLineIsSigned(t *testing.T) {
+	_, pub := vectorkey.Vector(t, "client-policy")
+	pin := pub.Text()
+	unknown := vectorkey.Relabel(t, pin, "mldsa44")
+	for _, st := range statements(t) {
+		t.Run(st.name, func(t *testing.T) {
+			sign := func(msg []byte) string { return vectorkey.RawSig(t, "client-policy", msg) }
+			own := st.bytes(t, pin, keys.Ed25519)
+			if !st.verifies(pin, sign(own), pin) {
+				t.Fatal("the control, signed over the statement's own bytes, does not verify")
+			}
+			// As an earlier wire version signed: the suite line left out, nothing else changed.
+			if st.verifies(pin, sign(swapSuiteLine(t, own, string(own[:bytes.IndexByte(own, '\n')+1]), keys.Ed25519, "")), pin) {
+				t.Error("a signature over the bytes with no suite line verifies")
+			}
+			// Under a pin holding the policy key's own bytes in a suite no SDK builds, nothing verifies: not
+			// the signature over the bytes naming that suite, which a verifier that tried the bytes as an
+			// Ed25519 key under the key's own suite line would accept...
+			if st.verifies(unknown, sign(st.bytes(t, unknown, "mldsa44")), unknown) {
+				t.Error("a signature over the unknown suite's line verifies under the relabelled pin")
+			}
+			// ...nor the one over the bytes naming ed25519, which a verifier that dropped the pin's suite name
+			// would accept.
+			if st.verifies(unknown, sign(st.bytes(t, unknown, keys.Ed25519)), unknown) {
+				t.Error("a signature over the ed25519 line verifies under the relabelled pin")
+			}
+			// And the genuine pin refuses a signature over another suite's line.
+			if st.verifies(pin, sign(st.bytes(t, pin, "mldsa44")), pin) {
+				t.Error("a signature over another suite's line verifies under the ed25519 pin")
+			}
+		})
+	}
+}
+
+// TestVerifiesUnderPinOnly checks that a keyring or certificate verifies only under the policy key it names:
+// one signed by the pinned key but naming another policy key fails, though its signature is good. The SDK's
+// signers refuse to make one, so each is signed here, over its own signed bytes.
+func TestVerifiesUnderPinOnly(t *testing.T) {
+	_, pub := vectorkey.Vector(t, "server-policy")
+	_, other := vectorkey.Vector(t, "client-policy")
+	pin, named := pub.Text(), other.Text()
+	for _, st := range statements(t) {
+		if st.name == "root" {
+			continue // a root names no policy key
+		}
+		sig := vectorkey.RawSig(t, "server-policy", st.bytes(t, named, keys.Ed25519))
+		if st.verifies(named, sig, pin) || st.verifies(named, sig, named) {
+			t.Errorf("a %s naming another policy key verifies", st.name)
+		}
+		// The same signer and helper, naming its own key: the control.
+		if !st.verifies(pin, vectorkey.RawSig(t, "server-policy", st.bytes(t, pin, keys.Ed25519)), pin) {
+			t.Fatalf("the control %s does not verify", st.name)
+		}
+	}
+}
+
+// TestKeyringBuiltInCode holds a keyring built in code to the rules the reader applies: one that names a
+// service a/b, or holds a service key that is not a key text, though the policy key signed it, neither verifies
+// nor gives its keys.
 func TestKeyringBuiltInCode(t *testing.T) {
-	priv, pub := vectors.VectorKey(t, "client-policy")
-	pin := keys.EncodePublic(pub)
-	for _, name := range []string{"a/b", "..", "", "a|b", "\xed\xa0\x80"} {
-		services := map[string]string{"pi": pin, name: pin}
-		msg, err := policy.KeyringSigningBytes(pin, services, 1)
+	_, pub := vectorkey.Vector(t, "client-policy")
+	pin := pub.Text()
+	body := func(services map[string]string) []byte {
+		// The signed bytes KeyringSigningBytes gives a keyring, written out, so that one it refuses is signed.
+		members := make([]json.Member, 0, len(services))
+		for name, key := range services {
+			members = append(members, json.Member{Name: name, Value: json.S(key)})
+		}
+		b, err := json.Wire(json.Obj(
+			json.Member{Name: "notAfter", Value: json.I(1)},
+			json.Member{Name: "policy", Value: json.S(pin)},
+			json.Member{Name: "services", Value: json.Obj(members...)},
+		))
 		if err != nil {
+			return nil
+		}
+		return keys.SignedBytes("paztport-keyring\n", keys.Ed25519, b)
+	}
+	signed := func(services map[string]string) (policy.KeyringFile, bool) {
+		msg := body(services)
+		if msg == nil {
+			return policy.KeyringFile{}, false
+		}
+		return policy.KeyringFile{
+			Services: services, Policy: pin, Sig: vectorkey.RawSig(t, "client-policy", msg), NotAfter: 1,
+		}, true
+	}
+	for _, name := range []string{"a/b", "..", "", "a|b", "\xed\xa0\x80"} {
+		kf, ok := signed(map[string]string{"pi": pin, name: pin})
+		if !ok {
 			if name == "\xed\xa0\x80" {
 				continue // no signing bytes, so nothing to sign
 			}
-			t.Fatal(err)
+			t.Fatalf("no signed bytes for a keyring naming %+q", name)
 		}
-		sig, err := keys.Sign(priv, msg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		kf := policy.KeyringFile{Services: services, Policy: pin, Sig: b64.Encode(sig), NotAfter: 1}
 		if kf.Verifies(pin) {
 			t.Errorf("a keyring naming the service %+q verifies", name)
 		}
 		if k, err := kf.Keyring(); err == nil {
-			t.Errorf("a keyring naming the service %+q decodes to %v", name, k)
+			t.Errorf("a keyring naming the service %+q gives its keys: %v", name, k)
 		}
 	}
-	// The same keyring with valid names, signed the same way, verifies and decodes.
+	kf, _ := signed(map[string]string{"pi": pin, "gateway": vectorkey.Bare(t, pin)})
+	if kf.Verifies(pin) {
+		t.Error("a keyring holding a service key with no suite verifies")
+	}
+	if _, err := kf.Keyring(); err == nil {
+		t.Error("a keyring holding a service key with no suite gives its keys")
+	}
+	// The same keyring with valid names and keys, signed the same way, verifies and gives its keys, and its
+	// signed bytes are the ones the package gives.
 	services := map[string]string{"pi": pin, "gateway": pin}
-	msg, err := policy.KeyringSigningBytes(pin, services, 1)
-	if err != nil {
-		t.Fatal(err)
+	kf, _ = signed(services)
+	if want, err := policy.KeyringSigningBytes(pin, services, 1); err != nil || !bytes.Equal(body(services), want) {
+		t.Fatalf("the test's signed bytes are not KeyringSigningBytes': %v", err)
 	}
-	sig, err := keys.Sign(priv, msg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	kf := policy.KeyringFile{Services: services, Policy: pin, Sig: b64.Encode(sig), NotAfter: 1}
 	if !kf.Verifies(pin) {
 		t.Fatal("a keyring signed here does not verify")
 	}
@@ -389,7 +593,7 @@ func TestCurrent(t *testing.T) {
 // TestRootReads reads a root as a file and from a value, as a session message holds one, and refuses one
 // with any member but its four or bytes that are not canonical.
 func TestRootReads(t *testing.T) {
-	c := vectors.Load(t, "v4.json").Get("root").Index(0)
+	c := vectors.Load(t, "v5.json").Get("root").Index(0)
 	file := c.Get("file").Str()
 	root, err := policy.ParseRootFile([]byte(file))
 	if err != nil {
@@ -440,7 +644,7 @@ func TestRootReads(t *testing.T) {
 
 // TestReplyCertReads reads a certificate from its wire bytes, as a session reply carries one.
 func TestReplyCertReads(t *testing.T) {
-	cert, err := policy.ParseReplyCertFile([]byte(vectors.Load(t, "v4.json").Get("replyCert").Index(0).Get("file").Str()))
+	cert, err := policy.ParseReplyCertFile([]byte(vectors.Load(t, "v5.json").Get("replyCert").Index(0).Get("file").Str()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -483,7 +687,7 @@ func withMember(o json.Value, name string, v json.Value) json.Value {
 // proof returns the merkle vectors' proof for route, and their root.
 func proof(t *testing.T, route string) (policy.Proof, []byte) {
 	t.Helper()
-	m := vectors.Load(t, "v4.json").Get("merkle")
+	m := vectors.Load(t, "v5.json").Get("merkle")
 	p, err := policy.ReadProof(m.Get("proofHeaders").Get(route).Str())
 	if err != nil {
 		t.Fatal(err)
@@ -526,15 +730,18 @@ func TestProofVerifyRefuses(t *testing.T) {
 	// A leaf hashes salt || route with no separator, so a salt that took in the route's first byte would
 	// prove the rest of the route, were the salt's length not held to 16 bytes.
 	absorbing := p
-	absorbing.LeafSalt = append(bytes.Clone(p.LeafSalt), route[0])
+	absorbing.LeafSalt = b64.Encode(append(decode(t, p.LeafSalt), route[0]))
 	if absorbing.Verify(route[1:], root) {
 		t.Error("a 17-byte salt holding the route's first byte proves the rest of the route")
 	}
 
 	edits := map[string]func(*policy.Proof){
-		"a 15-byte salt":            func(p *policy.Proof) { p.LeafSalt = p.LeafSalt[:15] },
-		"a 17-byte salt":            func(p *policy.Proof) { p.LeafSalt = append(p.LeafSalt, 0) },
-		"a 31-byte sibling":         func(p *policy.Proof) { p.Siblings[3] = p.Siblings[3][:31] },
+		"a 15-byte salt":            func(p *policy.Proof) { p.LeafSalt = b64.Encode(decode(t, p.LeafSalt)[:15]) },
+		"a 17-byte salt":            func(p *policy.Proof) { p.LeafSalt = b64.Encode(append(decode(t, p.LeafSalt), 0)) },
+		"a salt with unused bits":   func(p *policy.Proof) { p.LeafSalt = p.LeafSalt[:21] + "B" },
+		"a salt that is not base64": func(p *policy.Proof) { p.LeafSalt = "*" + p.LeafSalt[1:] },
+		"a 31-byte sibling":         func(p *policy.Proof) { p.Siblings[3] = b64.Encode(decode(t, p.Siblings[3])[:31]) },
+		"a sibling not base64":      func(p *policy.Proof) { p.Siblings[3] = "*" + p.Siblings[3][1:] },
 		"a dirs letter not L or R":  func(p *policy.Proof) { p.Dirs = "X" + p.Dirs[1:] },
 		"dirs one short":            func(p *policy.Proof) { p.Dirs = p.Dirs[1:] },
 		"one sibling too many":      func(p *policy.Proof) { p.Siblings = append(p.Siblings, p.Siblings[0]) },
@@ -542,7 +749,7 @@ func TestProofVerifyRefuses(t *testing.T) {
 		"no siblings and no dirs":   func(p *policy.Proof) { p.Siblings, p.Dirs = nil, "" },
 		"a lower-case dirs letter":  func(p *policy.Proof) { p.Dirs = "r" + p.Dirs[1:] },
 		"dirs in a multibyte form":  func(p *policy.Proof) { p.Dirs = "\xef\xbc\xb2" + p.Dirs[3:] }, // U+FF32, a fullwidth R
-		"the last sibling replaced": func(p *policy.Proof) { p.Siblings[7] = make([]byte, 32) },
+		"the last sibling replaced": func(p *policy.Proof) { p.Siblings[7] = b64.Encode(make([]byte, 32)) },
 	}
 	for name, edit := range edits {
 		q, _ := proof(t, route)
@@ -553,23 +760,83 @@ func TestProofVerifyRefuses(t *testing.T) {
 	}
 }
 
-// TestReadProofRefuses reads proofs that break the proof object's rules. A refusal quotes none of it.
-func TestReadProofRefuses(t *testing.T) {
+// TestCommitProof holds the commitment to the bytes sent: it is the hash of the proof's JCS bytes, the bytes its
+// token decodes to, so a proof read from a token commits to exactly the bytes received; no proof commits to "";
+// and a proof no verifier would read has no bytes to send and no commitment.
+func TestCommitProof(t *testing.T) {
+	m := vectors.Load(t, "v5.json").Get("merkle")
+	m.Get("proofHeaders").Each(func(route string, header vectors.Node) {
+		tok := header.Str()
+		p, err := policy.ReadProof(tok)
+		if err != nil {
+			t.Fatalf("%s: %v", route, err)
+		}
+		sum := sha256.Sum256(decode(t, tok))
+		want := b64.Encode(sum[:])
+		if got, err := policy.CommitProof(&p); err != nil || got != want {
+			t.Errorf("%s: CommitProof = %q, %v; want the hash of the token's bytes, %q", route, got, err, want)
+		}
+		if again, err := p.Token(); err != nil || again != tok {
+			t.Errorf("%s: the proof does not write back to the token it was read from: %v", route, err)
+		}
+	})
+	if got, err := policy.CommitProof(nil); err != nil || got != "" {
+		t.Fatalf(`CommitProof(nil) = %q, %v; want ""`, got, err)
+	}
+
+	// A proof that reads and proves nothing, a 15-byte salt here, still commits to its bytes: the stamp that
+	// signed for it did, and the route is then not proven.
 	p, _ := proof(t, "gateway/orders")
+	short := p
+	short.LeafSalt = b64.Encode(decode(t, p.LeafSalt)[:15])
+	w, err := short.Wire()
+	if err != nil {
+		t.Fatalf("a proof with a 15-byte salt has no wire bytes: %v", err)
+	}
+	sum := sha256.Sum256(w)
+	if got, err := policy.CommitProof(&short); err != nil || got != b64.Encode(sum[:]) {
+		t.Fatalf("CommitProof of a proof with a 15-byte salt = %q, %v", got, err)
+	}
+	if good, _ := policy.CommitProof(&p); good == b64.Encode(sum[:]) {
+		t.Fatal("two different proofs share a commitment")
+	}
+
+	// A proof whose dirs is not one L or R per sibling is one no receiver reads, so it is neither written nor
+	// committed to: a stamp never signs for a proof its receiver would take for none.
+	for name, edit := range map[string]func(*policy.Proof){
+		"dirs one short":           func(p *policy.Proof) { p.Dirs = p.Dirs[1:] },
+		"a dirs letter not L or R": func(p *policy.Proof) { p.Dirs = "X" + p.Dirs[1:] },
+		"one sibling too many":     func(p *policy.Proof) { p.Siblings = append(slices.Clone(p.Siblings), p.Siblings[0]) },
+	} {
+		q, _ := proof(t, "gateway/orders")
+		edit(&q)
+		if c, err := policy.CommitProof(&q); err == nil {
+			t.Errorf("%s: CommitProof gave %q", name, c)
+		}
+		if _, err := q.Wire(); err == nil {
+			t.Errorf("%s: Wire wrote it", name)
+		}
+		if _, err := q.Token(); err == nil {
+			t.Errorf("%s: Token wrote it", name)
+		}
+	}
+}
+
+// TestReadProofRefuses reads proofs that fail step 1 of the proof checks, which do not read, and proofs that fail
+// only step 3, the lengths, which read and prove nothing. A refusal quotes none of the proof.
+func TestReadProofRefuses(t *testing.T) {
+	const route = "gateway/orders"
+	p, root := proof(t, route)
 	good := readBack(t)(p.Wire())
-	sibling := json.S(b64.Encode(p.Siblings[0]))
-	salt := b64.Encode(p.LeafSalt)
+	sibling := json.S(p.Siblings[0])
+	salt := p.LeafSalt
 	siblings := func(items ...json.Value) json.Value { return withMember(good, "siblings", json.Arr(items...)) }
 	eight := func(last json.Value) json.Value {
 		return siblings(sibling, sibling, sibling, sibling, sibling, sibling, sibling, last)
 	}
 	for name, v := range map[string]json.Value{
 		"an extra member":            withMember(good, "secret", json.S("x")),
-		"a 15-byte salt":             withMember(good, "leafSalt", json.S(b64.Encode(p.LeafSalt[:15]))),
-		"a 17-byte salt":             withMember(good, "leafSalt", json.S(b64.Encode(append(p.LeafSalt, 0)))),
-		"a salt with unused bits":    withMember(good, "leafSalt", json.S(salt[:21]+"B")),
 		"a salt that is not a str":   withMember(good, "leafSalt", json.I(1)),
-		"a 31-byte sibling":          eight(json.S(b64.Encode(p.Siblings[0][:31]))),
 		"a sibling that is a number": eight(json.I(1)),
 		"a null sibling":             eight(json.Null()),
 		"siblings that are a string": withMember(good, "siblings", sibling),
@@ -591,6 +858,31 @@ func TestReadProofRefuses(t *testing.T) {
 		}
 		if _, err := policy.ParseProof(canonical(t, v)); err == nil {
 			t.Errorf("%s: ParseProof kept it", name)
+		}
+	}
+
+	// Step 3's faults: each reads, as a proof received must, writes back to the bytes it was read from, and
+	// proves nothing.
+	for name, v := range map[string]json.Value{
+		"a 15-byte salt":          withMember(good, "leafSalt", json.S(b64.Encode(decode(t, salt)[:15]))),
+		"a 17-byte salt":          withMember(good, "leafSalt", json.S(b64.Encode(append(decode(t, salt), 0)))),
+		"a salt with unused bits": withMember(good, "leafSalt", json.S(salt[:21]+"B")),
+		"a salt not base64url":    withMember(good, "leafSalt", json.S("*"+salt[1:])),
+		"an empty salt":           withMember(good, "leafSalt", json.S("")),
+		"a 31-byte sibling":       eight(json.S(b64.Encode(decode(t, p.Siblings[0])[:31]))),
+		"a sibling not base64url": eight(json.S("not base64url")),
+	} {
+		wire := canonical(t, v)
+		q, err := policy.ParseProof(wire)
+		if err != nil {
+			t.Errorf("%s: ParseProof refused a proof that passes step 1: %v", name, err)
+			continue
+		}
+		if again, err := q.Wire(); err != nil || !bytes.Equal(again, wire) {
+			t.Errorf("%s: the proof does not write back to the bytes read: %v", name, err)
+		}
+		if q.Verify(route, root) {
+			t.Errorf("%s: the proof proves its route", name)
 		}
 	}
 
@@ -630,7 +922,8 @@ func bundleFile(t *testing.T) string {
 	t.Helper()
 	var file string
 	vectors.Load(t, "json.json").Get("fileFormat").Each(func(_ string, c vectors.Node) {
-		if !c.Get("kind").IsNull() && c.Get("kind").Str() == "proofs" {
+		// The file its kind's reader keeps: json.json also holds one the reader refuses (kindReader).
+		if !c.Get("kind").IsNull() && c.Get("kind").Str() == "proofs" && !c.Has("kindReader") {
 			file = c.Get("file").Str()
 		}
 	})
@@ -666,6 +959,9 @@ func TestProofBundle(t *testing.T) {
 		{"a route through ..", route, `"gateway/../search": {`},
 		{"a route holding |", route, `"gateway/se|cret": {`},
 		{"a malformed proof", `"dirs": "LRLLLLLL"`, `"dirs": "LRLLLLL"`},
+		// Step 3, which a bundle's reader holds beside step 1: the same proof, received with a request, reads.
+		{"a proof whose salt is 15 bytes", `"leafSalt": "ujLZXNGXFps4j4nU0wX2Yw"`, `"leafSalt": "ujLZXNGXFps4j4nU0wX2"`},
+		{"a proof whose salt is not base64url", `"leafSalt": "ujLZXNGXFps4j4nU0wX2Yw"`, `"leafSalt": "ujLZXNGXFps4j4nU0wX2Y*"`},
 		{"an extra member", `"rootId": "merkle-vector",` + "\n  \"service\"",
 			`"rootId": "merkle-vector", "secret": 1, "service"`},
 		{"a service that is not a string", `"service": "gateway"`, `"service": 1`},
@@ -704,7 +1000,7 @@ func TestProofsAreAnObject(t *testing.T) {
 // TestLoad reads each kind of file from disk, by the rules its Parse function reads bytes, and names the file
 // in a refusal.
 func TestLoad(t *testing.T) {
-	v4 := vectors.Load(t, "v4.json")
+	v5 := vectors.Load(t, "v5.json")
 	dir := t.TempDir()
 	write := func(name, text string) string {
 		file := filepath.Join(dir, name)
@@ -714,17 +1010,17 @@ func TestLoad(t *testing.T) {
 		return file
 	}
 
-	keyringText := v4.Get("keyring").Index(0).Get("file").Str()
+	keyringText := v5.Get("keyring").Index(0).Get("file").Str()
 	kf, err := policy.LoadKeyringFile(write("keyring.json", keyringText))
 	if want, _ := policy.ParseKeyringFile([]byte(keyringText)); err != nil || !reflect.DeepEqual(kf, want) {
 		t.Errorf("LoadKeyringFile = %+v, %v; want %+v", kf, err, want)
 	}
-	rootText := v4.Get("root").Index(0).Get("file").Str()
+	rootText := v5.Get("root").Index(0).Get("file").Str()
 	root, err := policy.LoadRootFile(write("root.json", rootText))
 	if want, _ := policy.ParseRootFile([]byte(rootText)); err != nil || root != want {
 		t.Errorf("LoadRootFile = %+v, %v; want %+v", root, err, want)
 	}
-	certText := v4.Get("replyCert").Index(0).Get("file").Str()
+	certText := v5.Get("replyCert").Index(0).Get("file").Str()
 	cert, err := policy.LoadReplyCertFile(write("reply-cert.json", certText))
 	if want, _ := policy.ParseReplyCertFile([]byte(certText)); err != nil || cert != want {
 		t.Errorf("LoadReplyCertFile = %+v, %v; want %+v", cert, err, want)
@@ -809,8 +1105,8 @@ func TestAddressedTo(t *testing.T) {
 // TestKeyringRefusesHashInService refuses a keyring naming a service with '#': the character separates a
 // service from an operation in a stamp's rcv, so a service name holding it could imitate the pair.
 func TestKeyringRefusesHashInService(t *testing.T) {
-	_, pub := vectors.VectorKey(t, "pi")
-	key := `"` + keys.EncodePublic(pub) + `"`
+	_, pub := vectorkey.Vector(t, "pi")
+	key := `"` + pub.Text() + `"`
 	for _, name := range []string{"orders#createOrder", "#", "a#"} {
 		text := keyringText("1798761600000", key, `{"`+name+`": `+key+`}`, `"sig"`, "")
 		if kf, err := policy.ParseKeyringFile([]byte(text)); err == nil {

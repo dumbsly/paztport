@@ -11,6 +11,7 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/handover"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp/wire"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
 	"github.com/dumbsly/paztport/poc-sdks/go/reason"
@@ -18,12 +19,12 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/verify"
 )
 
-// TestRequestBindingVectors replays http-v4.json's request bindings: a method, a target exactly as sent
+// TestRequestBindingVectors replays http-v5.json's request bindings: a method, a target exactly as sent
 // and a body give the binding.
 func TestRequestBindingVectors(t *testing.T) {
-	cases := vectors.Load(t, "http-v4.json").Get("requestBinding")
+	cases := vectors.Load(t, "http-v5.json").Get("requestBinding")
 	if cases.Len() != 6 {
-		t.Fatalf("http-v4.json has %d requestBinding cases, want 6", cases.Len())
+		t.Fatalf("http-v5.json has %d requestBinding cases, want 6", cases.Len())
 	}
 	cases.Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
@@ -39,13 +40,13 @@ func TestRequestBindingVectors(t *testing.T) {
 	})
 }
 
-// TestHeaderNameVectors replays http-v4.json's header names: a header name is Paztport's when it begins
+// TestHeaderNameVectors replays http-v5.json's header names: a header name is Paztport's when it begins
 // with X-Path-, compared case-insensitively over ASCII, so version 3's X-Path-Influence is Paztport's as much as
 // X-Path-Extensions is.
 func TestHeaderNameVectors(t *testing.T) {
-	cases := vectors.Load(t, "http-v4.json").Get("headerNames")
+	cases := vectors.Load(t, "http-v5.json").Get("headerNames")
 	if cases.Len() != 16 {
-		t.Fatalf("http-v4.json has %d headerNames cases, want 16", cases.Len())
+		t.Fatalf("http-v5.json has %d headerNames cases, want 16", cases.Len())
 	}
 	paztport := map[string]bool{}
 	cases.Each(func(_ string, c vectors.Node) {
@@ -54,7 +55,7 @@ func TestHeaderNameVectors(t *testing.T) {
 		}
 	})
 	if !paztport[wire.Extensions] || !paztport["X-Path-Influence"] {
-		t.Fatalf("http-v4.json does not give both %s and X-Path-Influence as Paztport's", wire.Extensions)
+		t.Fatalf("http-v5.json does not give both %s and X-Path-Influence as Paztport's", wire.Extensions)
 	}
 	cases.Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
@@ -67,11 +68,11 @@ func TestHeaderNameVectors(t *testing.T) {
 	})
 }
 
-// TestResultHashVectors replays http-v4.json's result hashes: a status and a body give the hash.
+// TestResultHashVectors replays http-v5.json's result hashes: a status and a body give the hash.
 func TestResultHashVectors(t *testing.T) {
-	cases := vectors.Load(t, "http-v4.json").Get("resultHash")
+	cases := vectors.Load(t, "http-v5.json").Get("resultHash")
 	if cases.Len() != 4 {
-		t.Fatalf("http-v4.json has %d resultHash cases, want 4", cases.Len())
+		t.Fatalf("http-v5.json has %d resultHash cases, want 4", cases.Len())
 	}
 	cases.Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
@@ -84,26 +85,30 @@ func TestResultHashVectors(t *testing.T) {
 	})
 }
 
-// TestResponseVectors replays http-v4.json's responses: the caller checks the header payment returned
+// TestResponseVectors replays http-v5.json's responses: the caller checks the header payment returned
 // against the chain and blocks it sent, the status and the body, with the proof it sent and the case's extension
 // settings, uses times against one nonce cache that already holds the case's spent keys, and expects the last
-// check, its hand-over included. Each case runs under its own policyNotAfter.
+// check, its hand-over included. Each case runs under its own policyNotAfter. Where a case states keySpent, the
+// response's nonce key, the JCS of [rid, the last rcv of sent, "resp"] with the case's key before "resp" where it
+// has one, is asked of the case's cache once after the last use, at now, and the cache had seen it exactly when
+// keySpent says; and no response refused at check 8b, PROOF_MISMATCH, has spent its key.
 func TestResponseVectors(t *testing.T) {
-	cases := vectors.Load(t, "http-v4.json").Get("responses")
-	if cases.Len() != 19 {
-		t.Fatalf("http-v4.json has %d responses cases, want 19", cases.Len())
+	cases := vectors.Load(t, "http-v5.json").Get("responses")
+	if cases.Len() != 25 {
+		t.Fatalf("http-v5.json has %d responses cases, want 25", cases.Len())
 	}
 	// The codes the section exists for, from its data, so that a filtered run still checks they occur.
 	occur := map[reason.Code]bool{}
 	cases.Each(func(_ string, c vectors.Node) { occur[reason.Code(c.Get("expected").Get("reason").Str())] = true })
 	for _, code := range []reason.Code{
 		reason.OK, reason.BindingMismatch, reason.ExtensionMismatch, reason.Replay, reason.PolicyExpired,
-		reason.ChainMissing, reason.ExtensionRequired,
+		reason.ChainMissing, reason.ExtensionRequired, reason.ProofMismatch, reason.BrokenLink, reason.PathNotAllowed,
 	} {
 		if !occur[code] {
 			t.Fatalf("no responses case expects %s", code)
 		}
 	}
+	stated, mismatches := 0, 0
 	cases.Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			rc := readResponseCase(t, c)
@@ -111,6 +116,7 @@ func TestResponseVectors(t *testing.T) {
 			if uses < 1 {
 				t.Fatalf("the case runs %d times", uses)
 			}
+			rc.cfg.Nonces = rc.cache(t)
 			v := rc.verifier()
 			var got wire.ResponseCheck
 			for range uses {
@@ -137,8 +143,27 @@ func TestResponseVectors(t *testing.T) {
 			if wantHash := e.Get("resultHash").Str(); got.ResultHash != wantHash {
 				t.Errorf("ResultHash = %s, want %s", got.ResultHash, wantHash)
 			}
+			spent, err := rc.cfg.Nonces.SeenBefore(t.Context(), rc.nonceKey(t), rc.cfg.Now())
+			if err != nil {
+				t.Fatalf("the nonce cache: %v", err)
+			}
+			if c.With(t).Has("keySpent") {
+				stated++
+				if want := c.With(t).Get("keySpent").Bool(); spent != want {
+					t.Errorf("the response's nonce key is spent: %t, want %t", spent, want)
+				}
+			}
+			if got.Result.Reason == reason.ProofMismatch {
+				mismatches++
+				if spent {
+					t.Error("a response refused at check 8b spent its nonce key")
+				}
+			}
 		})
 	})
+	if stated != 5 || mismatches != 3 {
+		t.Fatalf("%d cases state keySpent and %d are PROOF_MISMATCH; want 5 and 3", stated, mismatches)
+	}
 }
 
 // TestHTTPBindingRefusals replays json.json's HTTP bindings, each a method or target with a lone
@@ -183,7 +208,7 @@ type responseCase struct {
 }
 
 // responseMaterial returns the root (base64url), root id and proof a responses case runs on: those of the
-// rules material it names, or of the v4.json policy it names.
+// rules material it names, or of the v5.json policy it names.
 func responseMaterial(t testing.TB, c vectors.Node) (root, rootID string, proof policy.Proof) {
 	t.Helper()
 	var err error
@@ -204,7 +229,7 @@ func responseMaterial(t testing.TB, c vectors.Node) (root, rootID string, proof 
 		}
 		return m.Get("root").Get("root").Str(), m.Get("root").Get("rootId").Str(), proof
 	}
-	p := vectors.Load(t, "v4.json").Get("policies").Get(c.Get("policy").Str())
+	p := vectors.Load(t, "v5.json").Get("policies").Get(c.Get("policy").Str())
 	proof, err = policy.ReadProof(p.Get("proofTokens").Get(c.Get("proofRoute").Str()).Str())
 	if err != nil {
 		t.Fatalf("the proof: %v", err)
@@ -225,7 +250,7 @@ func readResponseCase(t testing.TB, c vectors.Node) responseCase {
 	keyring := policy.Keyring{}
 	ring := c.Get("keyring")
 	for _, svc := range ring.Names() {
-		_, pub := vectors.VectorKey(t, ring.Get(svc).Str())
+		_, pub := vectorkey.Vector(t, ring.Get(svc).Str())
 		keyring[svc] = pub
 	}
 	origins := c.Get("allowedOrigins")
@@ -238,13 +263,13 @@ func readResponseCase(t testing.TB, c vectors.Node) responseCase {
 	sent := make(stamp.Chain, sentNode.Len())
 	for i := range sent {
 		s := sentNode.Index(i)
-		if v := s.Get("v").Int(); v != 4 {
+		if v := s.Get("v").Int(); v != stamp.Version {
 			t.Fatalf("sent stamp %d has v %d", i, v)
 		}
 		sent[i] = stamp.Stamp{
 			Svc: s.Get("svc").Str(), Inst: s.Get("inst").Str(), RID: s.Get("rid").Str(), TS: s.Get("ts").Int(),
 			Sess: s.Get("sess").Str(), Rcv: s.Get("rcv").Str(), Bind: s.Get("bind").Str(),
-			Ext: s.Get("ext").Str(), Prev: s.Get("prev").Str(), Sig: s.Get("sig").Str(),
+			Ext: s.Get("ext").Str(), Proof: s.Get("proof").Str(), Prev: s.Get("prev").Str(), Sig: s.Get("sig").Str(),
 		}
 	}
 	var nonces verify.NonceCache
@@ -281,6 +306,31 @@ func readResponseCase(t testing.TB, c vectors.Node) responseCase {
 		caller:     c.Get("caller").Str(),
 		key:        responseKey(c),
 	}
+}
+
+// cache returns the nonce cache rc's verifier is to use: the Config's, which already holds the case's spent keys,
+// or a fresh one of the case's TTL.
+func (rc responseCase) cache(t testing.TB) verify.NonceCache {
+	t.Helper()
+	if rc.cfg.Nonces != nil {
+		return rc.cfg.Nonces
+	}
+	return verify.NewMemoryNonceCache(rc.nonceTTL)
+}
+
+// nonceKey returns the response's nonce key as the spec gives it, written out here and not by the SDK: the JCS
+// text of [rid, the last rcv of sent, "resp"], with the call's key value before "resp" where it has one.
+func (rc responseCase) nonceKey(t testing.TB) string {
+	t.Helper()
+	parts := []json.Value{json.S(rc.sent[0].RID), json.S(rc.sent[len(rc.sent)-1].Rcv)}
+	if rc.key != "" {
+		parts = append(parts, json.S(rc.key))
+	}
+	b, err := json.Wire(json.Arr(append(parts, json.S("resp"))...))
+	if err != nil {
+		t.Fatalf("the nonce key: %v", err)
+	}
+	return string(b)
 }
 
 // verifier returns a verifier for rc's Config, with a fresh nonce cache unless the Config has one.

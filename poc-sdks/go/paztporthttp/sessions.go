@@ -4,14 +4,15 @@
 package paztporthttp
 
 import (
-	"crypto/ed25519"
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"slices"
 	"sync"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/exact"
+	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
 	"github.com/dumbsly/paztport/poc-sdks/go/verify"
 )
@@ -27,21 +28,22 @@ type SessionsConfig struct {
 	// Keyring is the partner's own signed keyring, which every reply carries. It must verify under
 	// PolicyKey: a handshake judges it by its window alone.
 	Keyring policy.KeyringFile
-	// PolicyKey is the partner's own policy public key, as base64url SubjectPublicKeyInfo: the key its
-	// clients pin.
+	// PolicyKey is the partner's own policy public key, as its key text: the key its clients pin.
 	PolicyKey string
 	// Entry is the partner's entry service, whose key signs the replies: the receiver every boundary stamp
 	// must be addressed to.
 	Entry string
 	// EntryKey is the entry service's private key, which signs every reply in the entry-key form.
-	EntryKey ed25519.PrivateKey
+	EntryKey keys.Private
 	// ReplyCert is the policy key's certificate for the entry service's key, which every reply carries.
 	// A client accepts a reply only while it is current. Renewing it, or the partner's own root or
 	// keyring, means a new Sessions, which forgets every session: each client's next call is refused
 	// SESSION_UNKNOWN, and the call after opens a new session.
 	ReplyCert policy.ReplyCert
-	// Pinned are the client policy keys whose sessions may be attested, each as base64url
-	// SubjectPublicKeyInfo. At least one is required: with none, every session would be unsafe.
+	// Pinned are the client policy keys whose sessions may be attested, each as its key text. At least one is
+	// required: with none, every session would be unsafe. [NewSessions] refuses one that is not a key text, and
+	// one in a suite this SDK implements whose bytes are not a public key of it. It keeps one in a suite the SDK
+	// does not implement, under which nothing verifies: see [Sessions.UnusablePinned].
 	Pinned []string
 	// ClientOrigins are the services allowed to start a chain in a client's attested session. At least one
 	// is required: with none, no call could verify.
@@ -90,6 +92,8 @@ type SessionsConfig struct {
 // is held.
 type Sessions struct {
 	cfg SessionsConfig
+	// unusable holds the places in cfg.Pinned of the keys kept though the SDK cannot use them.
+	unusable []int
 
 	mu     sync.Mutex
 	byID   map[string]*sessionEntry
@@ -109,10 +113,24 @@ type sessionEntry struct {
 }
 
 // NewSessions returns a partner's sessions, none open yet, configured by its own copy of cfg. It refuses
-// a configuration with no pinned client policy key, no client origin, no entry service, an EntryKey that
-// is not an Ed25519 private key, a MaxPerPeer, IdleMs, CallMaxAgeMs or RunMaxAgeMs that is not positive,
-// no nonce cache, one that forgets a key sooner than RunMaxAgeMs and CallMaxAgeMs together, no clock, or a
-// Keyring that does not verify under PolicyKey.
+// a configuration with no pinned client policy key, a pinned key it must not keep (below), no client origin, no
+// entry service, no EntryKey, a MaxPerPeer, IdleMs, CallMaxAgeMs or RunMaxAgeMs that is not positive, no nonce
+// cache, one that forgets a key sooner than RunMaxAgeMs and CallMaxAgeMs together, no clock, or a Keyring that
+// does not verify under PolicyKey, which a PolicyKey this SDK cannot use never lets it do.
+//
+// Each pinned client policy key is judged by what it holds, in the order given, and a refusal names its place
+// in Pinned and never quotes it:
+//
+//   - text that is not a key text is refused: a key with no suite, as an earlier wire version wrote it, is such
+//     text;
+//   - a key text in a suite this SDK implements whose bytes are not a public key of it is refused: a private
+//     key's text, put where the pin belongs, is one, and is a secret no message may hold;
+//   - a key text in a suite this SDK does not implement is kept. Nothing verifies under it, so that client's
+//     sessions open unsafe (sessions.md, Status), which fails closed.
+//
+// This package logs nothing, so a pin kept in the third way is silent here: every handshake of that client
+// opens unsafe with no cause given. An embedder should ask [Sessions.UnusablePinned] once after NewSessions and
+// log a warning for each place it returns, naming the place, or the file the pin came from, and never the text.
 func NewSessions(cfg SessionsConfig) (*Sessions, error) {
 	switch {
 	case len(cfg.Pinned) == 0:
@@ -121,8 +139,8 @@ func NewSessions(cfg SessionsConfig) (*Sessions, error) {
 		return nil, errors.New("paztport http: SessionsConfig.ClientOrigins holds no client origin")
 	case cfg.Entry == "":
 		return nil, errors.New("paztport http: SessionsConfig.Entry must name the partner's entry service")
-	case len(cfg.EntryKey) != ed25519.PrivateKeySize:
-		return nil, errors.New("paztport http: SessionsConfig.EntryKey must be an Ed25519 private key")
+	case cfg.EntryKey == (keys.Private{}):
+		return nil, errors.New("paztport http: SessionsConfig.EntryKey must be the entry service's private key")
 	case cfg.MaxPerPeer < 1:
 		return nil, errors.New("paztport http: SessionsConfig.MaxPerPeer must be positive")
 	case cfg.IdleMs < 1:
@@ -142,16 +160,49 @@ func NewSessions(cfg SessionsConfig) (*Sessions, error) {
 	case !cfg.Keyring.Verifies(cfg.PolicyKey):
 		return nil, errors.New("paztport http: SessionsConfig.Keyring does not verify under SessionsConfig.PolicyKey")
 	}
+	unusable, err := pinnedClientKeys(cfg.Pinned)
+	if err != nil {
+		return nil, err
+	}
 	cfg.Keyring.Services = maps.Clone(cfg.Keyring.Services)
-	cfg.EntryKey = slices.Clone(cfg.EntryKey)
 	cfg.Pinned = slices.Clone(cfg.Pinned)
 	cfg.ClientOrigins = slices.Clone(cfg.ClientOrigins)
 	cfg.UnsafeDisabled = slices.Clone(cfg.UnsafeDisabled)
 	return &Sessions{
-		cfg:    cfg,
-		byID:   map[string]*sessionEntry{},
-		byPeer: map[peerKey][]*sessionEntry{},
+		cfg:      cfg,
+		unusable: unusable,
+		byID:     map[string]*sessionEntry{},
+		byPeer:   map[peerKey][]*sessionEntry{},
 	}, nil
+}
+
+// pinnedClientKeys judges each pinned client policy key as NewSessions says, and returns the places of those
+// kept though the SDK cannot use them, or the refusal of the first it must not keep. A refusal names the place,
+// counted from 0 as an index of SessionsConfig.Pinned, and never the text.
+func pinnedClientKeys(pinned []string) (unusable []int, err error) {
+	for i, text := range pinned {
+		pub, err := keys.ParsePublic(text)
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("paztport http: SessionsConfig.Pinned[%d] is not a key text (<suite>.<base64url>): "+
+				"a key that names no signature suite was written for an earlier wire version", i)
+		case keys.Implements(pub.Suite()) && !pub.Usable():
+			return nil, fmt.Errorf("paztport http: SessionsConfig.Pinned[%d] is in the suite %s and its bytes are not "+
+				"a public key of it", i, pub.Suite())
+		case !pub.Usable():
+			unusable = append(unusable, i)
+		}
+	}
+	return unusable, nil
+}
+
+// UnusablePinned returns the places, as indexes of the SessionsConfig.Pinned the sessions were built with, of
+// the pinned client policy keys this SDK cannot use: each is a key text in a signature suite the SDK does not
+// implement. It is empty when every pinned key can be used. Nothing verifies under such a key, so every session
+// of the client it belongs to opens unsafe, and nothing else says why. The embedder logs a warning for each
+// place once, at start-up, naming the place or the file the pin was read from and never the key text.
+func (s *Sessions) UnusablePinned() []int {
+	return slices.Clone(s.unusable)
 }
 
 // add keeps e, a session just opened: it refuses an id already in use, which would take a repeated server

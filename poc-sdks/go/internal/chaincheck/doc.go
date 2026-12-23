@@ -3,8 +3,9 @@
 
 // Package chaincheck holds the checks of verification.md's live order that the live and the offline verifiers
 // share, each written once and numbered as the spec numbers them: 2 to 6 on the stamps ([Stamps]), 8 on the last
-// stamp ([Binding]), 9a on the blocks ([Match]), which a service serving a request it did not verify also runs,
-// 9a to 9c ([Blocks]), and 12 on the route ([Route]). Check 1 is the chain reader's (stamp.ReadChain). The
+// stamp ([Binding]), 8b on the proof ([Proof]), 9a on the blocks ([Match]), which a service serving a request it
+// did not verify also runs, 9a to 9c ([Blocks]), and 12 on the route ([Route]), with whom a result names when
+// there is no peer ([Suspect]). Check 1 is the chain reader's (stamp.ReadChain). The
 // verifiers choose the order and add their own checks around these: the policy window, freshness or the recorded
 // times, the peer and replay.
 //

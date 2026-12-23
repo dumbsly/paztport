@@ -16,7 +16,7 @@
 // For each request, [Verifier.Verify] takes an [Input], the tokens that came with the request, the blocks token
 // among them, and what the receiver knows of it, and runs checks 0 to 12 in the spec's order: 0 the policy
 // window, 1 the chain reads, 2 to 6 the origin, signatures and links, receivers, rid and session, 7 freshness,
-// 8 the binding, 9a to 9c the blocks, 10 the peer, 11 the nonce and 12 the route. The first that fails is the
+// 8 the binding, 8b the proof commitment, 9a to 9c the blocks, 10 the peer, 11 the nonce and 12 the route. The first that fails is the
 // [Result], whose reason.Code is the spec's for that check; a request that passes them all is OK, and its Result
 // carries a [HandOver]: for each extension the service acts on, one [StampItems] per stamp, each item the JCS
 // text of one JSON value. The core reads no item. The order is part of the protocol: two verifiers that ran the
@@ -24,8 +24,11 @@
 //
 // Check 0 is about the verifier's own material, not the request: once its clock passes the policy's
 // window, no keyring it holds, or no root, still says which keys and routes the policy owner allows. So it
-// comes first, before the chain is read, and it names no one and spends no nonce key. Check 9a matches each
-// block to its stamp's ext before 9b and 9c read any name in it. The peer is checked before the nonce, so a
+// comes first, before the chain is read, and it names no one and spends no nonce key. Check 8b holds the proof
+// received to the commitment in the stamp whose rcv ends the route, before the peer and the nonce, so a request
+// whose proof was dropped or altered on the way spends no key, and check 12 judges the route on exactly the
+// proof, or the absence of one, that its signer signed for. Check 9a matches each block to its stamp's ext
+// before 9b and 9c read any name in it. The peer is checked before the nonce, so a
 // request another peer sends spends nothing, and the nonce cache is consulted only after checks 1 to 10 have
 // held; a cache that forgets sooner than the run window and the call window together refuses every key before
 // recording any, since it could forget a key while its origin is still accepted ([NonceTTLFor]). A context passed
@@ -37,10 +40,12 @@
 //
 // A Result names a suspect, the party a responder may act against, for the verifier's own logs and
 // events, never for the caller. With a [Peer], the sender the transport authenticated, every result but
-// POLICY_EXPIRED names the peer. Without one, only OK names the last stamp's svc and inst: by then every
-// check has held, so its key really signed this request for this receiver. Any earlier name would be
-// unsigned, or belong to another request, and PATH_NOT_ALLOWED names no one because no stamp covers the
-// proof: whoever carried the request could have dropped or altered it.
+// POLICY_EXPIRED names the peer. Without one, only OK and a call's PATH_NOT_ALLOWED name the last stamp's svc
+// and inst: by then the signatures, links, receivers, times, binding, proof commitment, blocks and replay
+// checks have held, so its key really signed this request for this receiver, with this proof. Any earlier name
+// would be unsigned, or belong to another request. A response's PATH_NOT_ALLOWED names no one, since its last
+// signer signed for no proof, and nor does PROOF_MISMATCH: whoever carried the request could have dropped or
+// altered the proof.
 //
 // Times and windows are int64 milliseconds since the Unix epoch, and every difference between them is
 // computed exactly: a clock or a window at either end of int64 never passes a check by wrapping.

@@ -232,16 +232,24 @@ func TestEachNamesCases(t *testing.T) {
 	}
 }
 
-// TestVectorKey derives keys the version 4 files list, from v4.json, http-v4.json and events.json, and fails the
-// test for a key none lists.
+// TestVectorKey derives keys the vector files list, from v5.json, http-v5.json and events.json, as key texts in the
+// suite ed25519, and fails the test for a key none lists and for an entry that is not a file's own key.
 func TestVectorKey(t *testing.T) {
 	for _, name := range []string{"orders", "server-policy", "payment", "search"} {
 		priv, pub := VectorKey(t, name)
-		if !ed25519.Verify(pub, []byte(name), ed25519.Sign(priv, []byte(name))) {
-			t.Errorf("VectorKey(%q) gives a public key that is not the private key's", name)
+		if !strings.HasPrefix(priv, "ed25519.MC4CAQAw") || !strings.HasPrefix(pub, "ed25519.MCowBQYDK2VwAyEA") {
+			t.Errorf("VectorKey(%q) gives texts that are not ed25519 key texts", name)
+		}
+		key, _, _ := derivedKey(name)
+		msg := []byte(name)
+		if !ed25519.Verify(key.Public().(ed25519.PublicKey), msg, RawSign(t, name, msg)) {
+			t.Errorf("RawSign(%q) is not the derived key's signature over the message as given", name)
 		}
 	}
 	if msg := failure(t, func(tb testing.TB) { VectorKey(tb, "nobody") }); msg == "" {
 		t.Fatal("VectorKey of a key no file lists did not fail the test")
+	}
+	if msg := failure(t, func(tb testing.TB) { VectorKey(tb, "payment-mldsa44") }); !strings.Contains(msg, "no priv") {
+		t.Fatalf("VectorKey of an entry with no priv failed with %q", msg)
 	}
 }

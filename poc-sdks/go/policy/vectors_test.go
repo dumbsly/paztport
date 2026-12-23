@@ -12,19 +12,44 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
+	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
 )
 
-// TestKeyring replays v4.json's keyring cases. Each file is read as written; one the reader keeps is held to
-// its signing bytes, its verdict under the policy key's pin and its window, and one that verifies is signed
-// again, which reproduces its sig since Ed25519 is deterministic.
+// pinOf returns the key text a case names: a key of the file's own, as its pub, or one of otherKeys, which are
+// not its keys: a vector key's bytes under a suite no implementation builds, bytes that are not a key, or text
+// that is not a key text.
+func pinOf(v5 vectors.Node, name string) string {
+	if v5.Get("keys").Has(name) {
+		return v5.Get("keys").Get(name).Get("pub").Str()
+	}
+	return v5.Get("otherKeys").Get(name).Str()
+}
+
+// sectionOf returns the section of v5.json called name, which must hold want cases: a replay of fewer cases
+// than the file holds, or of a file that has gained cases the replay does not know, fails.
+func sectionOf(t *testing.T, v5 vectors.Node, name string, want int) vectors.Node {
+	t.Helper()
+	section := v5.Get(name)
+	if section.Len() != want {
+		t.Fatalf("v5.json's %s has %d cases, want %d", name, section.Len(), want)
+	}
+	return section
+}
+
+// TestKeyring replays v5.json's keyring cases. Each file is read as written; one the reader keeps is held to
+// its signing bytes, its verdict under the pin the case names and its window, its service keys are each kept,
+// usable or not, and one that verifies is signed again, which reproduces its sig since Ed25519 is
+// deterministic.
 func TestKeyring(t *testing.T) {
-	v4 := vectors.Load(t, "v4.json")
-	v4.Get("keyring").Each(func(name string, c vectors.Node) {
+	v5 := vectors.Load(t, "v5.json")
+	unusable := 0
+	sectionOf(t, v5, "keyring", 18).Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
 			policyKey := c.Get("policyKey").Str()
-			pin := v4.With(t).Get("keys").Get(policyKey).Get("pub").Str()
+			pin := pinOf(v5.With(t), policyKey)
 			kf, err := policy.ParseKeyringFile([]byte(c.Get("file").Str()))
 			if refused(t, c, err) {
 				return
@@ -46,8 +71,21 @@ func TestKeyring(t *testing.T) {
 				t.Fatalf("Verifies = %v, want %v", got, want)
 			}
 			current(t, c, kf.Current)
+			// A keyring that reads keeps every key: one the SDK cannot use is its service's key still.
+			ring, err := kf.Keyring()
+			if err != nil || len(ring) != len(services) {
+				t.Fatalf("Keyring kept %d of %d keys: %v", len(ring), len(services), err)
+			}
+			for svc, key := range ring {
+				if key.Text() != services[svc] {
+					t.Fatalf("Keyring gave %s another key than the file's", svc)
+				}
+				if !key.Usable() {
+					unusable++
+				}
+			}
 			if c.Get("verifies").Bool() {
-				priv, _ := vectors.VectorKey(t, policyKey)
+				priv, _ := vectorkey.Vector(t, policyKey)
 				again, err := policy.SignKeyring(kf.Services, kf.Policy, kf.NotAfter, priv)
 				if err != nil {
 					t.Fatalf("SignKeyring: %v", err)
@@ -58,23 +96,26 @@ func TestKeyring(t *testing.T) {
 			}
 		})
 	})
+	if unusable != 2 {
+		t.Fatalf("the keyrings that read hold %d keys the SDK cannot use, want 2: one in another suite, one short", unusable)
+	}
 }
 
-// TestRoot replays v4.json's root cases as TestKeyring does the keyring's. Every root that reads names its
+// TestRoot replays v5.json's root cases as TestKeyring does the keyring's. Every root that reads names its
 // policy's tree.
 func TestRoot(t *testing.T) {
-	v4 := vectors.Load(t, "v4.json")
-	v4.Get("root").Each(func(name string, c vectors.Node) {
+	v5 := vectors.Load(t, "v5.json")
+	sectionOf(t, v5, "root", 14).Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
-			v4 := v4.With(t)
+			v5 := v5.With(t)
 			policyKey := c.Get("policyKey").Str()
-			pin := v4.Get("keys").Get(policyKey).Get("pub").Str()
+			pin := pinOf(v5, policyKey)
 			root, err := policy.ParseRootFile([]byte(c.Get("file").Str()))
 			if refused(t, c, err) {
 				return
 			}
-			tree := v4.Get("policies").Get(c.Get("policy").Str())
+			tree := v5.Get("policies").Get(c.Get("policy").Str())
 			if root.Root != tree.Get("root").Str() || root.RootID != tree.Get("rootId").Str() {
 				t.Fatalf("read the root %s under %s, want the policy's %s under %s",
 					root.Root, root.RootID, tree.Get("root").Str(), tree.Get("rootId").Str())
@@ -84,7 +125,12 @@ func TestRoot(t *testing.T) {
 				t.Fatalf("read %+v, other than the case's signed root", root)
 			}
 
-			msg, err := policy.RootSigningBytes(root.RootID, root.Root, root.NotAfter)
+			// A root names no policy key, so its signed bytes take the suite of the pin it is checked under.
+			pinKey, err := keys.ParsePublic(pin)
+			if err != nil {
+				t.Fatalf("the case's pin is not a key text: %v", err)
+			}
+			msg, err := policy.RootSigningBytes(root.RootID, root.Root, root.NotAfter, pinKey.Suite())
 			equalText(t, "RootSigningBytes", msg, err, c.Get("signingBytes").Str())
 			if got, want := root.Verifies(pin), c.Get("verifies").Bool(); got != want {
 				t.Fatalf("Verifies = %v, want %v", got, want)
@@ -95,7 +141,7 @@ func TestRoot(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Bytes: %v", err)
 				}
-				priv, _ := vectors.VectorKey(t, policyKey)
+				priv, _ := vectorkey.Vector(t, policyKey)
 				again, err := policy.SignRoot(b, root.RootID, root.NotAfter, priv)
 				if err != nil {
 					t.Fatalf("SignRoot: %v", err)
@@ -108,14 +154,14 @@ func TestRoot(t *testing.T) {
 	})
 }
 
-// TestReplyCert replays v4.json's replyCert cases: each certificate under the pin the case names, and
+// TestReplyCert replays v5.json's replyCert cases: each certificate under the pin the case names, and
 // issued again by its signer when it verifies.
 func TestReplyCert(t *testing.T) {
-	v4 := vectors.Load(t, "v4.json")
-	v4.Get("replyCert").Each(func(name string, c vectors.Node) {
+	v5 := vectors.Load(t, "v5.json")
+	sectionOf(t, v5, "replyCert", 12).Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
-			pin := v4.With(t).Get("keys").Get(c.Get("pin").Str()).Get("pub").Str()
+			pin := pinOf(v5.With(t), c.Get("pin").Str())
 			cert, err := policy.ParseReplyCertFile([]byte(c.Get("file").Str()))
 			if refused(t, c, err) {
 				return
@@ -133,7 +179,7 @@ func TestReplyCert(t *testing.T) {
 				t.Fatalf("Verifies = %v, want %v", got, want)
 			}
 			if c.Get("verifies").Bool() {
-				priv, _ := vectors.VectorKey(t, c.Get("signer").Str())
+				priv, _ := vectorkey.Vector(t, c.Get("signer").Str())
 				again, err := policy.IssueReplyCert(cert.Policy, cert.Svc, cert.Key, cert.NotAfter, priv)
 				if err != nil {
 					t.Fatalf("IssueReplyCert: %v", err)
@@ -146,10 +192,10 @@ func TestReplyCert(t *testing.T) {
 	})
 }
 
-// TestMerkle replays v4.json's merkle section: its leaf and node hashes, and each proof object, read as
+// TestMerkle replays v5.json's merkle section: its leaf and node hashes, and each proof object, read as
 // written, proven against the root, read again from its header, and written back as that header.
 func TestMerkle(t *testing.T) {
-	m := vectors.Load(t, "v4.json").Get("merkle")
+	m := vectors.Load(t, "v5.json").Get("merkle")
 	m.Get("leaves").Each(func(name string, l vectors.Node) {
 		h, err := policy.LeafHash(decode(t, l.Get("salt").Str()), l.Get("path").Str())
 		if err != nil {
@@ -236,6 +282,7 @@ func TestMerkleLeafBinding(t *testing.T) {
 // back as the same text.
 func TestFileFormat(t *testing.T) {
 	kinds := map[string]bool{}
+	kindRefusals := 0
 	vectors.Load(t, "json.json").Get("fileFormat").Each(func(name string, c vectors.Node) {
 		if c.Get("kind").IsNull() {
 			return
@@ -247,6 +294,11 @@ func TestFileFormat(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
 			file := []byte(c.Get("file").Str())
+			// A case with kindReader REFUSED is sound JSON in the file format that its kind's reader refuses.
+			refusedByKind := c.Has("kindReader")
+			if refusedByKind && c.Get("kindReader").Str() != "REFUSED" {
+				t.Fatalf("kindReader is %q, and the only answer the format gives is REFUSED", c.Get("kindReader").Str())
+			}
 			var got []byte
 			var err error
 			switch kind {
@@ -273,6 +325,13 @@ func TestFileFormat(t *testing.T) {
 			default:
 				t.Fatalf("a file of kind %q", kind)
 			}
+			if refusedByKind {
+				kindRefusals++
+				if err == nil {
+					t.Fatalf("the %s reader kept a file the case says it refuses", kind)
+				}
+				return
+			}
 			kinds[kind] = true
 			if err != nil {
 				t.Fatal(err)
@@ -286,6 +345,10 @@ func TestFileFormat(t *testing.T) {
 		if !kinds[kind] {
 			t.Errorf("json.json has no %s file", kind)
 		}
+	}
+	// One case: a proof bundle whose proof has a salt of 15 bytes, which the bundle's reader refuses.
+	if kindRefusals != 1 {
+		t.Errorf("json.json has %d files a kind's reader refuses, want 1", kindRefusals)
 	}
 }
 

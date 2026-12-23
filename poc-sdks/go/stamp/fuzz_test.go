@@ -9,6 +9,7 @@ import (
 
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
+	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/reason"
 	"github.com/dumbsly/paztport/poc-sdks/go/stamp"
 )
@@ -19,6 +20,7 @@ import (
 func FuzzReadChain(f *testing.F) {
 	f.Add([]byte("[]"))
 	f.Add([]byte(`[{"v":4}]`))
+	f.Add([]byte(`[{"v":5}]`))
 	for _, b := range seedChains(f) {
 		f.Add(b)
 	}
@@ -41,7 +43,7 @@ func FuzzReadChain(f *testing.F) {
 			t.Fatal("ParseChain read an empty chain")
 		}
 		for i, s := range c {
-			if _, err := s.SigningBytes(); err != nil {
+			if _, err := s.SigningBytes(keys.Ed25519); err != nil {
 				t.Fatalf("stamp %d has no signing bytes: %v", i, err)
 			}
 		}
@@ -55,10 +57,10 @@ func FuzzReadChain(f *testing.F) {
 	})
 }
 
-// seedChains returns the wire bytes of the chains v4.json's verify cases carry.
+// seedChains returns the wire bytes of the chains v5.json's verify cases carry.
 func seedChains(f *testing.F) [][]byte {
 	var out [][]byte
-	vectors.Load(f, "v4.json").Get("verify").Each(func(_ string, c vectors.Node) {
+	vectors.Load(f, "v5.json").Get("verify").Each(func(_ string, c vectors.Node) {
 		if b, err := b64.Decode(c.Get("chainToken").Str()); err == nil {
 			out = append(out, b)
 		}

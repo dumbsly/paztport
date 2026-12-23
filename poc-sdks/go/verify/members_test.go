@@ -5,6 +5,7 @@ package verify_test
 
 import (
 	"bytes"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"math"
 	"strconv"
 	"testing"
@@ -36,8 +37,8 @@ func tree(t *testing.T, rootID string, fill byte) verify.PinnedRoot {
 func proofIn(t *testing.T, fill byte, rootID string) *string {
 	t.Helper()
 	p := policy.Proof{
-		LeafSalt: bytes.Repeat([]byte{fill}, 16),
-		Siblings: [][]byte{bytes.Repeat([]byte{fill}, 32)},
+		LeafSalt: b64.Encode(bytes.Repeat([]byte{fill}, 16)),
+		Siblings: []string{b64.Encode(bytes.Repeat([]byte{fill}, 32))},
 		Dirs:     "L",
 		RootID:   rootID,
 	}
@@ -189,7 +190,7 @@ func TestVerifyRoots(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			s := mesh(t)
 			s.cfg.Roots = tt.roots(t)
-			s.in.Proof = tt.proof(t)
+			s.send(tt.proof(t))
 			if got, want := s.run(t), s.named(tt.code); got != want {
 				t.Fatalf("Verify = %+v, want %+v", got, want)
 			}

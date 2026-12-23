@@ -4,7 +4,6 @@
 package session
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 
@@ -37,9 +36,9 @@ const (
 type Reply struct {
 	// ServerRoot is the server's signed root, its notAfter inside it, or nil for null.
 	ServerRoot *policy.Root
-	// ServerPolicyKey is the server's policy public key, which the client pins.
+	// ServerPolicyKey is the server's policy public key, a key text, which the client pins.
 	ServerPolicyKey string
-	// ServerKeyring maps each of the server's services, a route node, to its public key.
+	// ServerKeyring maps each of the server's services, a route node, to its public key, a key text.
 	ServerKeyring map[string]string
 	// ServerKeyringSig is the server policy key's signature over the keyring, in the entry-key form.
 	ServerKeyringSig *string
@@ -72,8 +71,8 @@ var (
 
 // ParseReply reads a reply from its wire bytes. It refuses bytes that are not exactly the canonical bytes
 // of one object with exactly a reply's members: serverRoot null or a signed root with exactly its members,
-// string serverPolicyKey, nonce, sess and sig, a serverKeyring object of strings naming each service by a
-// route node, status "attested" or "unsafe", a disabled array of strings, an extensions array of extension
+// string nonce, sess and sig, a serverPolicyKey that is a key text, a serverKeyring object naming each service
+// by a route node, its every value a key text (keys.IsKeyText, grammar alone), status "attested" or "unsafe", a disabled array of strings, an extensions array of extension
 // names, sorted, none twice, and, each only when present, a string serverKeyringSig beside a
 // serverKeyringNotAfter, a serverKeyringNotAfter in [0, 2^53 - 1], and a serverReplyCert with exactly a reply
 // certificate's members. A member whose value is null is present, so a null serverKeyringSig is refused, not
@@ -176,7 +175,13 @@ func (r Reply) check() error {
 			return errors.New(`the member "extensions" is unsorted or names one twice`)
 		}
 	}
-	return routeNodes(r.ServerKeyring, "serverKeyring")
+	if !keys.IsKeyText(r.ServerPolicyKey) {
+		return errors.New(`the member "serverPolicyKey" is not a key text (<suite>.<base64url>)`)
+	}
+	if err := routeNodes(r.ServerKeyring, "serverKeyring"); err != nil {
+		return err
+	}
+	return keyTexts(r.ServerKeyring, "serverKeyring")
 }
 
 // Wire returns the reply's wire bytes, its canonical bytes: Sig with every other member. It refuses a
@@ -189,30 +194,32 @@ func (r Reply) Wire() ([]byte, error) {
 	return b, nil
 }
 
-// SigningBytes returns the bytes the reply's Sig covers:
+// SigningBytes returns the bytes the reply's Sig covers under a key in the suite called suite (sessions.md,
+// The reply):
 //
-//	"paztport-session-reply\n" || JCS(reply without sig)
+//	utf8("paztport-session-reply\n") || utf8(suite) || 0x0A || utf8(JCS(reply without sig))
 //
-// every member but sig, with a null root as null, a nil Extensions as [], and each entry-key form member
-// exactly when present. For a reply ParseReply read, these are the bytes received less sig. It refuses a reply
-// Wire refuses.
-func (r Reply) SigningBytes() ([]byte, error) {
+// with suite the suite of the key that signs, the entry service's in the entry-key form and the server policy
+// key's in the policy-key form, and the body every member but sig, with a null root as null, a nil Extensions
+// as [], and each entry-key form member exactly when present. For a reply ParseReply read, the body is the
+// bytes received less sig. It refuses a reply Wire refuses.
+func (r Reply) SigningBytes(suite string) ([]byte, error) {
 	b, err := r.wire(false)
 	if err != nil {
 		return nil, fmt.Errorf("paztport session: the reply has no signing bytes: %w", err)
 	}
-	return append([]byte(replyPrefix), b...), nil
+	return keys.SignedBytes(replyPrefix, suite, b), nil
 }
 
 // SignReply returns r signed with key, replacing any Sig it has: the entry service's key in the entry-key
 // form, the server policy key in the policy-key form. The signature vouches for whatever the reply says, so
 // a server sets r.Status to StatusAttested only when the function Status returns it.
-func SignReply(r Reply, key ed25519.PrivateKey) (Reply, error) {
-	msg, err := r.SigningBytes()
+func SignReply(r Reply, key keys.Private) (Reply, error) {
+	body, err := r.wire(false)
 	if err != nil {
-		return Reply{}, err
+		return Reply{}, fmt.Errorf("paztport session: the reply has no signing bytes: %w", err)
 	}
-	sig, err := keys.Sign(key, msg)
+	sig, err := keys.Sign(key, replyPrefix, body)
 	if err != nil {
 		return Reply{}, fmt.Errorf("paztport session: can't sign the reply: %w", err)
 	}

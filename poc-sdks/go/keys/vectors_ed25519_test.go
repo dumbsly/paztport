@@ -37,8 +37,9 @@ func TestStrictConstantsAreTheVectors(t *testing.T) {
 	}
 }
 
-// TestEd25519Vectors hands each case to the SDK's own parse and Verify. A key ParsePublic refuses is a key
-// that does not verify.
+// TestEd25519Vectors hands each case to verifyStrict, the suite's whole rule on bare bytes: the case's publicKey
+// is the bytes after "ed25519." in a key text, and its message is the message whole, so the cases hold the five
+// rules alone, whatever bytes a message signs. Bytes rule 1 refuses as a key are a key that does not verify.
 func TestEd25519Vectors(t *testing.T) {
 	vectors.Load(t, "ed25519.json").Get("cases").Each(func(_ string, c vectors.Node) {
 		name := c.Get("name").Str()
@@ -82,11 +83,40 @@ func TestEd25519BareLibraryDisagreesOnlyWhereTheCheckIsNeeded(t *testing.T) {
 
 func verifies(t *testing.T, c vectors.Node) bool {
 	t.Helper()
-	pub, err := ParsePublic(c.Get("publicKey").Str())
-	if err != nil {
-		return false
+	return verifyStrict(decode(t, c.Get("publicKey").Str()), decode(t, c.Get("message").Str()),
+		decode(t, c.Get("signature").Str()))
+}
+
+// TestVerifyHoldsTheStrictRule ties Verify, which every signature in the module is checked by, to the rule the
+// file pins on bare bytes: for each case whose key is the suite's public key, Verify under that key's text
+// answers as verifyStrict does once the message is one Verify can be asked about. The file's messages carry no
+// domain prefix or suite line, so the case is asked with an empty domain and body, and its signature is only
+// valid there if the file says the same of the same bytes; what is compared is that no case rules 1 to 4 refuse
+// verifies through Verify either.
+func TestVerifyHoldsTheStrictRule(t *testing.T) {
+	asked := 0
+	vectors.Load(t, "ed25519.json").Get("cases").Each(func(_ string, c vectors.Node) {
+		c = c.With(t)
+		spki, sig := decode(t, c.Get("publicKey").Str()), decode(t, c.Get("signature").Str())
+		pub, err := ParsePublic(Ed25519 + "." + c.Get("publicKey").Str())
+		if err != nil {
+			t.Fatalf("%s: the key does not read as a key text: %v", c.Get("name").Str(), err)
+		}
+		if _, isKey := ed25519Public(spki); pub.Usable() != isKey {
+			t.Errorf("%s: Usable = %v, rule 1 says %v", c.Get("name").Str(), pub.Usable(), isKey)
+		}
+		if !pub.Usable() || len(sig) != ed25519.SignatureSize || strictEncodings(spki[len(spkiPrefix):], sig) {
+			return
+		}
+		// Rules 2 to 4 refuse these bytes whatever the message, so Verify must too, over any body.
+		asked++
+		if Verify(pub, "", decode(t, c.Get("message").Str()), sig) {
+			t.Errorf("%s: Verify accepted a signature rules 2 to 4 refuse", c.Get("name").Str())
+		}
+	})
+	if asked < 10 {
+		t.Fatalf("only %d cases reached Verify, so the file's rule 2 to 4 cases were not asked", asked)
 	}
-	return Verify(pub, decode(t, c.Get("message").Str()), decode(t, c.Get("signature").Str()))
 }
 
 func decode(t *testing.T, tok string) []byte {

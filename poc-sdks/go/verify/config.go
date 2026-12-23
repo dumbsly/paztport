@@ -41,7 +41,8 @@ func NonceTTLFor(callMaxAgeMs, runMaxAgeMs int64) int64 {
 // PinnedKeyring is a keyring a verifier pins: each service's public key, and the keyring's window.
 type PinnedKeyring struct {
 	// Keys is each service's public key, from a keyring that verified under the pinned policy key. A key
-	// is looked up by its service's own name only.
+	// is looked up by its service's own name only. A key the SDK cannot use stays its service's key, and
+	// verifies nothing.
 	Keys policy.Keyring
 	// NotAfter is the keyring's notAfter, in milliseconds since the Unix epoch: the keyring is current
 	// while the time it is judged at is at most this. math.MaxInt64 is no window, for a keyring that counts
@@ -103,12 +104,13 @@ type Config struct {
 }
 
 // Pinned returns cfg with the keyrings kfs and the roots pinned: its Keyrings, Roots and PolicyNotAfter
-// filled from them, once each is checked against pin, the pinned policy key as base64url
-// SubjectPublicKeyInfo (the text of policy.pub). The caller sets the rest of cfg by name: AllowedOrigins,
+// filled from them, once each is checked against pin, the pinned policy key's key text (the text of
+// policy.pub). The caller sets the rest of cfg by name: AllowedOrigins,
 // Sess, Nonces, Now, CallMaxAgeMs, RunMaxAgeMs and Extensions. Each keyring must name pin and verify under it, each
 // root must verify under it, and every one must be current at cfg.Now(). Pinned refuses them otherwise,
 // naming the member by its place in its list, such as keyrings[1], so that no verifier is built on
-// material the pin does not vouch for now. It refuses no keyring or no root, and a cfg with no clock or no
+// material the pin does not vouch for now. Nothing verifies under a pin that is not a key text or that the
+// SDK cannot use, so it refuses every keyring and root under one. It refuses no keyring or no root, and a cfg with no clock or no
 // nonce cache. Each member keeps its own window, in the order given, and PolicyNotAfter is the earlier of
 // the latest keyring's notAfter and the latest root's.
 func Pinned(kfs []policy.KeyringFile, roots []policy.Root, pin string, cfg Config) (Config, error) {

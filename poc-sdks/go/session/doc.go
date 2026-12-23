@@ -6,8 +6,9 @@
 //
 // The handshake has no transport here. A client sends a [Request]: its signed root (or none, to ask for an
 // unsafe session), its policy key, its signed keyring and a fresh nonce from [NewNonce]. A server reads it
-// with [ParseRequest] or [ReadRequest], which refuse a malformed request (the server answers Invalid
-// params), checks [OpensSession], decides the session's status with [Status], derives its id with [ID]
+// with [ParseRequest] or [ReadRequest], which refuse a malformed request, one holding a malformed key text
+// among them (the server answers Invalid params), checks [OpensSession], which looks at the nonce's length and
+// never at a root signature's, decides the session's status with [Status], derives its id with [ID]
 // and signs a [Reply] with [SignReply]. A reply lists the extensions its server acts on, sorted, in either
 // status. The client then judges the reply's bytes with [CheckReply], whose [Check] is the first of the spec's
 // checks that fails, in the spec's order: the reply reads, it names the pinned policy key, its signature, roots
@@ -22,10 +23,10 @@
 // the policy key can stay offline. In the policy-key form it carries neither, and the policy key signs.
 // The reply's signature covers the reply as received, less its sig:
 //
-//	"paztport-session-reply\n" || JCS(reply without sig)
+//	"paztport-session-reply\n" || suite || "\n" || JCS(reply without sig)
 //
-// which [Reply.SigningBytes] returns. A reply reads only from its canonical bytes, so a [Reply] read by
-// [ParseReply] writes back to exactly the bytes it was read from.
+// with suite the name of the signing key's suite, which [Reply.SigningBytes] returns. A reply reads only from its
+// canonical bytes, so a [Reply] read by [ParseReply] writes back to exactly the bytes it was read from.
 //
 // The two sides hold their material to the same windows: a root or keyring counts only once the policy
 // key's signature over it verifies, and only until its notAfter. [AttestedOffline] judges a recorded
