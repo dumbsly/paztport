@@ -100,7 +100,7 @@ class JsonTextRoundTripTest {
 
     /** How many distinct objects of each kind are checked, so a case can't silently fall out of the walk. */
     private static final Map<Kind, Integer> CASES = Map.of(Kind.KEYRING, 20, Kind.ROOT, 29, Kind.PROOF, 9,
-            Kind.STAMP, 100, Kind.BLOCKS, 24, Kind.REQUEST, 11, Kind.CERT, 17, Kind.REPLY, 63);
+            Kind.STAMP, 100, Kind.BLOCKS, 24, Kind.REQUEST, 11, Kind.CERT, 17, Kind.REPLY, 65);
 
     private enum Outcome { SAME, NORMALISED, REFUSED }
 

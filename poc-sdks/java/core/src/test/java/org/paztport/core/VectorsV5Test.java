@@ -305,12 +305,13 @@ class VectorsV5Test {
             given.add(c.get("expected").asText());
         }
         assertEquals(Set.of("attested", "unsafe"), given);
-        // the four the suites added are unsafe: nothing verifies under a key the server cannot use, and a root
-        // signature of another length is one that does not verify
+        // the five the suites added are unsafe: nothing verifies under a key the server cannot use, a root
+        // signature of another length is one that does not verify, and a pinned key is compared as its text
         for (String name : List.of("a client root signature of 63 bytes",
                 "a pinned client policy key in a suite no implementation builds",
                 "a pinned client policy key in a suite no implementation builds, signed as ed25519",
-                "a pinned client policy key whose ed25519 bytes are not a key")) {
+                "a pinned client policy key whose ed25519 bytes are not a key",
+                "a pinned client policy key holding the request's key bytes under another suite")) {
             assertEquals("unsafe", caseNamed("sessionStatus", name).get("expected").asText(), name);
         }
     }

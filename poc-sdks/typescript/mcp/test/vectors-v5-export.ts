@@ -2178,6 +2178,27 @@ export function buildVectors(): Record<string, unknown> {
         ),
       ];
     })(),
+    // The keyring and the certificate name the entry key's bytes under different suites, each signed by the server
+    // policy key over what it holds, and the entry key signed the reply over the bytes naming ed25519. A key is its
+    // text, so the certificate's key is not the keyring's entry key. A client that compared the two as bytes would
+    // attest one of the pair: the first if it then verified the reply under the keyring's key, the second if under
+    // the certificate's.
+    ...(() => {
+      const relabelled = `${UNBUILT_SUITE}.${bytesTextOf(keys["mcp-entry"].pub)}`;
+      const cert = certOver(serverPolicyPub, relabelled, ED25519);
+      check("the certificate for the entry key's bytes under another suite verifies under the pin", verifyReplyCert(cert, serverPolicyPub), true);
+      const services = { ...serverRingServices, "mcp-entry": relabelled };
+      const ring = {
+        serverKeyring: services,
+        serverKeyringSig: rawSign(keys["server-policy"].priv, keyringSigningBytes(serverPolicyPub, services, LIVE_NOT_AFTER, ED25519)),
+      };
+      return [
+        sessionReplyCase(
+          "a certificate holding the keyring's entry key bytes under another suite", reply("mcp-entry", { serverReplyCert: cert }), "BAD_SIGNATURE",
+        ),
+        sessionReplyCase("a keyring holding the certificate's key bytes under another suite", reply("mcp-entry", ring), "BAD_SIGNATURE"),
+      ];
+    })(),
     // a certificate reads by its keys' grammar; each is signed over the malformed key, so only the grammar refuses it
     sessionReplyCase("a certificate whose key is malformed", reply("mcp-entry", { serverReplyCert: certOver(serverPolicyPub, otherKeys.bare, ED25519) }), "MALFORMED_REPLY"),
     sessionReplyCase(
@@ -2309,6 +2330,9 @@ export function buildVectors(): Record<string, unknown> {
         statusCase("a pinned client policy key in a suite no implementation builds", { request: underMldsa, pinned: ["client-policy-mldsa44"] }, "unsafe"),
         statusCase("a pinned client policy key in a suite no implementation builds, signed as ed25519", { request: signedAsEd25519, pinned: ["client-policy-mldsa44"] }, "unsafe"),
         statusCase("a pinned client policy key whose ed25519 bytes are not a key", { request: underShort, pinned: ["client-policy-short"] }, "unsafe"),
+        // the genuine request, whose clientPolicyKey is the ed25519 key: the server pinned the same bytes under
+        // another suite's name, and a key is its text, so it pinned another key
+        statusCase("a pinned client policy key holding the request's key bytes under another suite", { pinned: ["client-policy-mldsa44"] }, "unsafe"),
       ];
     })(),
   ];

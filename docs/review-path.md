@@ -114,7 +114,7 @@ call is checked against.
 
 | Read | What to look for | Lines |
 |---|---|---|
-| [sessions.md](../poc-sdks/spec/sessions.md) | The handshake over MCP and over HTTP, the session id, status and unsafe sessions, the server's decision, recorded handshakes, and the boundary between organisations. | 525 |
+| [sessions.md](../poc-sdks/spec/sessions.md) | The handshake over MCP and over HTTP, the session id, status and unsafe sessions, the server's decision, recorded handshakes, and the boundary between organisations. | 528 |
 | [wire.md: The reply certificate](../poc-sdks/spec/wire.md#the-reply-certificate) | The policy key's statement that an entry service's key may sign a reply. | 57 |
 | [session/session.ts](../poc-sdks/typescript/core/src/session/session.ts) | The request and reply, whether a request opens a session, the session id over the hash of each root signature, the reply's signature and the session's status. | 389 |
 | [session/request.ts](../poc-sdks/typescript/core/src/session/request.ts) | Reading and building a request, and the replacement request with no root. | 63 |
@@ -124,7 +124,7 @@ call is checked against.
 | [session/requirement.ts](../poc-sdks/typescript/core/src/session/requirement.ts) | What a client requires of the server's extensions, and whether it calls after the reply. | 50 |
 | [session/server-gate.ts](../poc-sdks/typescript/core/src/session/server-gate.ts) | The tools an unsafe session refuses. | 17 |
 | [stamp/origin.ts](../poc-sdks/typescript/core/src/stamp/origin.ts) | A run's origin stamp for one session. | 27 |
-| **Total** | | 1,345 |
+| **Total** | | 1,348 |
 
 ## The MCP binding in TypeScript
 

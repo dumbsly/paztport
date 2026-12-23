@@ -69,7 +69,7 @@ func TestReplyVectors(t *testing.T) {
 	v5 := vectors.Load(t, "v5.json")
 	signers := signersByPub(t, v5)
 	seen := map[session.Check]int{}
-	counted(t, v5, "sessionReply", 71).Each(func(name string, c vectors.Node) {
+	counted(t, v5, "sessionReply", 73).Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
 			req, err := session.ReadRequest(c.Get("requestToken").Str())
@@ -196,7 +196,7 @@ func roundTrip(t *testing.T, reply session.Reply, wire []byte, signer string) {
 func TestStatusVectors(t *testing.T) {
 	v5 := vectors.Load(t, "v5.json")
 	seen := map[string]int{}
-	counted(t, v5, "sessionStatus", 15).Each(func(name string, c vectors.Node) {
+	counted(t, v5, "sessionStatus", 16).Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
 			req, err := session.ReadRequest(c.Get("requestToken").Str())

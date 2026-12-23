@@ -242,7 +242,9 @@ no suite line, a reply under a pin in a suite no implementation builds, signed w
 that suite and again over those naming `ed25519`, the same pair for an unsafe reply with no server root, where the
 reply's own `sig` is all the pin is asked for and the reply under the server's key in its own suite is `UNSAFE`, the
 same pair again for an entry-key reply whose keyring and certificate hold the entry key in a suite no implementation
-builds, a server root signature of 63 bytes, a server root `sig` that is not canonical base64url, and a nonce of 15
+builds, a reply whose certificate holds the bytes of the keyring's `ed25519` entry key under another suite's name and
+one whose keyring holds the bytes of the certificate's `ed25519` key under another suite's name, the keyring and the
+certificate signed by the policy key and the reply by the entry key, a server root signature of 63 bytes, a server root `sig` that is not canonical base64url, and a nonce of 15
 bytes.
 
 ### Over HTTP
@@ -377,8 +379,9 @@ client keys it pinned and `now`: attested; an unpinned client key; the client's 
 `notAfter`, expired, and expired with its window moved past `now`; the server's root and keyring at their
 `notAfter`; each expired; a client root signature of 63 bytes; a pinned client policy key in a suite no
 implementation builds, whose bytes are the key that signed the root and the keyring, once over the bytes naming that
-suite and once over those naming `ed25519`; and a pinned client policy key whose `ed25519` bytes are not a key. The
-last four are unsafe.
+suite and once over those naming `ed25519`; a pinned client policy key whose `ed25519` bytes are not a key; and a
+genuine request from a client whose `ed25519` policy key the server pinned as the same bytes under another suite's
+name. The last five are unsafe.
 
 ## Unsafe sessions
 

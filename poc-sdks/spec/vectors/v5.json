@@ -29203,6 +29203,112 @@
       "expected": "BAD_SIGNATURE"
     },
     {
+      "name": "a certificate holding the keyring's entry key bytes under another suite",
+      "request": {
+        "clientRoot": {
+          "rootId": "v128498df6662",
+          "root": "SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4",
+          "sig": "39UQJ1ndpFwn5fxlW4yZgC4xRN3oGoDeEwAkJfuOlumxjjkgKuc-F9106FTdeqKDv3_os4fwoGGku-f-uGmtCw",
+          "notAfter": 4102444800000
+        },
+        "clientPolicyKey": "ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c",
+        "clientKeyring": {
+          "session": "ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY",
+          "pi": "ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8"
+        },
+        "clientKeyringSig": "Wukg_fxa7JLlO6PCaRlPgnP0yUdtqjS4hQ080zG-dK8ZdEoiVEjfQhM8oCgLmG17gOF1ULDC2FLNk0_mztgPCg",
+        "clientKeyringNotAfter": 4102444800000,
+        "nonce": "DnRxEJ-B4WC-BSlSIgnvEQ"
+      },
+      "requestToken": "eyJjbGllbnRLZXlyaW5nIjp7InBpIjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBVWQwdkhLVWloR2VzZEpKTWZ2YmFoOHQwZzZiMXdodFVuUlJzbFlQcjFpOCIsInNlc3Npb24iOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFiMG01QkRubDNMem1lZG5VaHdNcFU5T2M1OGJlTi1TYWF0X2M1Q1RhbWNZIn0sImNsaWVudEtleXJpbmdOb3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwiY2xpZW50S2V5cmluZ1NpZyI6Ild1a2dfZnhhN0pMbE82UENhUmxQZ25QMHlVZHRxalM0aFEwODB6Ry1kSzhaZEVvaVZFamZRaE04b0NnTG1HMTdnT0YxVUxEQzJGTE5rMF9tenRnUENnIiwiY2xpZW50UG9saWN5S2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBZlFOWlRtUGpUOV9nM3ZldFFsMkJpTElRUmp4NTJTYXp5Um9YaDdWMjI3YyIsImNsaWVudFJvb3QiOnsibm90QWZ0ZXIiOjQxMDI0NDQ4MDAwMDAsInJvb3QiOiJTT1UzVVEzWWhObTNuOHh2THdWRE5WRV9PallVeWF4U2M5STBHTG9BRnI0Iiwicm9vdElkIjoidjEyODQ5OGRmNjY2MiIsInNpZyI6IjM5VVFKMW5kcEZ3bjVmeGxXNHlaZ0M0eFJOM29Hb0RlRXdBa0pmdU9sdW14amprZ0t1Yy1GOTEwNkZUZGVxS0R2M19vczRmd29HR2t1LWYtdUdtdEN3In0sIm5vbmNlIjoiRG5SeEVKLUI0V0MtQlNsU0lnbnZFUSJ9",
+      "reply": {
+        "serverRoot": {
+          "rootId": "v33dc7a7d5de4",
+          "root": "onAKorO9LjCxSJhkXsvdTMc-0VwbjPLoxjzUA2gbsDI",
+          "sig": "bXD2DCeMwd8lLL-VFVGmltCHYTib0cFdcnMpJaVQjMgDpg9zD6Bt8s_ukMYzTv94PLWeqWHp80VhUUV7pfCwAg",
+          "notAfter": 4102444800000
+        },
+        "serverPolicyKey": "ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
+        "serverKeyring": {
+          "mcp-entry": "ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw",
+          "github-tools": "ed25519.MCowBQYDK2VwAyEA2cLgL1i2uBmypEWBIPWIC7hzFbubhFHijMwM_KOH-uA"
+        },
+        "serverKeyringSig": "2MNW3Rev6kGFONRtMmez9wrG39bn24L2593gzEohtJ8vZdLf6Iiw4-j8MAOOgtfmKBDJLlofn90ENDVaNT38Bg",
+        "serverKeyringNotAfter": 4102444800000,
+        "serverReplyCert": {
+          "policy": "ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
+          "svc": "mcp-entry",
+          "key": "mldsa44.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw",
+          "notAfter": 1798761600000,
+          "sig": "EhmFjX0rQZL57WnBhwXmFVwzmwoPjO76u8xsOl2bfggFp9Ghl7fUleQ8WU0M2BJb2t2jEICil-PxAlghM2lJDw"
+        },
+        "nonce": "TJQb7rNCTipnIfTXkeDaKg",
+        "sess": "vjAN5AKlcH3tAczUMFXbN-ysqg4TP0wAh4q_62zO7ms",
+        "status": "attested",
+        "disabled": [],
+        "extensions": [],
+        "sig": "z4fFL6CzEvXcdMSMVk2Hjyr0dhIEb31Vb7DTn19pvYoR9xCAQ9jCLA_FBCUGZlxQbzK3QWjhNBikcbhbbih7Ag"
+      },
+      "replyToken": "eyJkaXNhYmxlZCI6W10sImV4dGVuc2lvbnMiOltdLCJub25jZSI6IlRKUWI3ck5DVGlwbklmVFhrZURhS2ciLCJzZXJ2ZXJLZXlyaW5nIjp7ImdpdGh1Yi10b29scyI6ImVkMjU1MTkuTUNvd0JRWURLMlZ3QXlFQTJjTGdMMWkydUJteXBFV0JJUFdJQzdoekZidWJoRkhpak13TV9LT0gtdUEiLCJtY3AtZW50cnkiOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFIQnZnVGRfaGxCYWtZNURRLWpMZ1lzOHVyMVlJeEowQWRUd2JBTXBGSmx3In0sInNlcnZlcktleXJpbmdOb3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwic2VydmVyS2V5cmluZ1NpZyI6IjJNTlczUmV2NmtHRk9OUnRNbWV6OXdyRzM5Ym4yNEwyNTkzZ3pFb2h0Sjh2WmRMZjZJaXc0LWo4TUFPT2d0Zm1LQkRKTGxvZm45MEVORFZhTlQzOEJnIiwic2VydmVyUG9saWN5S2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBT2R5b3hMUVJObWxHYkZrUG5WNzZ6dmhLb1Q2ZFZtdEMzbzZaVUJSckItSSIsInNlcnZlclJlcGx5Q2VydCI6eyJrZXkiOiJtbGRzYTQ0Lk1Db3dCUVlESzJWd0F5RUFIQnZnVGRfaGxCYWtZNURRLWpMZ1lzOHVyMVlJeEowQWRUd2JBTXBGSmx3Iiwibm90QWZ0ZXIiOjE3OTg3NjE2MDAwMDAsInBvbGljeSI6ImVkMjU1MTkuTUNvd0JRWURLMlZ3QXlFQU9keW94TFFSTm1sR2JGa1BuVjc2enZoS29UNmRWbXRDM282WlVCUnJCLUkiLCJzaWciOiJFaG1GalgwclFaTDU3V25CaHdYbUZWd3ptd29Qak83NnU4eHNPbDJiZmdnRnA5R2hsN2ZVbGVROFdVME0yQkpiMnQyakVJQ2lsLVB4QWxnaE0ybEpEdyIsInN2YyI6Im1jcC1lbnRyeSJ9LCJzZXJ2ZXJSb290Ijp7Im5vdEFmdGVyIjo0MTAyNDQ0ODAwMDAwLCJyb290Ijoib25BS29yTzlMakN4U0poa1hzdmRUTWMtMFZ3YmpQTG94anpVQTJnYnNESSIsInJvb3RJZCI6InYzM2RjN2E3ZDVkZTQiLCJzaWciOiJiWEQyRENlTXdkOGxMTC1WRlZHbWx0Q0hZVGliMGNGZGNuTXBKYVZRak1nRHBnOXpENkJ0OHNfdWtNWXpUdjk0UExXZXFXSHA4MFZoVVVWN3BmQ3dBZyJ9LCJzZXNzIjoidmpBTjVBS2xjSDN0QWN6VU1GWGJOLXlzcWc0VFAwd0FoNHFfNjJ6TzdtcyIsInNpZyI6Ino0ZkZMNkN6RXZYY2RNU01WazJIanlyMGRoSUViMzFWYjdEVG4xOXB2WW9SOXhDQVE5akNMQV9GQkNVR1pseFFiekszUVdqaE5CaWtjYmhiYmloN0FnIiwic3RhdHVzIjoiYXR0ZXN0ZWQifQ",
+      "pin": "server-policy",
+      "serverEntry": "mcp-entry",
+      "now": 1767225600000,
+      "expected": "BAD_SIGNATURE"
+    },
+    {
+      "name": "a keyring holding the certificate's key bytes under another suite",
+      "request": {
+        "clientRoot": {
+          "rootId": "v128498df6662",
+          "root": "SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4",
+          "sig": "39UQJ1ndpFwn5fxlW4yZgC4xRN3oGoDeEwAkJfuOlumxjjkgKuc-F9106FTdeqKDv3_os4fwoGGku-f-uGmtCw",
+          "notAfter": 4102444800000
+        },
+        "clientPolicyKey": "ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c",
+        "clientKeyring": {
+          "session": "ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY",
+          "pi": "ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8"
+        },
+        "clientKeyringSig": "Wukg_fxa7JLlO6PCaRlPgnP0yUdtqjS4hQ080zG-dK8ZdEoiVEjfQhM8oCgLmG17gOF1ULDC2FLNk0_mztgPCg",
+        "clientKeyringNotAfter": 4102444800000,
+        "nonce": "DnRxEJ-B4WC-BSlSIgnvEQ"
+      },
+      "requestToken": "eyJjbGllbnRLZXlyaW5nIjp7InBpIjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBVWQwdkhLVWloR2VzZEpKTWZ2YmFoOHQwZzZiMXdodFVuUlJzbFlQcjFpOCIsInNlc3Npb24iOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFiMG01QkRubDNMem1lZG5VaHdNcFU5T2M1OGJlTi1TYWF0X2M1Q1RhbWNZIn0sImNsaWVudEtleXJpbmdOb3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwiY2xpZW50S2V5cmluZ1NpZyI6Ild1a2dfZnhhN0pMbE82UENhUmxQZ25QMHlVZHRxalM0aFEwODB6Ry1kSzhaZEVvaVZFamZRaE04b0NnTG1HMTdnT0YxVUxEQzJGTE5rMF9tenRnUENnIiwiY2xpZW50UG9saWN5S2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBZlFOWlRtUGpUOV9nM3ZldFFsMkJpTElRUmp4NTJTYXp5Um9YaDdWMjI3YyIsImNsaWVudFJvb3QiOnsibm90QWZ0ZXIiOjQxMDI0NDQ4MDAwMDAsInJvb3QiOiJTT1UzVVEzWWhObTNuOHh2THdWRE5WRV9PallVeWF4U2M5STBHTG9BRnI0Iiwicm9vdElkIjoidjEyODQ5OGRmNjY2MiIsInNpZyI6IjM5VVFKMW5kcEZ3bjVmeGxXNHlaZ0M0eFJOM29Hb0RlRXdBa0pmdU9sdW14amprZ0t1Yy1GOTEwNkZUZGVxS0R2M19vczRmd29HR2t1LWYtdUdtdEN3In0sIm5vbmNlIjoiRG5SeEVKLUI0V0MtQlNsU0lnbnZFUSJ9",
+      "reply": {
+        "serverRoot": {
+          "rootId": "v33dc7a7d5de4",
+          "root": "onAKorO9LjCxSJhkXsvdTMc-0VwbjPLoxjzUA2gbsDI",
+          "sig": "bXD2DCeMwd8lLL-VFVGmltCHYTib0cFdcnMpJaVQjMgDpg9zD6Bt8s_ukMYzTv94PLWeqWHp80VhUUV7pfCwAg",
+          "notAfter": 4102444800000
+        },
+        "serverPolicyKey": "ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
+        "serverKeyring": {
+          "mcp-entry": "mldsa44.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw",
+          "github-tools": "ed25519.MCowBQYDK2VwAyEA2cLgL1i2uBmypEWBIPWIC7hzFbubhFHijMwM_KOH-uA"
+        },
+        "serverKeyringSig": "rtvr4gst-UFu1_-6Fb__gfD33M4wlROlgnpqcIosxwTdke1SSxbwhmvypnn5rj-oE-ClzipQqE87m28tZ3kuCQ",
+        "serverKeyringNotAfter": 4102444800000,
+        "serverReplyCert": {
+          "policy": "ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
+          "svc": "mcp-entry",
+          "key": "ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw",
+          "notAfter": 1798761600000,
+          "sig": "rKVowrb0c8VNTq6zfMbzuq8YVYxyWX-WqT35_HBjmVbzpcr4K0o3-pq18Hgte9UQjDqLu-TfesjfZpeWhzpYBg"
+        },
+        "nonce": "TJQb7rNCTipnIfTXkeDaKg",
+        "sess": "vjAN5AKlcH3tAczUMFXbN-ysqg4TP0wAh4q_62zO7ms",
+        "status": "attested",
+        "disabled": [],
+        "extensions": [],
+        "sig": "y0b6QdyCw4DzqRzus14L-T4TD_pOPcXUlXO-Yjy8eF4PHzvvkmD9v_u1KjvtQbvIvFops0gvylmP7SQx3aERDA"
+      },
+      "replyToken": "eyJkaXNhYmxlZCI6W10sImV4dGVuc2lvbnMiOltdLCJub25jZSI6IlRKUWI3ck5DVGlwbklmVFhrZURhS2ciLCJzZXJ2ZXJLZXlyaW5nIjp7ImdpdGh1Yi10b29scyI6ImVkMjU1MTkuTUNvd0JRWURLMlZ3QXlFQTJjTGdMMWkydUJteXBFV0JJUFdJQzdoekZidWJoRkhpak13TV9LT0gtdUEiLCJtY3AtZW50cnkiOiJtbGRzYTQ0Lk1Db3dCUVlESzJWd0F5RUFIQnZnVGRfaGxCYWtZNURRLWpMZ1lzOHVyMVlJeEowQWRUd2JBTXBGSmx3In0sInNlcnZlcktleXJpbmdOb3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwic2VydmVyS2V5cmluZ1NpZyI6InJ0dnI0Z3N0LVVGdTFfLTZGYl9fZ2ZEMzNNNHdsUk9sZ25wcWNJb3N4d1Rka2UxU1N4YndobXZ5cG5uNXJqLW9FLUNsemlwUXFFODdtMjh0WjNrdUNRIiwic2VydmVyUG9saWN5S2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBT2R5b3hMUVJObWxHYkZrUG5WNzZ6dmhLb1Q2ZFZtdEMzbzZaVUJSckItSSIsInNlcnZlclJlcGx5Q2VydCI6eyJrZXkiOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFIQnZnVGRfaGxCYWtZNURRLWpMZ1lzOHVyMVlJeEowQWRUd2JBTXBGSmx3Iiwibm90QWZ0ZXIiOjE3OTg3NjE2MDAwMDAsInBvbGljeSI6ImVkMjU1MTkuTUNvd0JRWURLMlZ3QXlFQU9keW94TFFSTm1sR2JGa1BuVjc2enZoS29UNmRWbXRDM282WlVCUnJCLUkiLCJzaWciOiJyS1Zvd3JiMGM4Vk5UcTZ6Zk1ienVxOFlWWXh5V1gtV3FUMzVfSEJqbVZienBjcjRLMG8zLXBxMThIZ3RlOVVRakRxTHUtVGZlc2pmWnBlV2h6cFlCZyIsInN2YyI6Im1jcC1lbnRyeSJ9LCJzZXJ2ZXJSb290Ijp7Im5vdEFmdGVyIjo0MTAyNDQ0ODAwMDAwLCJyb290Ijoib25BS29yTzlMakN4U0poa1hzdmRUTWMtMFZ3YmpQTG94anpVQTJnYnNESSIsInJvb3RJZCI6InYzM2RjN2E3ZDVkZTQiLCJzaWciOiJiWEQyRENlTXdkOGxMTC1WRlZHbWx0Q0hZVGliMGNGZGNuTXBKYVZRak1nRHBnOXpENkJ0OHNfdWtNWXpUdjk0UExXZXFXSHA4MFZoVVVWN3BmQ3dBZyJ9LCJzZXNzIjoidmpBTjVBS2xjSDN0QWN6VU1GWGJOLXlzcWc0VFAwd0FoNHFfNjJ6TzdtcyIsInNpZyI6InkwYjZRZHlDdzREenFSenVzMTRMLVQ0VERfcE9QY1hVbFhPLVlqeThlRjRQSHp2dmttRDl2X3UxS2p2dFFidkl2Rm9wczBndnlsbVA3U1F4M2FFUkRBIiwic3RhdHVzIjoiYXR0ZXN0ZWQifQ",
+      "pin": "server-policy",
+      "serverEntry": "mcp-entry",
+      "now": 1767225600000,
+      "expected": "BAD_SIGNATURE"
+    },
+    {
       "name": "a certificate whose key is malformed",
       "request": {
         "clientRoot": {
@@ -30376,6 +30482,49 @@
       "serverPolicyKey": "server-policy",
       "pinned": [
         "client-policy-short"
+      ],
+      "now": 1767225600000,
+      "expected": "unsafe"
+    },
+    {
+      "name": "a pinned client policy key holding the request's key bytes under another suite",
+      "request": {
+        "clientRoot": {
+          "rootId": "v128498df6662",
+          "root": "SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4",
+          "sig": "39UQJ1ndpFwn5fxlW4yZgC4xRN3oGoDeEwAkJfuOlumxjjkgKuc-F9106FTdeqKDv3_os4fwoGGku-f-uGmtCw",
+          "notAfter": 4102444800000
+        },
+        "clientPolicyKey": "ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c",
+        "clientKeyring": {
+          "session": "ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY",
+          "pi": "ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8"
+        },
+        "clientKeyringSig": "Wukg_fxa7JLlO6PCaRlPgnP0yUdtqjS4hQ080zG-dK8ZdEoiVEjfQhM8oCgLmG17gOF1ULDC2FLNk0_mztgPCg",
+        "clientKeyringNotAfter": 4102444800000,
+        "nonce": "DnRxEJ-B4WC-BSlSIgnvEQ"
+      },
+      "requestToken": "eyJjbGllbnRLZXlyaW5nIjp7InBpIjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBVWQwdkhLVWloR2VzZEpKTWZ2YmFoOHQwZzZiMXdodFVuUlJzbFlQcjFpOCIsInNlc3Npb24iOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFiMG01QkRubDNMem1lZG5VaHdNcFU5T2M1OGJlTi1TYWF0X2M1Q1RhbWNZIn0sImNsaWVudEtleXJpbmdOb3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwiY2xpZW50S2V5cmluZ1NpZyI6Ild1a2dfZnhhN0pMbE82UENhUmxQZ25QMHlVZHRxalM0aFEwODB6Ry1kSzhaZEVvaVZFamZRaE04b0NnTG1HMTdnT0YxVUxEQzJGTE5rMF9tenRnUENnIiwiY2xpZW50UG9saWN5S2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBZlFOWlRtUGpUOV9nM3ZldFFsMkJpTElRUmp4NTJTYXp5Um9YaDdWMjI3YyIsImNsaWVudFJvb3QiOnsibm90QWZ0ZXIiOjQxMDI0NDQ4MDAwMDAsInJvb3QiOiJTT1UzVVEzWWhObTNuOHh2THdWRE5WRV9PallVeWF4U2M5STBHTG9BRnI0Iiwicm9vdElkIjoidjEyODQ5OGRmNjY2MiIsInNpZyI6IjM5VVFKMW5kcEZ3bjVmeGxXNHlaZ0M0eFJOM29Hb0RlRXdBa0pmdU9sdW14amprZ0t1Yy1GOTEwNkZUZGVxS0R2M19vczRmd29HR2t1LWYtdUdtdEN3In0sIm5vbmNlIjoiRG5SeEVKLUI0V0MtQlNsU0lnbnZFUSJ9",
+      "serverRoot": {
+        "rootId": "v33dc7a7d5de4",
+        "root": "onAKorO9LjCxSJhkXsvdTMc-0VwbjPLoxjzUA2gbsDI",
+        "sig": "bXD2DCeMwd8lLL-VFVGmltCHYTib0cFdcnMpJaVQjMgDpg9zD6Bt8s_ukMYzTv94PLWeqWHp80VhUUV7pfCwAg",
+        "notAfter": 4102444800000
+      },
+      "serverRootFile": "{\n  \"notAfter\": 4102444800000,\n  \"root\": \"onAKorO9LjCxSJhkXsvdTMc-0VwbjPLoxjzUA2gbsDI\",\n  \"rootId\": \"v33dc7a7d5de4\",\n  \"sig\": \"bXD2DCeMwd8lLL-VFVGmltCHYTib0cFdcnMpJaVQjMgDpg9zD6Bt8s_ukMYzTv94PLWeqWHp80VhUUV7pfCwAg\"\n}\n",
+      "serverKeyring": {
+        "policy": "ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
+        "services": {
+          "mcp-entry": "ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw",
+          "github-tools": "ed25519.MCowBQYDK2VwAyEA2cLgL1i2uBmypEWBIPWIC7hzFbubhFHijMwM_KOH-uA"
+        },
+        "sig": "2MNW3Rev6kGFONRtMmez9wrG39bn24L2593gzEohtJ8vZdLf6Iiw4-j8MAOOgtfmKBDJLlofn90ENDVaNT38Bg",
+        "notAfter": 4102444800000
+      },
+      "serverKeyringFile": "{\n  \"notAfter\": 4102444800000,\n  \"policy\": \"ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I\",\n  \"services\": {\n    \"github-tools\": \"ed25519.MCowBQYDK2VwAyEA2cLgL1i2uBmypEWBIPWIC7hzFbubhFHijMwM_KOH-uA\",\n    \"mcp-entry\": \"ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw\"\n  },\n  \"sig\": \"2MNW3Rev6kGFONRtMmez9wrG39bn24L2593gzEohtJ8vZdLf6Iiw4-j8MAOOgtfmKBDJLlofn90ENDVaNT38Bg\"\n}\n",
+      "serverPolicyKey": "server-policy",
+      "pinned": [
+        "client-policy-mldsa44"
       ],
       "now": 1767225600000,
       "expected": "unsafe"
