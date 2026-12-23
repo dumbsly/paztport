@@ -5,6 +5,7 @@ package org.paztport.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
@@ -107,6 +108,11 @@ class AttackControllerTest {
         for (int i = 0; i < chain.size(); i++) {
             assertEquals(chain.get(i).ext(), blocks.get(i).commit(), "block " + i + " is the one its stamp commits to");
         }
+        // Search holds no proof of a route to payment, so it sends none and its stamp commits to none: payment
+        // judges the route (PATH_NOT_ALLOWED), not the proof (PROOF_MISMATCH).
+        assertNull(sent.get().getFirst(PaztportHeaders.PROOF), "no proof is sent");
+        assertEquals("", chain.get(1).proof(), "and search's stamp commits to none");
+        assertEquals(Stamp.prevOf(chain.get(0).sig()), chain.get(1).prev());
     }
 
     // Two stolen stamps, each block holding an entry, so altering every block, or the last stolen one, is told apart

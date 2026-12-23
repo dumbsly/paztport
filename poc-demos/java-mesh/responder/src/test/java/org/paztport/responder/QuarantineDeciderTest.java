@@ -85,7 +85,7 @@ class QuarantineDeciderTest {
     void everyAttributableReasonCounts() {
         for (String reason : new String[] {"CHAIN_MISSING", "BAD_ORIGIN", "BAD_SIGNATURE", "BROKEN_LINK", "EXPIRED",
                 "RID_MISMATCH", "BINDING_MISMATCH", "REPLAY", "PATH_NOT_ALLOWED", "SESSION_UNKNOWN",
-                "CLIENT_PATH_NOT_ALLOWED", "EXTENSION_MISMATCH", "PEER_MISMATCH"}) {
+                "CLIENT_PATH_NOT_ALLOWED", "EXTENSION_MISMATCH", "PEER_MISMATCH", "PROOF_MISMATCH"}) {
             QuarantineDecider d = decider();
             d.observe(event(reason, "search", "s1"));
             d.observe(event(reason, "search", "s1"));

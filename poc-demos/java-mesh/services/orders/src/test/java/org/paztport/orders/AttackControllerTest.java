@@ -16,7 +16,9 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.paztport.core.crypto.Crypto;
 import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.influence.InfluenceClass;
 import org.paztport.core.influence.InfluenceEntry;
@@ -133,7 +135,8 @@ class AttackControllerTest {
         // where a stamp that did not would be refused for the proof (PROOF_MISMATCH) before the route is looked at.
         MerkleProof sentProof = MerkleProof.decode(sent.get().getFirst(PaztportHeaders.PROOF));
         assertEquals(policy.bundles().get("orders").proofFor("gateway/orders#createOrder/payment#pay"), sentProof);
-        assertEquals(MerkleProof.commit(sentProof), chain.get(1).proof());
+        assertEquals(Base64Url.encode(Crypto.sha256(Base64Url.decode(sent.get().getFirst(PaztportHeaders.PROOF)))),
+                chain.get(1).proof(), "the hash of the very bytes the header carries");
         assertEquals("payment#pay", chain.get(1).rcv());
         assertEquals(Stamp.prevOf(chain.get(0).sig()), chain.get(1).prev());
         for (int i = 0; i < chain.size(); i++) {
