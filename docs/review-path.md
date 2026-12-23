@@ -200,7 +200,7 @@ offline, so this sitting comes after those two.
 
 ## The HTTP binding in Go
 
-Version 4 over HTTP at a service, in the Go module: the headers and binding in
+Version 5 over HTTP at a service, in the Go module: the headers and binding in
 `wire`, the receiver, caller and partner in `paztporthttp`, and the egress in
 `boundary`. The handshake over HTTP and between organisations is in the sessions
 sitting's spec row.
@@ -216,7 +216,7 @@ sitting's spec row.
 | [wire/headers.go](../poc-sdks/go/paztporthttp/wire/headers.go) | The header names, and how a value is read. | 68 |
 | [wire/token.go](../poc-sdks/go/paztporthttp/wire/token.go) | The tokens the headers carry. | 65 |
 | [wire/noncekey.go](../poc-sdks/go/paztporthttp/wire/noncekey.go) | The request's and the response's nonce keys. | 49 |
-| [wire/response.go](../poc-sdks/go/paztporthttp/wire/response.go) | The caller's check of a response. | 182 |
+| [wire/response.go](../poc-sdks/go/paztporthttp/wire/response.go) | The caller's check of a response, which holds its own request stamp to the proof it sent (check 8b). | 184 |
 | [doc.go](../poc-sdks/go/paztporthttp/doc.go) | The package's overview. | 79 |
 | [inbound.go](../poc-sdks/go/paztporthttp/inbound.go) | A request as it arrived. | 109 |
 | [mode.go](../poc-sdks/go/paztporthttp/mode.go) | The modes, and the two ways of having none. | 73 |
@@ -227,12 +227,12 @@ sitting's spec row.
 | [forward.go](../poc-sdks/go/paztporthttp/forward.go) | What a request carries on to its handler's calls. | 17 |
 | [peer.go](../poc-sdks/go/paztporthttp/peer.go) | The peer read from a client certificate. | 64 |
 | [subject.go](../poc-sdks/go/paztporthttp/subject.go) | The DER walk that reads a certificate's subject and issuer. | 252 |
-| [caller.go](../poc-sdks/go/paztporthttp/caller.go) | Stamping a call, naming the receiver by configuration, and checking its response. | 400 |
+| [caller.go](../poc-sdks/go/paztporthttp/caller.go) | Stamping a call, whose stamp commits to the proof sent, naming the receiver by configuration, and checking its response. | 402 |
 | [trusted.go](../poc-sdks/go/paztporthttp/trusted.go) | A guarded public write and a trusted record at a receiver and a partner. | 95 |
-| [sessions.go](../poc-sdks/go/paztporthttp/sessions.go) | A partner's sessions: how many one peer holds, and when an idle one expires. | 225 |
-| [handshake.go](../poc-sdks/go/paztporthttp/handshake.go) | The handshake endpoint. | 121 |
+| [sessions.go](../poc-sdks/go/paztporthttp/sessions.go) | A partner's sessions: which pinned client keys it refuses or keeps, how many sessions one peer holds, and when an idle one expires. | 276 |
+| [handshake.go](../poc-sdks/go/paztporthttp/handshake.go) | The handshake endpoint. | 124 |
 | [partner.go](../poc-sdks/go/paztporthttp/partner.go) | A partner's decision on each call, in the session it names. | 112 |
 | [unsafe.go](../poc-sdks/go/paztporthttp/unsafe.go) | The endpoints an unsafe session refuses. | 29 |
 | [boundary/doc.go](../poc-sdks/go/paztporthttp/boundary/doc.go) | The egress's steps, in order. | 58 |
-| [boundary/egress.go](../poc-sdks/go/paztporthttp/boundary/egress.go) | The egress: the session, the boundary stamp and blinded influence. | 675 |
-| **Total** | | 3,621 |
+| [boundary/egress.go](../poc-sdks/go/paztporthttp/boundary/egress.go) | The egress: the pins it refuses, the session, the boundary stamp, which commits to the proof sent, and blinded influence. | 685 |
+| **Total** | | 3,689 |

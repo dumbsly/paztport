@@ -4,15 +4,18 @@ One Go module, `github.com/dumbsly/paztport/poc-sdks/go`, for Go 1.27 or newer.
 It depends on nothing beyond Go's standard library: it reads and writes JSON with
 its own strict reader and writer, and every cryptographic primitive is Go's.
 
-It implements protocol version 4 as the [spec](../spec/README.md) defines it,
-all but the MCP profile: stamps, chains and extension blocks, policy material,
-the live and offline verifiers, influence as an extension and the owner-aware
-rule, sessions, responder events, and version 4 over HTTP in `paztporthttp`, its
-receiver, caller, partner and egress. It replays `spec/vectors/v4.json` but for
+It implements protocol version 5 as the [spec](../spec/README.md) defines it,
+all but the MCP profile: signature keys and their suites, stamps, chains and
+extension blocks, policy material, the live and offline verifiers, influence as
+an extension and the owner-aware rule, sessions, responder events, and version 5
+over HTTP in `paztporthttp`, its receiver, caller, partner and egress. It builds
+one signature suite, `ed25519`. It replays `spec/vectors/v5.json` but for
 the [MCP profile](../spec/README.md#the-mcp-profile)'s sections,
 `influence.response`, and the `influence.request` cases whose `served` is not
-empty; `json.json` but for `jcs` and its MCP bindings; and `http-v4.json`,
-`events.json` and `ed25519.json` in full. The SDK leaves out:
+empty; `json.json` but for `jcs` and its MCP bindings; and `http-v5.json`,
+`events.json`, `intent.json` and `ed25519.json` in full, but for
+`http-v5.json`'s `operations.receive`, since the receiver does not confirm
+operations. The SDK leaves out:
 
 - **The MCP profile**, local steps included.
 - **Any integration.** It sends nothing, logs nothing, publishes no events and
@@ -51,16 +54,26 @@ replace github.com/dumbsly/paztport/poc-sdks/go => ../path/to/poc-sdks/go
 
 ## Packages
 
-- `keys`: Ed25519 keys as the spec encodes them, key files and pins.
+- `keys`: signature keys as key text, `<suite>.<base64url>` (`Public`, `Private`,
+  `IsKeyText`, `ParsePublic`, `ParsePrivate`, `Generate`), key files and pins, and
+  `Sign` and `Verify`, which take a message's domain prefix and body and are the
+  only code that builds signed bytes (`SignedBytes`: the prefix, the suite's name,
+  a line feed, the body) or reaches Ed25519. A malformed key text is an error. A
+  key text in a suite the SDK does not implement, or whose `ed25519` bytes are
+  not a key, reads as a key that is not `Usable` and verifies nothing. Keys
+  compare as text, with `==`, and print as their suite alone.
 - `policy`: the signed keyring, signed root and reply certificate, routes, the
   salted Merkle tree and proof bundles, and their files; and operation tables
   (`OperationTable`, read with `ReadOperationTable` or `LoadOperationTable`),
   which map a request to its operation with `Match` and to a keyed operation's
   key value with `KeyValue`.
-- `stamp`: version 4 stamps and chains, the extension blocks that travel beside a
+- `stamp`: version 5 stamps and chains, the extension blocks that travel beside a
   chain (`Block`, `Blocks`, `EmptyBlock`: an item is its JCS text, and a stamp's `ext`
-  commits to its block), the prompt and response bindings, and the `Stamper` that
-  starts, extends and answers chains and stamps the boundary call.
+  commits to its block), the link between stamps (`PrevOf`: a stamp's `prev` is a
+  hash of the `sig` before it), the prompt and response bindings, and the `Stamper`
+  that starts, extends and answers chains and stamps the boundary call. Each stamp
+  the `Stamper` writes commits, in `proof`, to the route proof it hands back to be
+  sent, and holds `""` where it hands back none, as every response stamp does.
 - `influence`: the first extension, a set of functions over what the verifier hands
   on, which no core package imports: entries and content labels (`ParseEntry`,
   `ParseLabel`), the request and response blocks, `ReadRequest` and `Decide`, the
@@ -78,20 +91,22 @@ replace github.com/dumbsly/paztport/poc-sdks/go => ../path/to/poc-sdks/go
   does not pass a session's hand-over to `ReadRequest` or `Require`, which would read an
   item in the boundary block as the origin's facts.
 - `verify`: the live verifier, its checks 0 to 12 in the spec's order, with the
-  extension checks 9a to 9c and the peer before the nonce; `Extensions`, which says
+  proof commitment (check 8b, `PROOF_MISMATCH`) before the extension checks 9a to
+  9c, and the peer before the nonce; `Extensions`, which says
   what a verifier acts on and allows (the zero value acts on nothing); the `HandOver`
   of verified, or unverified, items per stamp; `ServedUnverified` for a request served
   without verifying; `NonceKey`; and the nonce cache, with `NonceTTLFor`, how long
   it must remember a key for a verifier's call and run windows.
 - `session`: the handshake's request and reply, the reply's `extensions`, the
   server's status and the client's check of a reply (`ExtensionRequired`), the
-  client's `Requirement` and `CallsAfter`, and the session id.
+  client's `Requirement` and `CallsAfter`, and the session id, which takes a hash
+  of each root signature, so a root signature of any length has one.
 - `offline`: a record set verified again later, its recorded calls (`Call` takes
   an `ItemCheck` for the extension's items) and the recorded handshakes that opened
   their sessions, whose `CallConfig` gives the settings a call is checked under.
 - `event`: responder events, their signed envelope, and the `Responder`'s checks.
 - `reason`: the reason codes.
-- `paztporthttp`: version 4 over HTTP at a service, with the `Receiver`, the
+- `paztporthttp`: version 5 over HTTP at a service, with the `Receiver`, the
   `Caller`, peers from client certificates, and a partner's `Sessions` and
   handshake endpoint.
 - `paztporthttp/wire`: the headers, the request binding, the result hash, the
@@ -124,9 +139,27 @@ The packages decide; the code that embeds them carries out what they decide:
   field must be the zero value or equal to them, or `Accept` or `Stamp` panics.
   A partner has no verifier of its own, so each attested session's verifier is
   built with `SessionsConfig.Extensions`.
+- **Loads its keys and pins, and logs a pin it cannot use.** `keys.LoadPrivate`
+  and `keys.LoadPin` refuse a file whose value is not a key text, naming the file
+  and never quoting it: a file written for an earlier wire version, whose key
+  names no suite, is one, and the keys are made again. A service's own private
+  key in a suite the SDK does not implement is an error. `boundary.New` refuses a
+  partner policy key it cannot use. `paztporthttp.NewSessions` refuses a pinned
+  client policy key that is not a key text, or is in `ed25519` with bytes that are
+  not a public key (a private key's text among them), and keeps one in a suite the
+  SDK does not implement: nothing verifies under it, so that client's sessions
+  open unsafe. The package logs nothing, so the embedder asks
+  `Sessions.UnusablePinned()` once at start-up and logs a warning for each place
+  it returns, never the key text.
+- **Sends the proof it was given, or none.** `Caller.Stamp` and the egress return
+  the `X-Path-Proof` header beside a stamp that commits to it. The adapter sends
+  exactly that header, and no proof where there is none: a request whose proof is
+  dropped or changed on the way is refused `403 {"reason":"PROOF_MISMATCH"}` and
+  spends no nonce key.
 - **Sends the receiver's refusals.** `Receiver.Accept` returns an `Accepted`
   whose `Refusal`, when there is one, is sent in place of the handler's answer:
-  `403` with the code where verification refuses under `enforce`;
+  `403` with the code where verification refuses under `enforce`, `PROOF_MISMATCH`
+  among them;
   `400 {"reason":"EXTENSION_MISMATCH"}` where a service other than an origin
   would serve a request it did not verify (under `audit` after a failure or
   with a nonce cache that cannot answer, with Paztport off, with no mode or no
