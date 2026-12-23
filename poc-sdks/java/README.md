@@ -3,19 +3,21 @@
 A Maven build (`paztport-sdk-parent`, JDK 25 or newer; the Spring starter needs
 Spring Boot 4.1) of three libraries, two one-shot tools and a benchmark. Its
 cryptography goes through the JDK's standard cryptography API, with no library of
-its own. For Ed25519 alone it names the JDK's own provider, SunEC, because providers
+its own. A signature is made and checked by the suite its key names
+([spec](../spec/wire.md#suites)); the one suite built is `ed25519`. For Ed25519 alone
+the SDK names the JDK's own provider, SunEC, because providers
 differ on which signatures verify and every SDK must answer the same; a provider an
 application installs first is used for the other primitives, whose results do not
 depend on the provider. `keygen` uses Bouncy Castle only to build its X.509
 certificates, which the JDK signs.
 
-`paztport-core` implements protocol version 4 as the [spec](../spec/README.md) defines it, with no transport. It
-replays `spec/vectors/v4.json` but the sections that belong to the
+`paztport-core` implements protocol version 5 as the [spec](../spec/README.md) defines it, with no transport. It
+replays `spec/vectors/v5.json` but the sections that belong to the
 [MCP profile](../spec/README.md#the-mcp-profile) (`recordedLocalStep`, `responseAttestation`, `sessionParams`,
 `sessionResult`, `bindMcpCall` and `bindResult`), `influence.response`, and the `influence.request` cases whose
 `served` is not empty, which record the extension over MCP; `json.json` but its `jcs` section and the MCP profile's
 `bindings` (`toolsCall`, `result` and `localTool`); and `events.json` and `ed25519.json` in full.
-`paztport-http` speaks version 4 over HTTP and replays `spec/vectors/http-v4.json`, every section, and the `http`
+`paztport-http` speaks version 5 over HTTP and replays `spec/vectors/http-v5.json`, every section, and the `http`
 cases of `json.json`'s `bindings`. `paztport-spring` is the Spring Boot starter over `paztport-http`.
 
 ```bash
@@ -32,13 +34,20 @@ The protocol, with no transport. It never touches TLS or HTTP: a transport hands
 the verifier the binding of what was received, the receiver's name and, when it
 has one, the authenticated peer.
 
-- **Stamps and chains.** `Stamp` is a version 4 stamp: `Stamp.VERSION`, the one place
-  the number is written, and a signature over the JCS bytes of its other ten members,
-  which escape every string, so no field needs a rule against a delimiter. It refuses
+- **Stamps and chains.** `Stamp` is a version 5 stamp: `Stamp.VERSION`, the one place
+  the number is written, and a signature, by the suite of the signer's key, over the
+  stamp's domain prefix, the suite's name and the JCS bytes of its other eleven members,
+  which escape every string, so no field needs a rule against a delimiter. Its `proof`
+  commits to the route proof its signer sends with it (`MerkleProof.commit`, `""` for
+  none), and its `prev` is `""` at the origin and otherwise `Stamp.prevOf` of the
+  `sig` before it, a hash, so a chain holds each signature once whatever its length.
+  It refuses
   a lone surrogate or a noncharacter, and a `ts` outside [0, 2^53 − 1], and signs
   neither. `Chains` reads a chain off the wire strictly, from its bytes, as check 1
   of the live order, and never throws; a `ts` is a protocol integer, so `1.0` is
-  refused, and a stamp whose `v` is not 4 is `CHAIN_MISSING`. `Stamper` signs only for
+  refused, and a stamp whose `v` is not 5, one of versions 1 to 4 included, or that
+  has no `proof`, is `CHAIN_MISSING`. No length is checked at reading: a `sig`'s is
+  its suite's to judge, and `proof` and `prev` are compared as text. `Stamper` signs only for
   a service name and a receiver that are route nodes, since a policy can hold nothing
   else, and takes the `Block` the stamp commits to; `Stamp` itself does not check, so a
   verifier reaches its own reason codes.
@@ -58,12 +67,22 @@ has one, the authenticated peer.
   and the new together. `Verifier.verify` runs the live order: first its own policy's
   window (`POLICY_EXPIRED`, naming no one, once its clock passes `policyNotAfter`, the
   earlier of the latest keyring and the latest root `notAfter`), then checks 1 to 8,
+  the proof commitment (8b: the stamp whose `rcv` ends the route, the last for a call
+  and the one before it for a response, commits to the proof received, or holds `""`
+  when none was; `PROOF_MISMATCH`),
   the blocks (9a: they read, one per stamp, each matching its stamp's `ext`; 9b: every
   name is in the verifier's allowed list, when it has one; 9c: every name the last
   block requires is one the service acts on), the peer (10), the nonce (11) and the
   route (12), using only the keyrings and roots current at its clock: a stamp
   verifies under any key they give its service by its own name, and a proof against a
-  current root with its `rootId`. The verifiers take the blocks as the JSON text
+  current root with its `rootId`. A key the SDK cannot use, one in a suite it does not
+  implement or whose bytes are not a key, is still its service's key and verifies
+  nothing, so a service with no other key is `BAD_SIGNATURE`. A request whose proof
+  was dropped or altered on the way fails check 8b before the peer and the nonce, so
+  it spends no key. With a peer every result of checks 1 to 12 names the peer;
+  without one, `OK` and a call's `PATH_NOT_ALLOWED` name the last stamp, whose signer
+  committed to the proof received, and a response's `PATH_NOT_ALLOWED` and every
+  `PROOF_MISMATCH` name no one. The verifiers take the blocks as the JSON text
   received (`VerifyInput.blocks`); null is none received, which is one empty block per
   stamp, and text that reads as JSON `null` is not an array of blocks. On `OK` the
   result's `HandOver` holds, for each name the service acts on, one entry per stamp
@@ -76,8 +95,8 @@ has one, the authenticated peer.
   service pins its own one of each, and a partner session its client's.
   `NonceKeys.of` writes a chain's replay key as the JCS text of an array of strings,
   so no part needs a rule against a delimiter.
-  `OfflineVerifier` re-checks a recorded chain by checks 0 to 9b, 11 and 12, never
-  9c, and hands over a verified hand-over on `OK`. Given `Signers` in its
+  `OfflineVerifier` re-checks a recorded chain by checks 0 to 9b, 8b among them, 11
+  and 12, never 9c, and hands over a verified hand-over on `OK`. Given `Signers` in its
   `OfflineConfig`, it also checks a chain that never leaves one process, such as a
   client's local step: the origin must report the expected instance (`BAD_ORIGIN`),
   and each stamp must be by the expected service and instance (`BAD_SIGNATURE`); the
@@ -102,19 +121,29 @@ has one, the authenticated peer.
   `RecordedSession.callConfig` builds the `OfflineConfig` a call recorded in the
   session is checked with: the client's keyring and root from the recorded request,
   with no window of their own, since the session's limits judge them, and the
-  reply's session id. `RecordSet` holds a record set's spent nonce keys and a
+  reply's session id. A key there that the SDK cannot use is kept and verifies
+  nothing; a request holding a malformed key does not read, so its session is not
+  attested and gives no config. `RecordSet` holds a record set's spent nonce keys and a
   response cache that never forgets, and `RecordSet.callInSession` limits a recorded
   call to its session (`OUTSIDE_SESSION`).
 - **Stamping.** `Stamper` stamps a hop's outbound call, starting a chain only at
   an origin, and stamps a response as one more stamp on the request chain, back to
-  the caller; each commits to the `Block` it is given.
+  the caller; each commits to the `Block` it is given. A call's stamp and a boundary
+  stamp also commit to the proof the bundle holds for the route, which
+  `Stamper.Stamped` returns and the transport sends unchanged; a response stamp, which
+  sends no proof, holds `""`.
 - **Bindings.** `Bindings` (the prompt and response bindings, which refuse a lone
   surrogate).
 - **Sessions.** `Sessions`: the handshake as messages, with no transport. A
   `SessionReply` lists the `extensions` the server acts on, sorted, each once. `status`
   and `checkReply` judge both sides' roots and keyrings at the handshake: past
   `notAfter` makes the session unsafe, or the reply `BAD_SIGNATURE`, and a partner
-  whose own material has expired opens every session unsafe. `checkReply` also takes
+  whose own material has expired opens every session unsafe. The session id takes
+  the hash of each root signature, so it exists for a signature of any length:
+  `opensSession` refuses only a nonce that is not 16 bytes and a client root `sig`
+  that is not canonical base64url, and a root signature of the wrong length is one
+  that does not verify, which opens the session unsafe. A pinned key the SDK cannot
+  use verifies nothing, on either side. `checkReply` also takes
   the client's `Requirement` (`Requirement.NONE` for none) and, once an attested reply
   passes steps 1 to 4, gives `EXTENSION_REQUIRED` if it does not list every name
   required; `Requirement.callsAfter` says what the client may do after each outcome,
@@ -138,14 +167,28 @@ has one, the authenticated peer.
   so text that is not JSON is a typed rejection at the check that reads it. `Jcs`
   canonicalises JSON text. The `org.paztport.core.encoding` package states the rule.
 - **Encodings and keys.** `Base64Url` (the canonical encoding only, as the spec's
-  encodings require), `Jcs`, `KeyringFile` (the signed `keyring.json`), `ReplyCert`
+  encodings require), `Jcs`, and the two key types. A key is its key text, its suite's
+  name, `.` and the base64url of the key (`ed25519.MCowBQYDK2VwAyEA…`), wherever it
+  is written: in a keyring, a pin, a certificate, the handshake and a key file.
+  `VerifyKey.parse` checks the text's grammar alone, so a key in a suite the SDK does
+  not implement reads, is kept, and verifies nothing (`usable()` is false);
+  `SigningKey.parse` refuses a private key the SDK cannot use, since a process's own
+  key it cannot sign with is an error at startup. They sign and verify over
+  `Crypto.signedBytes`, the one place a domain prefix, the suite's name and a
+  message's body meet, and no message of theirs quotes a key. Keys are compared as
+  text. `KeyringFile` (the signed `keyring.json`), `ReplyCert`
   (`reply-cert.json`), `KeyFiles`, `SignedRoot`, the Merkle tree, `PolicyBuilder`,
   `PolicyOwner` (the checks before the policy owner signs), `Routes`, and
   `EventVerifier` for events sent to a responder, which takes one or more keyrings
   and accepts a signer any of them has a key for, with `AttestationEvent`, the
-  verdict before it is signed. A service's own files are read by
+  verdict before it is signed; a signer whose only keys cannot be used is
+  `BAD_SIGNATURE`, not `UNKNOWN_SIGNER`. A service's own files are read by
   `KeyringFile.load`, `SignedRoot.load`, `ProofBundle.load`, `KeyFiles.loadPolicyPin`
-  and `BoundaryInfluence.loadKey`, and `OwnMaterial.check` and `expiringSoon` say
+  and `BoundaryInfluence.loadKey`. A keyring, pin, certificate or key file that holds
+  a malformed key text is refused, and `KeyFiles` names the file: one written for an
+  earlier wire version, whose keys name no suite, is such a file, and the refusal says
+  to make new keys. `ProofBundle.load` holds each proof to the proof checks that need
+  no root, where a proof received with a request reads on the first alone, and `OwnMaterial.check` and `expiringSoon` say
   what it may start with and when to warn that it is ending.
 
 ### The extension `influence`
@@ -185,7 +228,7 @@ names it, so the verifier carries influence's items without reading them.
   only labels under it, one entry per label; else exactly one `local-untrusted`
   entry, also for a result no check ran on (`reason` null). Each entry has the given
   `src` and `h` the result hash. It reads the response stamp's own entry of the
-  hand-over, not every block of the chain, which is the MCP rule that `v4.json`'s
+  hand-over, not every block of the chain, which is the MCP rule that `v5.json`'s
   `influence.response` records and Java does not replay.
 - **Blocks.** `Influence.block(entries, requires)` builds a request's block that names
   `influence` with the entries a hop adds, as written; an empty list names it with
@@ -195,7 +238,7 @@ names it, so the verifier carries influence's items without reading them.
   hands a partner to one blinded entry per class and owner, and `opens` checks one
   against its opening.
 
-`v4.json`'s member `influence` pins these functions: its replay calls
+`v5.json`'s member `influence` pins these functions: its replay calls
 `InfluenceEntry.parse` (`entries`), `ContentLabel.parse` (`labels`),
 `InfluenceRule` (`rule`), `Influence.decide` (the `request` cases whose `served` is
 empty) and `Influence.recordedCallReason` (`recordedCall`). `influence.response` and
@@ -292,8 +335,8 @@ bytes it parsed, since another reader of those bytes may read another value from
 
 ## paztport-http
 
-Version 4 over HTTP, with no web framework. `VectorsHttpV4Test` replays `spec/vectors/http-v4.json`, every section,
-which `VectorsHttpV4Export` writes, and `RequestBindingTest` the `http` cases of `json.json`'s `bindings`.
+Version 5 over HTTP, with no web framework. `VectorsHttpV5Test` replays `spec/vectors/http-v5.json`, every section,
+which `VectorsHttpV5Export` writes, and `RequestBindingTest` the `http` cases of `json.json`'s `bindings`.
 `PaztportHeaders` names the five headers: `CHAIN` (`X-Path-Chain`), `PROOF` (`X-Path-Proof`), `EXTENSIONS`
 (`X-Path-Extensions`, a request's blocks, one per stamp), the response's `RESPONSE` (`X-Path-Response`, its stamp
 and its own block), and `SESSION` (`X-Path-Session`), which names the session a call is in. `isPaztport` says
@@ -1305,7 +1348,9 @@ Every partner reply becomes one `local-untrusted` entry, and the request's own
 response is labelled `local-untrusted`, so a handler that relays the reply passes it
 on as untrusted. A path that would change the host or not be sent as given is refused
 before any I/O. `BoundaryClient`'s builder refuses a root or keyring that does not
-verify under the service's own policy key.
+verify under the service's own policy key, and a policy key, its own or the
+partner's pinned one, that it cannot use: one that is not a key text, is in a
+signature suite the SDK does not implement, or holds bytes that are not a key.
 
 ### Partner mode
 
@@ -1327,7 +1372,8 @@ service's own key, which signs its session replies, plus:
 
 The policy private key is not configured anywhere: a reply carries the policy
 key's signature over the keyring and the certificate, and is signed with the
-entry service's key. Startup fails, naming the property, unless the keyring
+entry service's key. Startup fails, naming the property, unless the pin is a key
+the SDK can use, the keyring
 verifies under the pin and holds `paztport.service-name`, that entry is the key at
 `paztport.key-path`, and the certificate verifies under the pin, names that service
 and that key, and has not expired. Clients refuse a reply once its certificate has
@@ -1510,9 +1556,13 @@ Boot's standard property switches an observation off by name:
 
 One-shot job, `keygen <outDir> <service>... [--tls-only name...] --org <name>`:
 
-- a per-service Ed25519 stamp key (`<svc>.key`) and a policy key (`policy.key`);
+- a per-service stamp key (`<svc>.key`) and a policy key (`policy.key`), each a
+  fresh key in the suite `ed25519`, written as its key text (`ed25519.` then the
+  base64url of the PKCS#8 encoding);
 - `keyring.json`, signed by the policy key, valid for `PAZTPORT_POLICY_DAYS` days
-  (default 7), and `policy.pub`, the pin;
+  (default 7), and `policy.pub`, the pin, each public key written as its key text.
+  Key files, pins and keyrings of an earlier wire version name no suite and are
+  refused by every reader, so run keygen again for new ones;
 - one CA per run, named by `--org`, whose key is written alone to
   `ca/ca.key`, outside `tls/`, so it sits apart from the certificates and keys that
   services mount (each service mounts only its own files, one by one);
@@ -1521,7 +1571,8 @@ One-shot job, `keygen <outDir> <service>... [--tls-only name...] --org <name>`:
   but no stamp key, so they never enter the keyring. Certificates are ECDSA P-384,
   signed with SHA-384, with `CN` and a DNS `SAN` of the name, subject and authority key identifiers, and
   are valid as both server and client;
-- `boundary.key`, the egress's boundary key (32 random bytes as base64url), written
+- `boundary.key`, the egress's boundary key (32 random bytes as bare base64url: it
+  keys a MAC, not a signature, so it names no suite), written
   only when it does not exist: every other key is new on each run, but a new
   boundary key would make the influence entries sent under the old one unopenable.
   An existing one that is not 32 bytes is refused, naming the file, and nothing is
@@ -1622,8 +1673,9 @@ hop pays for, the timed rows of the mesh demo's
 proof walk (`MerkleProof.verify`), the request binding of the `POST /pay` that
 `orders` sends (`RequestBinding.compute`: method and target checked as well-formed,
 joined with the body by newlines, hashed with SHA-256 and base64url encoded), and
-Ed25519 signing and verifying of one stamp's signed bytes (`Crypto.sign`,
-`Crypto.verify`). The inputs are built as the mesh builds them at `payment`: a
+Ed25519 signing and verifying of one stamp's signed bytes through the key types
+(`SigningKey.sign`, `VerifyKey.verify`), which put the signed bytes together and,
+to verify, apply the strict rule before the JDK's check. The inputs are built as the mesh builds them at `payment`: a
 keyring the policy key signs, a root over the mesh's routes at the policy tool's
 default depth, and the two-stamp chain `gateway` and `orders` sign, with its proof.
 The setup checks that the keyring, the root, the proof and the signature all verify,

@@ -614,7 +614,7 @@ Rules:
 
 `v5.json` pins the prompt, `tools/call`, result and response bindings in `bindPrompt`, `bindMcpCall`, `bindResult`
 and `bindResponse`, and the local-tool binding through `recordedLocalStep`, whose check computes it from each step's
-tool, input and decision. `http-v4.json` pins the HTTP binding with and without a query in `requestBinding`, and the
+tool, input and decision. `http-v5.json` pins the HTTP binding with and without a query in `requestBinding`, and the
 HTTP result hash in `resultHash`. `json.json` pins the refusals in `bindings`: a lone surrogate in one string a
 binding hashes, for each binding but the HTTP result, which hashes no string it is given.
 
@@ -686,7 +686,7 @@ Why: setting only the headers it stamped would leave the rest as the client sent
 signed: the client's own `X-Path-Proof` on a route this origin holds no proof for, its `X-Path-Extensions`
 holding claims no stamp of the chain made, and its `X-Path-Session` on every call. A response's `X-Path-Response`
 names the services that answered and carries what they attached, which the client has no need to know. The rule
-names a prefix, not a list, so a header added later is covered. `http-v4.json` pins it in `headerNames`.
+names a prefix, not a list, so a header added later is covered. `http-v5.json` pins it in `headerNames`.
 
 A refusal carries no Paztport header. Its body is `{"reason":"<code>"}` and nothing else, so it never names the
 suspect to the caller ([verification.md](verification.md#modes-and-refusals)).
@@ -719,7 +719,7 @@ a service attests only a chain that verified there, and an origin never attests
 | `sig` | The answering service's signature over the stamp's [signed bytes](#fields-and-signed-bytes), as for any stamp. |
 
 [verification.md](verification.md#http-requests-and-responses) says how each side checks these. The Java and Go SDKs
-speak version 5 over HTTP, and `http-v4.json` pins it ([conformance](README.md#conformance)).
+speak version 5 over HTTP, and `http-v5.json` pins it ([conformance](README.md#conformance)).
 
 ## The Merkle tree
 

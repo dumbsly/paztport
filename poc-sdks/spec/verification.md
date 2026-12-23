@@ -379,7 +379,7 @@ blocks a request brings, and has nothing to drop. Nor does the rule reach a call
 or an MCP server: the server reads neither the call's chain nor its blocks and believes nothing from it
 ([sessions.md](sessions.md#over-http)), so nothing is forwarded or handed on, and there is nothing to match.
 
-`http-v4.json` pins the rule. In enforce mode, `rules.requests` pins blocks that do not decode, and none where the
+`http-v5.json` pins the rule. In enforce mode, `rules.requests` pins blocks that do not decode, and none where the
 stamps commit to blocks, each `403` `EXTENSION_MISMATCH`. `rules.servedUnverified` pins every other service about to
 serve. Each of these is `400 {"reason":"EXTENSION_MISMATCH"}`: in audit mode after a failure, a block altered, no blocks
 where an `ext` is not `""`, blocks that do not decode and blocks that are JSON `null`; where the chain did not read,

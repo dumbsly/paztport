@@ -94,7 +94,7 @@ an `owner` or both, and an empty `cid`, which read; and a string, an array, `nul
 `cls`, no `h`, a number as `src`, `h` or `cid`, an empty and a `null` `owner`, and a label, which do not. It pins the
 offline reading in `influence.recordedCall`: a record set whose calls hold an item that does not read, within their
 session's limits and past them, both `INFLUENCE_MISMATCH`, beside a call that reads at each, `OK` within them and
-`OUTSIDE_SESSION` past them. `http-v4.json` pins the refusal over HTTP in `rules.influenceItems`. An item that is not
+`OUTSIDE_SESSION` past them. `http-v5.json` pins the refusal over HTTP in `rules.influenceItems`. An item that is not
 an entry is `400 {"reason":"INFLUENCE_MISMATCH"}` in enforce mode on a chain that verifies, in audit mode on a chain
 that verifies otherwise and on one that fails with its blocks matching, at a service that verifies only to attest, at
 one with no verifier and at a hop that is off; so, in audit mode, are an item that is an array of entries and an entry
@@ -199,7 +199,7 @@ no label, which adds nothing; and, adding one `local-untrusted` entry each, one 
 a label in one block or in another, a silent one, one refused at check 9c, one whose signature fails, and a result
 no check ran on, as in an unsafe session.
 
-`http-v4.json` pins the response's block over HTTP in `responses`: a block naming `influence` with a label, which
+`http-v5.json` pins the response's block over HTTP in `responses`: a block naming `influence` with a label, which
 verifies, and the same block altered, `EXTENSION_MISMATCH`; and a last block requiring `influence`,
 `EXTENSION_REQUIRED` at a caller that does not act on it and `OK` at one that does. It pins what a response adds over
 HTTP in `rules.callerInfluence`, with `src` `http:payment` and `h` the result hash: a response that verifies with two
@@ -280,7 +280,7 @@ steered it. A request that fails the rule MAY still be served, but the record MU
 | yes | yes | not written |
 | yes | no (no entries, or only `private` and `public` ones, with any owners) | may be written |
 
-`http-v4.json`'s `rules` pins this rule in `trustedRecord`. On a verified chain, a record may be written where every
+`http-v5.json`'s `rules` pins this rule in `trustedRecord`. On a verified chain, a record may be written where every
 stamp names `influence` and the entries are `private` and `public` ones with owners, also after a `private` read of
 someone else's; and it may not be written where the entries are all trusted but the origin's block does not name
 `influence` or is a pass-along block, where the chain holds `third-party` content, or after a `local-untrusted` read. A
@@ -439,7 +439,7 @@ reveals the salt of the same group's entry in the others. The Java SDK's `Bounda
 the sent list of each call whose boundary block names `influence`, `[]` included, to a listener before the request
 is sent, and sends nothing if the listener fails, so no entry leaves that the sender could not open.
 
-`http-v4.json`'s `boundaryInfluence` pins the salts, the sent entries, and an opening that opens and one with an extra
+`http-v5.json`'s `boundaryInfluence` pins the salts, the sent entries, and an opening that opens and one with an extra
 original that does not, each with its JCS bytes in `body`. Its `rules.egress` pins what the boundary block names: the
 blinded entries of an attested call; `influence` with `[]` where every internal stamp names it and the request holds
 no influence; and nothing where an internal stamp's block does not name `influence`, or the egress does not act on

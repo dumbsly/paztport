@@ -69,7 +69,7 @@ Design choices:
 
 ## Conformance
 
-The spec describes version 5, which `v5.json` records, and `http-v4.json` over HTTP; every SDK speaks it. The
+The spec describes version 5, which `v5.json` records, and `http-v5.json` over HTTP; every SDK speaks it. The
 TypeScript SDK speaks it over MCP. Java speaks it in `paztport-core`, and over HTTP in `paztport-http`. The Go SDK
 speaks it in its protocol packages (`keys`, `policy`, `stamp`, `influence`, `verify`, `session`, `offline`, `event` and
 `reason`), and over HTTP in `paztporthttp` and its two packages, `wire` and `boundary`. Neither Java nor Go implements
@@ -81,7 +81,7 @@ answers.
 | File | Covers | Replayed by |
 |---|---|---|
 | [`v5.json`](#v5json) | Version 5: key texts, stamps and blocks, the live and offline verifiers and sessions, the [MCP profile](#the-mcp-profile), and the extension `influence` in its member `influence` | Written and replayed by TypeScript (`@paztport/core` for the session id, the prompt and response bindings, the block commitment and the Merkle tree, and `@paztport/mcp` for the rest). Replayed by Java (`paztport-core`) and by Go (`poc-sdks/go`, its protocol packages) for every section but the MCP profile's, `influence.response` and the `influence.request` cases whose `served` is not empty. |
-| [`http-v4.json`](#http-v4json) | Version 4 over HTTP | Written and replayed by Java (`paztport-http`), every section, and replayed by Go (`poc-sdks/go`), every section: `paztporthttp` and its two packages, and `policy` for `operations` but its `receive` cases, and `influence` for `boundaryInfluence`. The TypeScript SDK does not speak HTTP and does not replay it. |
+| [`http-v5.json`](#http-v5json) | Version 5 over HTTP | Written and replayed by Java (`paztport-http`), every section, and replayed by Go (`poc-sdks/go`), every section: `paztporthttp` and its two packages, and `policy` for `operations` but its `receive` cases, and `influence` for `boundaryInfluence`. The TypeScript SDK does not speak HTTP and does not replay it. |
 | [`events.json`](#eventsjson) | Responder events | Written and replayed by Java (`paztport-core`), and replayed by TypeScript (`@paztport/core`) and Go (`poc-sdks/go`). |
 | [`intent.json`](#intentjson) | The extension `intent`: reading an item, and checks P1 and P2 ([intent.md](intent.md#the-receivers-part)) | Written and replayed by Java (`paztport-core`), and replayed by Go (`poc-sdks/go`). The TypeScript SDK does not implement `intent` and does not replay it. |
 | [`json.json`](#jsonjson) | Reading and writing JSON ([wire.md](wire.md#json)) | Written by a generator in `@paztport/core`'s tests. Replayed by TypeScript (`@paztport/core`, and `@paztport/mcp` for `toolsCall`), every section but the `http` cases of `bindings`, and by Java (`paztport-core`, and `paztport-http` for `http`) and Go (`poc-sdks/go`) for every section but `jcs` and the MCP profile's `bindings` (`toolsCall`, `result`, `localTool`), which belong to the [MCP profile](#the-mcp-profile); Go replays the `http` bindings in `paztporthttp/wire`. |
@@ -93,7 +93,7 @@ answers.
 | v5 over MCP ([the MCP profile](#the-mcp-profile)) | no | yes | no |
 | Local steps ([the MCP profile](#the-mcp-profile)) | no | yes | no |
 | The extension `influence` in v5 (`v5.json`'s `influence`) | core | yes | `influence`, `offline` |
-| v4 over HTTP | yes | no | yes |
+| v5 over HTTP | yes | no | yes |
 | Operations over HTTP: reading tables, naming operations and their keys | yes | no | yes |
 | Operations over HTTP: confirming them from the receiver's routing | yes | no | no |
 | Responder events | yes | yes | yes |
@@ -116,11 +116,11 @@ session. They belong to the MCP profile as well as to the extension, and an impl
 `influence` and implements the MCP profile. One that implements the MCP profile acts on `influence`, since its local
 steps do: a recorded local step's check reads the entries in its blocks, and derives the gate's verdict again under
 their classes ([verification.md](verification.md#offline-verification), [influence.md](influence.md#over-mcp)). So it
-passes all of `influence`. It MUST pass `events.json` if it sends or receives responder events, and `http-v4.json` if it
-speaks version 4 over HTTP, less `operations` if it does not name operations and less the extension's cases if it does
+passes all of `influence`. It MUST pass `events.json` if it sends or receives responder events, and `http-v5.json` if it
+speaks version 5 over HTTP, less `operations` if it does not name operations and less the extension's cases if it does
 not act on `influence`.
 
-In `http-v4.json` the extension's cases are `boundaryInfluence` and every case of `rules` whose `actsOn` names
+In `http-v5.json` the extension's cases are `boundaryInfluence` and every case of `rules` whose `actsOn` names
 `influence`, a partner's or an egress's own for those kinds: a service that acts on `influence` reads each item it is
 handed under that name ([influence.md](influence.md#entries)), and its answers hold what the extension decides,
 `publicWrite`, `trustedRecord` and influence entries. They are all of `callerInfluence` and `trustedRecord`, every
@@ -437,11 +437,15 @@ under test. A `sessionReply` case's `requires`, `[]` when absent, is what the cl
 `[]`, and the client hop's, holding the session's entries. The file's `about` gives the shape of `sessionRequirement`
 and of each section of `influence`.
 
-### http-v4.json
+<a id="http-v4json"></a>
 
-`http-v4.json` records version 4 over HTTP. It is written by Java's exporter,
-`poc-sdks/java/http/src/test/java/org/paztport/http/VectorsHttpV4Export.java`, and Java's replay checks that the
-committed file is byte for byte what the exporter writes.
+### http-v5.json
+
+`http-v5.json` records version 5 over HTTP. It is written by Java's exporter,
+`poc-sdks/java/http/src/test/java/org/paztport/http/VectorsHttpV5Export.java`, and Java's replay checks that the
+committed file is byte for byte what the exporter writes. Each expected answer is written by hand in the exporter,
+from the spec, and the exporter fails where the SDK gives another. Its keys are [key texts](wire.md#suites) in the
+suite `ed25519`.
 
 - `resultHash`: the HTTP result hash.
 - `requestBinding`: the request binding with and without a query.
@@ -453,12 +457,20 @@ committed file is byte for byte what the exporter writes.
   with a label, and that block altered; a header without `block`, one in version 3's shape and one with a member
   beside `block` and `stamp`, each `CHAIN_MISSING`; a last block requiring `influence`, at a caller that does not act
   on it and at one that does; a response on a route through operations, which another operation's spent response key
-  does not refuse and its own does; and responses from a keyed operation, which another item's spent response key
-  does not refuse and its own does).
+  does not refuse and its own does; responses from a keyed operation, which another item's spent response key
+  does not refuse and its own does; and the proof commitment, [check 8b](verification.md#the-live-order), on a chain
+  of three stamps: a response stamp that holds a commitment beside the caller's own, which is `OK`, since its own
+  `proof` is not compared; the caller's own request stamp committing to no proof, only the response stamp
+  committing, and only the first stamp of the chain sent committing, each `PROOF_MISMATCH` with no key spent; and a
+  response stamp whose `prev` is the request's last `sig` in full, which is `BROKEN_LINK`). In every case the caller
+  checks with the proof of `proofRoute`, the proof it sent, and unless the case's name says otherwise its own request
+  stamp, the last of `sent`, commits to it. Where a case has `keySpent`, it says whether the response's nonce key
+  (the JCS of `[rid, the last rcv of sent, "resp"]`, with `key` before `"resp"` where the case has one) is spent
+  once the case has run: a replay asks the case's nonce cache for it once, after the last use and at `now`.
 - `boundaryInfluence`: blinded boundary influence (the salts, the sent entries, and an opening that opens and one
   with an extra original that does not).
 - `rules`: the HTTP rules a receiver, a caller, a partner and an egress follow
-  ([below](#the-http-rules-in-http-v4json)).
+  ([below](#the-http-rules-in-http-v5json)).
 - `operations`:
   - `table`: an operation table with its hash and route.
   - `shared`: an entrance with two operations told apart by a query condition.
@@ -478,14 +490,19 @@ rule; `rules` adds keys and material of its own, derived the same way. The seed 
 To regenerate the file:
 
 ```bash
-cd poc-sdks/java && mvn -q -pl core,http test -Dtest=VectorsHttpV4Export -Dpaztport.exportHttpVectors=true \
-  -Dvectors.out="$PWD/../spec/vectors/http-v4.json" -Dsurefire.failIfNoSpecifiedTests=false
+cd poc-sdks/java && mvn -q -pl core,http test -Dtest=VectorsHttpV5Export -Dpaztport.exportHttpVectors=true \
+  -Dvectors.out="$PWD/../spec/vectors/http-v5.json" -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
 ### events.json
 
 `events.json` is written by Java's exporter,
-`poc-sdks/java/core/src/test/java/org/paztport/core/event/EventVectorsExport.java`.
+`poc-sdks/java/core/src/test/java/org/paztport/core/event/EventVectorsExport.java`. Its keys are
+[key texts](wire.md#suites) in the suite `ed25519`. Two entries of `keys` have no `priv` and are not the file's own
+keys: `payment-mldsa44` holds `payment`'s public key bytes under `mldsa44`, a suite no implementation builds, and
+`payment-short` is `ed25519.` over the first 43 of them, which are not a key. Each reads as a key text and verifies
+nothing. The answers of the cases that use them, of the case signed with no suite line and of `PROOF_MISMATCH` among
+the attributable reasons are written by hand in the exporter, which fails where the verifier gives another.
 To regenerate the file:
 
 ```bash
@@ -493,13 +510,19 @@ cd poc-sdks/java && mvn -q -pl core test -Dtest=EventVectorsExport -Dpaztport.ex
   -Dvectors.out="$PWD/../spec/vectors/events.json" -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
-- `envelope`: the envelope's signed bytes and signatures.
+- `envelope`: the envelope's signed bytes, which carry the suite line, and signatures.
 - `verify`: the responder's checks (an accepted event, each refusal, `ts` at the window and 1 ms past it on both
   sides, replays with `uses` and across the window, refusals that spend no id, a wrong signer, a signer known only
   to the second of several keyrings, one whose key is the second of two keyrings naming it, and one in none (a
   case's `keyrings`, in place of the file's one, each map naming keys in `keys` by name), a tampered payload,
-  malformed envelopes and payloads read strictly, with nothing coerced or filled in, and the check order).
-- `attributable`: each allowed reason, the excluded ones, an audit event and an event naming no service or no
+  malformed envelopes and payloads read strictly, with nothing coerced or filled in, and the check order; and the
+  suites: an event signed over the bytes with no suite line, as an earlier wire version signed them, a signer whose
+  only key is in a suite the responder does not implement, signed over the bytes naming that suite and again over
+  those naming `ed25519`, and one whose only key is `ed25519` bytes that are not a key, each `BAD_SIGNATURE`, not
+  `UNKNOWN_SIGNER`; a signer with one unusable and one good key across two keyrings, and a keyring holding unusable
+  keys for other signers, each accepted; and a signer in no keyring, beside a key the responder cannot use, which is
+  `UNKNOWN_SIGNER`).
+- `attributable`: each allowed reason, `PROOF_MISMATCH` among them, and it naming no one, the excluded ones, an audit event and an event naming no service or no
   instance, with whether a responder may act on it.
 
 Its keys, `payment-next` among them, are derived by the rule of `v5.json`'s `about`.
@@ -521,7 +544,7 @@ cd poc-sdks/java && mvn -q -pl core test -Dtest=IntentVectorsExport -Dpaztport.e
 - `requests`: the items a service is handed, whether they are verified, whether the service acts on `intent` and the
   facts its handler requires, with the answers of checks P1 (`read`, `unreadSigner`) and P2 (`require`).
 
-No shared vector pins the status and body of an `intent` refusal, and `http-v4.json` holds no `INTENT_*` case:
+No shared vector pins the status and body of an `intent` refusal, and `http-v5.json` holds no `INTENT_*` case:
 [intent.md](intent.md#reason-codes) states them, and the Java SDK's own tests hold them (`HttpReceiverTest`,
 `IntentCheckTest`).
 
@@ -628,9 +651,9 @@ implementation, since a route and a receiver are opaque strings there. Two offli
 case of `PROOF_MISMATCH`, a recorded local step whose route verdict its chain does not bear out. Each
 passage of the spec that belongs to it says so and links here.
 
-### The HTTP rules in http-v4.json
+### The HTTP rules in http-v5.json
 
-`http-v4.json`'s `rules` holds the rules the spec sets for version 4 over HTTP that the rest of the file does not
+`http-v5.json`'s `rules` holds the rules the spec sets for version 5 over HTTP that the rest of the file does not
 reach: how a receiver reads a request and the items it is handed, check 9a at a service about to serve a request it
 did not verify, who attests, the peer a certificate names, the partner's sessions and handshake endpoint, the egress,
 what a response adds to the caller's influence, refusals and trusted records. Each case is replayed through functions
@@ -643,7 +666,7 @@ header: every refusal, and every `refusals` and `boundaryRefusals` case among th
 
 | Kind | Shape | What it pins |
 |---|---|---|
-| `requests` | receiver | A request at the receiver ([verification.md](verification.md#http-requests-and-responses)): the nonce key `[rid, last svc, last rcv, "req"]`, which other directions', hops' and operations' keys do not spend, and each unreadable header: a chain (`CHAIN_MISSING`), a proof (no proof, so `PATH_NOT_ALLOWED`) and blocks (`EXTENSION_MISMATCH`), and no `X-Path-Extensions` where a stamp's `ext` is not `""` (`EXTENSION_MISMATCH`); and at a service that acts on no extension, a verified request handed `{}` and attested, and the same refusals of blocks that do not decode and of no header where a stamp's `ext` is not `""`. And check 9c met: a last block requiring `influence`, served under `enforce` at a service that acts on it, the twin of `servedUnverified`'s refusal at one that acts on no extension. |
+| `requests` | receiver | A request at the receiver ([verification.md](verification.md#http-requests-and-responses)): the nonce key `[rid, last svc, last rcv, "req"]`, which other directions', hops' and operations' keys do not spend, and each unreadable header: a chain (`CHAIN_MISSING`), a proof (no proof received) and blocks (`EXTENSION_MISMATCH`), and no `X-Path-Extensions` where a stamp's `ext` is not `""` (`EXTENSION_MISMATCH`); the proof commitment ([check 8b](verification.md#the-live-order)): the proof dropped on the way, swapped for another route's, altered by one sibling, and a header that is not base64url or not JSON, each `403 PROOF_MISMATCH` beside a last stamp that commits to a proof, each again followed by the request as its signer sent it, which is served, since a refusal at check 8b spends no key, and that request then sent twice, which is `REPLAY`; beside a last stamp whose `proof` is `""`, no header and a header that does not decode, each `PATH_NOT_ALLOWED`, and a proof sent beside it, `PROOF_MISMATCH`; and the event the service reports: for a dropped proof it names no one with no peer and the peer with one, another peer than the last signer included, which is `PROOF_MISMATCH` before `PEER_MISMATCH`, and for a request sent with no proof on a route the policy does not list, its stamp's `proof` `""`, it names the last signer with no peer and the peer with one; and at a service that acts on no extension, a verified request handed `{}` and attested, and the same refusals of blocks that do not decode and of no header where a stamp's `ext` is not `""`. And check 9c met: a last block requiring `influence`, served under `enforce` at a service that acts on it, the twin of `servedUnverified`'s refusal at one that acts on no extension. |
 | `influenceItems` | receiver | An item on a request's block that does not read as an entry, at a service that acts on `influence` ([influence.md](influence.md#entries)): `400 INFLUENCE_MISMATCH` in either mode, verified or not, at a service that verifies only to attest, at one with no verifier and at a hop that is off; `403` where verification refuses first; an origin carries none, so has none to read; and a service that does not act on `influence` reads no item and serves the request. |
 | `servedUnverified` | receiver | Check 9a at a service about to serve a request it did not verify ([verification.md](verification.md#http-requests-and-responses)): in audit mode after a failure, blocks that do not match their stamps, none where a stamp's `ext` is not `""`, and blocks that do not decode or are JSON `null`, each `400 EXTENSION_MISMATCH`, while a header of spaces and tabs is no header ([wire.md](wire.md#http)), and a block altered refused the same way at a service that verifies only to attest, at one with no verifier and at a hop that is off; blocks that match, served with their items handed on as not verified; where the chain did not read, blocks that read as an array served with nothing handed on, and an object refused; check 9c following the mode; and an origin, which carries no blocks. At a service that acts on no extension: blocks that match after an audit failure, served with `{}` handed on; a block altered, refused after an audit failure and with no verifier; and a last block requiring `influence`, `403 EXTENSION_REQUIRED` under `enforce`. |
 | `attestation` | receiver | Who attests: only a chain that passed the live order at that service, whether or not it verifies requests under a mode; never a refusal, an audit failure, a forged or unsigned chain, a service with no verifier or an origin. A hop that is off attests nothing either, which `trustedRecord`'s case "a hop that is off" records in its `attests`. A service that acts on no extension attests as one that does: here under no mode, and in `requests`' verified case under `enforce`. |
@@ -651,16 +674,18 @@ header: every refusal, and every `refusals` and `boundaryRefusals` case among th
 | `sessionHeader` | partner | `X-Path-Session` ([sessions.md](sessions.md#over-http)): no header is an unsafe session that believes nothing, and so is a header of spaces and tabs, the call's `session` in its `header` form ([wire.md](wire.md#http)); an unsafe session applies no check to the blocks a call carries; an id is the call's only when the same issuer and name opened it, so an unknown id, another peer's, the same name under another issuer, no certificate, one naming no single service and a stamp made in another session are `SESSION_UNKNOWN`. |
 | `sessionRegistry` | partner | Sessions by id: a handshake replaces none, a peer holds at most N and loses its least recently used, replicas sharing a certificate are one peer, another peer's handshakes evict none, a session idle for the idle period expires and a call starts that period again, and a handshake that opens no session changes none. |
 | `unsafeEndpoints` | table | An endpoint is `<METHOD> <path pattern>` by the dispatched handler's pattern, and a `HEAD` is refused wherever its `GET` is. |
-| `handshakeErrors` | partner | The handshake endpoint: `INVALID_PARAMS` for a body that is not JSON or not a readable request (a `null` or missing keyring window, a client root with no window, a keyring naming a service that is not a route node and a missing `clientKeyringSig` included, each body otherwise in JCS member order), `NO_SESSION` for one that opens none (a 15-byte nonce, a 63-byte root signature) and for no client certificate or one naming no single service; a request that opens an attested and an unsafe session; and the reply's `extensions`, empty from a partner that acts on none. |
+| `handshakeErrors` | partner | The handshake endpoint: `INVALID_PARAMS` for a body that is not JSON or not a readable request (a `null` or missing keyring window, a client root with no window, a keyring naming a service that is not a route node, a `clientPolicyKey` or a `clientKeyring` value that is a malformed key text and a missing `clientKeyringSig` included, each body otherwise in JCS member order), `NO_SESSION` for one that opens none (a 15-byte nonce, a client root `sig` that is not canonical base64url) and for no client certificate or one naming no single service; a request that opens an attested and an unsafe session, a client root signature of 63 bytes among the unsafe, since a root signature's length is not looked at and one that does not verify opens the session unsafe; and the reply's `extensions`, empty from a partner that acts on none. |
 | `egress` | egress | The egress's steps 1 to 7 ([sessions.md](sessions.md#between-organisations)): nothing sent, the handshake included, unless the chain passed the live order there; one boundary stamp and no internal one; blinded influence and the boundary route's proof; nothing but the session id in an unsafe session; the replacement after a 404 or a reply under another key, unsafe whatever it says, and a call that fails when the replacement is answered 404 too; each reply recorded as one `local-untrusted` entry; a session dropped after `SESSION_UNKNOWN`; the requirement: calls in an attested session whose reply lists every required name, each boundary block requiring them, and none after a reply that does not list one, which is not followed by the replacement, nor in an unsafe session or the replacement's; with the switch, calls after a reply that lists one of two required names, requiring that one, and in an unsafe session with nothing but the session id; and what the boundary block names ([influence.md](influence.md#blinded-influence)): `influence` with `[]` where every internal stamp names it and no influence is held, and nothing where one does not or the egress does not act on it. |
 | `callerInfluence` | caller | A response at the caller ([influence.md](influence.md#content-labels)): each label of a response that verifies and names `influence` becomes an entry with `src` `http:<target>` and `h` the result hash, the target the receiver's policy name without any operation, also when the caller holds the receiver's table (the case's `operations`) and its stamp names one; a response that names `influence` with no label adds nothing; any other response adds exactly one `local-untrusted` entry, and one refused at check 9c is also `refused`. The cases with a table run on the `shop-operations` material, whose root covers `gateway/orders/payment#pay` and payment's table. |
 | `sessionExpiry` | partner | A session's calls are `POLICY_EXPIRED` once the client's root or keyring passes its `notAfter`, and verify at it; a handshake after it is unsafe; and a partner whose own material lapses opens new sessions unsafe and keeps verifying the earlier ones ([sessions.md](sessions.md#status)). |
 | `refusals` | receiver | What a refusal carries, in a mesh: the code alone, even where the result names a suspect, at a service that acts on no extension too. |
-| `boundaryRefusals` | partner | The same at the boundary: the partner's refusals, a block other than its stamp commits to and blocks that cannot be read included (`EXTENSION_MISMATCH`: a partner has no audit mode), an item that is not an entry (`400 INFLUENCE_MISMATCH`), and an unsafe session's switched-off endpoints refused `UNSAFE_SESSION`, with no session header too. |
+| `boundaryRefusals` | partner | The same at the boundary: the partner's refusals, a block other than its stamp commits to and blocks that cannot be read included (`EXTENSION_MISMATCH`: a partner has no audit mode), a boundary stamp that commits to no proof or to another route's, sent with the boundary proof, and the boundary proof dropped on the way (`PROOF_MISMATCH`), after which the call as the egress sent it is served, an item that is not an entry (`400 INFLUENCE_MISMATCH`), and an unsafe session's switched-off endpoints refused `UNSAFE_SESSION`, with no session header too. |
 | `trustedRecord` | receiver | Trusted records ([influence.md](influence.md#trusted-records)): a verified chain every stamp of which names `influence`, and no `third-party` or `local-untrusted` content, counting what the handler reads; `private`, `public` and owners do not count. A guarded public write on a verified chain whose origin's block does not name `influence`, or is a pass-along block, is `INFLUENCE_DENIED` whatever the entries say ([influence.md](influence.md#the-every-stamp-rule)). The partner kinds' `trustedRecord` covers a call in an unsafe session, and `partnerTrustedRecord` the same rule at the boundary. |
 | `partnerTrustedRecord` | partner | The same rule at the boundary: an attested call qualifies only with no `third-party` or `local-untrusted` content, counting what the handler reads, and a boundary block that names `influence`, with nothing included; `private`, `public` and owners do not count. And the owner-aware rule over the boundary block's entries ([influence.md](influence.md#blinded-influence)): a guarded public write from a call holding `third-party` content beside alice's private data is `INFLUENCE_DENIED` to bob's destination and `OK` to alice's. In an unsafe session nothing is handed on, and the owner-aware rule reads what the handler read: `third-party` content beside alice's private data is `INFLUENCE_DENIED` to bob's destination, a public page `OK`, whatever the call carries ([influence.md](influence.md#what-the-rules-read)). A partner that acts on no extension is handed `{}`, denies the write and the trusted record, and serves an item that is not an entry unread. |
 
-A **receiver** case enters `request` (`method`, `target`, `headers`, `body`) `uses` times at `service`: its `svc`
+A **receiver** case enters `request` (`method`, `target`, `headers`, `body`) `uses` times at `service`, after each
+request of `earlier`, when the case has it, entered once, in order, by the same peer and against the same nonce
+cache: its `svc`
 and `inst`, whether it is an `origin`, and whether it has a `verifier`, pinned to `material`. Every service holds
 its stamp key, acts on the extensions in `actsOn` and carries the names in `allowedExtensions` (null for unset,
 which carries any name). `mode` is the [mode](verification.md#modes-and-refusals) it verifies requests under,
@@ -672,8 +697,12 @@ last entry's answer: the `refusal`, or null; whether the chain `verified` at thi
 `{svc, items}`, one per stamp, `items` null where the stamp's block does not name the extension; whether the answer
 `attests`; and, at a service that acts on `influence`, the reason a guarded public write to a destination whose owner
 is `destinationOwner` gets (`publicWrite`) and whether a `trustedRecord` may be written from it. Both are null for a
-refusal and at a service that does not act on `influence`. A null `request` is work outside any request, which asks
-only for the trusted record.
+refusal and at a service that does not act on `influence`. Where `expected` has `event`, it is the rejection the
+service reports for the last entry, to its own logs and its responder and never to the caller: its `reason`, and
+the `suspectSvc` and `suspectInst` it names, each `""` where it names no one
+([attribution](verification.md#receivers-the-peer-and-attribution)). Unless a case's name says otherwise, orders' stamp, the chain's last,
+commits to the proof of `gateway/orders/payment`, which the request carries, and gateway's holds `""`. A null
+`request` is work outside any request, which asks only for the trusted record.
 
 A **partner** case runs `steps` against one partner (`partner`: its `material`, the client policy keys it has `pinned`,
 `clientOrigins`, the endpoints it has switched off for unsafe sessions, `maxSessionsPerPeer`, `sessionIdleMs`, its
@@ -685,7 +714,9 @@ chooses the id. It expects the `status`, the `error` of a `400`, and the reply's
 `extensions` of a `200`. A `call` names its session as `{"of": <as>}`, `{"id": <literal id>}`, `{"header": <value>}`, an
 `X-Path-Session` value sent as written, or null for no `X-Path-Session`. Its `stamp`, when present, is a boundary stamp
 signed with `key` as the step runs, in the session its `sess` names, binding the call's method, its target and the
-stamp's own `body`, and committing to the stamp's `block`; `proofHeader` and `extensionsHeader` go as given.
+stamp's own `body`, committing to the stamp's `block`, and holding the stamp's `proof` as given: the commitment to
+the proof of `payment/psp`, which the call carries, unless the case's name says otherwise. `proofHeader` and
+`extensionsHeader` go as given.
 `routePattern` is the pattern of the handler the call reaches, which an unsafe session's switched-off endpoints are
 matched against. It expects the `refusal`, whether the call is `attested`, what the handler is `handedOn`, as a receiver
 case records it, and `trustedRecord`, which a served call records whatever the partner acts on, null for a refusal. A
@@ -712,7 +743,8 @@ requirement, at most its handshake sent; or `failed`, no session could be opened
 everything the partner `received` in order, and the entries the request `added` at the egress. A received
 `handshake` says whether it carried a `clientRoot`. A received `call` gives its `session` and `stampSession`, the
 position in `received` of the handshake whose reply issued the id in its `X-Path-Session` and in its stamps' `sess`,
-then its `stamps` with `sess` and `sig` left out (the partner chose the id, and `sig` covers it), and its `proof` and
+then its `stamps` with `sess` and `sig` left out (the partner chose the id, and `sig` covers it), each holding the
+`proof` that commits to the proof sent, and its `proof` and
 `blocks` as decoded; each is null when the header is absent. The replay also verifies every received stamp's `sig`
 under the key the egress's keyring (its `material`'s) holds for the stamp's `svc`, over its fields as received,
 `sess` included; a stamp that does not verify fails the case.

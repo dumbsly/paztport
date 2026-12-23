@@ -229,6 +229,6 @@ that requires no fact, one that requires two, and a required fact whose value is
 since a receiver runs P1 first and a request's answer is the first of the two that is not `OK`. The file records
 `INTENT_MISMATCH` and `INTENT_MISSING` as the codes the checks give. It holds no case for `INTENT_DENIED`, which is
 the handler's, nor for a partner's refusal of an item at the boundary, nor for a verifier whose `allowedExtensions`
-lacks `intent`, nor for a block altered after its stamp: the last two are the core's, and `http-v4.json` pins them.
+lacks `intent`, nor for a block altered after its stamp: the last two are the core's, and `http-v5.json` pins them.
 No shared vector pins a refusal's status and body: [Reason codes](#reason-codes) states them, and the Java SDK's own
 tests hold them (`HttpReceiverTest`, `IntentCheckTest`, and `PartnerReceiverTest` for a partner's).

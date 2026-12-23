@@ -210,7 +210,7 @@ sitting's spec row.
 | [wire.md: HTTP](../poc-sdks/spec/wire.md#http) | The headers a request and a response carry. | 60 |
 | [verification.md: HTTP requests and responses](../poc-sdks/spec/verification.md#http-requests-and-responses) | The receiver's and the caller's checks around the live order, and who attests. | 191 |
 | [verification.md: Modes and refusals](../poc-sdks/spec/verification.md#modes-and-refusals) | Enforce and audit, and what a refusal carries. | 48 |
-| [spec: The HTTP rules in http-v4.json](../poc-sdks/spec/README.md#the-http-rules-in-http-v4json) | The rules the HTTP vectors pin, kind by kind. | 109 |
+| [spec: The HTTP rules in http-v5.json](../poc-sdks/spec/README.md#the-http-rules-in-http-v5json) | The rules the HTTP vectors pin, kind by kind. | 118 |
 | [wire/doc.go](../poc-sdks/go/paztporthttp/wire/doc.go) | The package's overview. | 29 |
 | [wire/binding.go](../poc-sdks/go/paztporthttp/wire/binding.go) | A request's binding and a response's result hash. | 55 |
 | [wire/headers.go](../poc-sdks/go/paztporthttp/wire/headers.go) | The header names, and how a value is read. | 68 |
@@ -235,4 +235,4 @@ sitting's spec row.
 | [unsafe.go](../poc-sdks/go/paztporthttp/unsafe.go) | The endpoints an unsafe session refuses. | 29 |
 | [boundary/doc.go](../poc-sdks/go/paztporthttp/boundary/doc.go) | The egress's steps, in order. | 58 |
 | [boundary/egress.go](../poc-sdks/go/paztporthttp/boundary/egress.go) | The egress: the session, the boundary stamp and blinded influence. | 675 |
-| **Total** | | 3,607 |
+| **Total** | | 3,616 |
