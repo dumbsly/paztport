@@ -214,11 +214,14 @@ describe("the documents follow the code", () => {
     for (const key of ["requires", "continueWithoutRequired"]) expect(config, key).toMatch(new RegExp(`^ +- \`${key}\` `, "m"));
   });
 
-  it("noDemoDocumentSaysProtocolV3OfTheDemo", () => {
-    // the recorded results name an earlier eval run on version 3; elsewhere version 3 is named only in a sentence
-    // that speaks of format 1, the evidence an earlier version of the demo wrote for it
-    const V3 = /protocol v(?:ersion ?)?3\b|\bversion 3\b/i;
-    const ofFormat1 = /format 1/;
+  it("noDemoDocumentSaysAnEarlierProtocolVersionOfTheDemo", () => {
+    // the recorded results name evals run on versions 3 and 4; elsewhere an earlier version is named only in a
+    // sentence that speaks of the evidence format an earlier version of the demo wrote for it: format 1 for
+    // version 3, format 2 for version 4
+    const EARLIER: [RegExp, RegExp][] = [
+      [/protocol v(?:ersion ?)?3\b|\bversion 3\b/i, /format 1/],
+      [/protocol v(?:ersion ?)?4\b|\bversion 4\b/i, /format 2/],
+    ];
     const readmes = (d: string): string[] =>
       readdirSync(d, { withFileTypes: true }).flatMap((e) =>
         e.name === "node_modules" || e.name.startsWith(".") ? [] : e.isDirectory() ? readmes(join(d, e.name)) : e.name === "README.md" ? [join(d, e.name)] : [],
@@ -234,14 +237,32 @@ describe("the documents follow the code", () => {
         expect(from).toBeGreaterThan(0);
         text = text.slice(0, from) + text.slice(text.indexOf("\n## ", from + 1));
       }
-      for (const s of flat(text).split(/(?<=[.!?])\s+/).filter((x) => V3.test(x))) {
-        expect(s, `${relative(AGENTS, f)}: ${s}`).toMatch(ofFormat1);
+      for (const [version, ofItsFormat] of EARLIER) {
+        for (const s of flat(text).split(/(?<=[.!?])\s+/).filter((x) => version.test(x))) {
+          expect(s, `${relative(AGENTS, f)}: ${s}`).toMatch(ofItsFormat);
+        }
       }
     }
     // the check itself fails a sentence that says it of the demo, in either spelling
     for (const s of ["This demo speaks protocol version 3.", "The demo uses Protocol v3.", "Calls are stamped as version 3 says."]) {
-      expect(V3.test(s) && !ofFormat1.test(s), s).toBe(true);
+      expect(EARLIER[0]![0].test(s) && !EARLIER[0]![1].test(s), s).toBe(true);
     }
+    for (const s of ["This demo speaks protocol version 4.", "The demo uses Protocol v4.", "Calls are stamped as version 4 says."]) {
+      expect(EARLIER[1]![0].test(s) && !EARLIER[1]![1].test(s), s).toBe(true);
+    }
+    // and the demo's own documents say which version it speaks, and which format it writes
+    expect(readFileSync(join(AGENTS, "README.md"), "utf8")).toContain("The SDK and this demo speak protocol version 5");
+    expect(flat(EVAL_README)).toContain("It reads [evidence format 3](#the-evidence-format), which the extension writes for protocol version 5.");
+  });
+
+  it("theRecordedResultsSayWhichCommitVerifiesThem", () => {
+    // the published folders are format 2, which this verify refuses: the text must not claim it passes here
+    const from = EVAL_README.indexOf("\n## Recorded results\n");
+    const recorded = flat(EVAL_README.slice(from, EVAL_README.indexOf("\n## ", from + 1)));
+    expect(recorded).toContain("Both were made on protocol version 4, and their evidence is format 2.");
+    expect(recorded).toContain("check out tag `measurements-2026-11-19` (commit 981a052a)");
+    expect(recorded).not.toMatch(/`npm run verify` on the results folder exits 0/);
+    expect(recorded.match(/`npm run verify` at commit 981a052a, the release's tag, exits 0 on the results folder/g)).toHaveLength(2);
   });
 
   it("theTermsNoteIsHedged", () => {

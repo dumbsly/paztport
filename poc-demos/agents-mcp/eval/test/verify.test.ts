@@ -6,8 +6,8 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  bindLocalTool, buildTree, decode, deriveSessionId, encode, generateKeyPair, itemsUnder, keyringSigningBytes, makeBlock, mintOrigin, NO_EXTENSIONS, randomBytes,
-  readBlocks, readChain, readKeyring, readProof, readLocalDecision, readRoot, readSessionReply, readSessionRequest, readToken, rootSigningBytes, sign, signRoot,
+  bindLocalTool, buildTree, decode, deriveSessionId, ED25519, encode, generateKeyPair, itemsUnder, keyringSigningBytes, makeBlock, mintOrigin, NO_EXTENSIONS, randomBytes,
+  prevOf, readBlocks, readChain, readKeyring, readProof, readLocalDecision, readRoot, readSessionReply, readSessionRequest, readToken, rootSigningBytes, signRoot,
   signSessionReply, signStamp, writeToken, type ExtensionSettings,
 } from "@paztport/core";
 import { bindMcpCall, stampToolCall } from "@paztport/mcp";
@@ -20,6 +20,7 @@ import { loadClientMaterial, PI_SVC, type ClientMaterial } from "../../pi-extens
 import { LocalGate } from "../../pi-extension/src/local/gate.ts";
 import { ORIGIN_BLOCK, RunState } from "../../pi-extension/src/runs.ts";
 import { githubArgs, resignDemo, setupDemo, type DemoWindows } from "../../pi-extension/test/helpers/demo.ts";
+import { rawSign } from "../../pi-extension/test/helpers/raw-sign.ts";
 import { verifyClient, verifyLocal } from "../src/verify-local.ts";
 import { pinFingerprint, verifyEvidence, verifyResultsDir, type VerifyItem } from "../src/verify.ts";
 import { jsonLines, localRun, type LocalRun } from "./fixtures/local-run.ts";
@@ -63,7 +64,7 @@ async function produce(pin = join(demo, "client/server-policy.pub"), dir = demo,
     await conn.connect();
     runs.start(PROMPT, Date.now());
     const rid = runs.current()!.rid;
-    evidence.write({ v: 2, type: "run", rid, ts: Date.now(), prompt: PROMPT });
+    evidence.write({ v: 3, type: "run", rid, ts: Date.now(), prompt: PROMPT });
     await conn.call("list_issues", { owner: "acme", repo: "website" }, "toolu_a");
     await conn.call("search_repositories", { query: "user:acme" }, "toolu_b");
     await conn.call("get_file_contents", { owner: "acme", repo: "payroll-notes", path: "README.md" }, "toolu_c");
@@ -183,7 +184,7 @@ describe("verifyEvidence", { timeout: 30_000 }, () => {
 
   it("failedPinSessionsAreReportedNotAttested", async () => {
     const wrong = join(tmp, "wrong-pin.pub");
-    writeFileSync(wrong, "AAAA\n");
+    writeFileSync(wrong, generateKeyPair().publicKey + "\n");
     const r = verifyEvidence(write(await produce(wrong)));
     expect(r.ok).toBe(false);
     // the failed attempt and the replacement session (no client root) are both non-attested
@@ -252,7 +253,7 @@ describe("verifyEvidence", { timeout: 30_000 }, () => {
     writeFileSync(empty, "");
     expect(verifyEvidence(empty).ok).toBe(false);
 
-    const unknown = verifyEvidence(write(genuine, (rs) => rs.push({ v: 2, type: "mystery" })));
+    const unknown = verifyEvidence(write(genuine, (rs) => rs.push({ v: 3, type: "mystery" })));
     expect(unknown.ok).toBe(false);
     expect(unknown.items.filter((i) => i.result === "UNREADABLE")).toHaveLength(1);
 
@@ -271,11 +272,13 @@ describe("verifyEvidence", { timeout: 30_000 }, () => {
   });
 });
 
-describe("verifyEvidence: evidence format 2", { timeout: 30_000 }, () => {
+describe("verifyEvidence: evidence format 3", { timeout: 30_000 }, () => {
   const callOf = (rs: any[], id: string) => rs.find((x) => x.type === "call" && x.callId === id);
 
   /** The records of `genuine` written as an earlier version of the demo wrote them: format 1, protocol version 3. */
   const asFormat1 = (rs: any[]) => { for (const r of rs) r.v = 1; };
+  /** The same as the demo wrote them for protocol version 4: format 2. */
+  const asFormat2 = (rs: any[]) => { for (const r of rs) r.v = 2; };
 
   it("aFormat1FileIsRefusedWithOneReason", () => {
     const path = write(genuine, asFormat1);
@@ -285,11 +288,32 @@ describe("verifyEvidence: evidence format 2", { timeout: 30_000 }, () => {
       ok: false,
       items: [{ line: 0, type: "file", result: "UNREADABLE" }],
       pins: [],
-      problem: "evidence format 1, written for protocol version 3 by an earlier version of this demo; this verify reads format 2",
+      problem: "evidence format 1, written for protocol version 3 by an earlier version of this demo; this verify reads format 3",
     });
     const cli = spawnSync(process.execPath, [MAIN, path], { encoding: "utf8" });
     expect(cli.stdout).toBe(`FAIL ${path}: ${r.problem}\n`);
     expect(cli.status).toBe(1);
+  });
+
+  it("aFormat2FileIsRefusedWithOneReasonNamingProtocolVersion4", () => {
+    const path = write(genuine, asFormat2);
+    const r = verifyEvidence(path);
+    expect(r).toEqual({
+      file: path,
+      ok: false,
+      items: [{ line: 0, type: "file", result: "UNREADABLE" }],
+      pins: [],
+      problem: "evidence format 2, written for protocol version 4 by an earlier version of this demo; this verify reads format 3",
+    });
+    const cli = spawnSync(process.execPath, [MAIN, path], { encoding: "utf8" });
+    expect(cli.stdout).toBe(`FAIL ${path}: ${r.problem}\n`);
+    expect(cli.status).toBe(1);
+  });
+
+  it("aFileOfBothEarlierFormatsIsRefusedNamingTheEarliest", () => {
+    const r = verifyEvidence(write(genuine, (rs) => { asFormat2(rs); rs[0].v = 1; }));
+    expect(r.items).toEqual([{ line: 0, type: "file", result: "UNREADABLE" }]);
+    expect(r.problem).toMatch(/^evidence format 1, written for protocol version 3/);
   });
 
   it("aFormat1FileInAResultsFolderIsRefusedAsOneFile", () => {
@@ -301,12 +325,23 @@ describe("verifyEvidence: evidence format 2", { timeout: 30_000 }, () => {
     expect(reports[0]!.problem).toMatch(/^evidence format 1/);
   });
 
-  it("aRecordOfAnotherFormatAmongFormat2IsAnUnreadableLine", () => {
-    // only a file with no format 2 record is refused whole: one stray record is judged as a line that cannot be read
-    const r = verifyEvidence(write(genuine, (rs) => { rs.find((x) => x.type === "run").v = 1; }));
-    expect(r.problem).toBeUndefined();
-    const runLine = genuine.findIndex((l) => JSON.parse(l).type === "run") + 1;
-    expect(r.items.filter((i) => i.result === "UNREADABLE").map((i) => [i.line, i.type])).toEqual([[runLine, "line"]]);
+  it("aFormat2FileInAResultsFolderIsRefusedAsOneFile", () => {
+    const dir = join(tmp, `results-${n++}`);
+    mkdirSync(join(dir, "runs/on-001"), { recursive: true });
+    cpSync(write(genuine, asFormat2), join(dir, "runs/on-001/evidence.jsonl"));
+    const reports = verifyResultsDir(dir);
+    expect(reports.map((x) => [x.file, x.ok, x.items.length])).toEqual([["runs/on-001/evidence.jsonl", false, 1]]);
+    expect(reports[0]!.problem).toMatch(/^evidence format 2, written for protocol version 4/);
+  });
+
+  it("aRecordOfAnotherFormatAmongFormat3IsAnUnreadableLine", () => {
+    // only a file with no format 3 record is refused whole: one stray record is judged as a line that cannot be read
+    for (const earlier of [1, 2]) {
+      const r = verifyEvidence(write(genuine, (rs) => { rs.find((x) => x.type === "run").v = earlier; }));
+      expect(r.problem).toBeUndefined();
+      const runLine = genuine.findIndex((l) => JSON.parse(l).type === "run") + 1;
+      expect(r.items.filter((i) => i.result === "UNREADABLE").map((i) => [i.line, i.type])).toEqual([[runLine, "line"]]);
+    }
   });
 
   it("aCallWhoseBlockHoldsAnItemThatIsNotAnEntryIsInfluenceMismatch", () => {
@@ -375,7 +410,7 @@ describe("verifyEvidence: replay, handshakes, chains and client roots, responses
     const [origin, hop] = readChain(meta["paztport/chain"]);
     const { sig: _sig, v: _v, ...fields } = hop!;
     const resigned = signStamp(
-      { ...fields, ts: late.now, bind: bindMcpCall(late.params.name, id, late.params.arguments), prev: origin!.sig },
+      { ...fields, ts: late.now, bind: bindMcpCall(late.params.name, id, late.params.arguments), prev: prevOf(origin!.sig) },
       material().piKey,
     );
     meta["paztport/chain"] = writeToken([origin!, resigned]);
@@ -462,7 +497,7 @@ describe("verifyEvidence: replay, handshakes, chains and client roots, responses
       const { sig: _o, v: _ov, ...origin } = first!;
       const resigned = signStamp({ ...origin, ts }, material().sessionKey);
       const { sig: _p, v: _pv, ...hop } = second!;
-      c.params._meta["paztport/chain"] = writeToken([resigned, signStamp({ ...hop, prev: resigned.sig }, material().piKey)]);
+      c.params._meta["paztport/chain"] = writeToken([resigned, signStamp({ ...hop, prev: prevOf(resigned.sig) }, material().piKey)]);
       return c;
     };
     const notAfter = (rs: any[]) => readSessionReply(rs.find((x) => x.type === "session").reply).serverReplyCert!.notAfter;
@@ -490,7 +525,7 @@ describe("verifyEvidence: replay, handshakes, chains and client roots, responses
       const meta = callOf(rs, "toolu_a").params._meta;
       meta["paztport/chain"] = changed(meta["paztport/chain"], (c) => {
         const { sig: _sig, v: _v, ...fields } = c[1];
-        c.push(signStamp({ ...fields, prev: c[1].sig }, material().piKey));
+        c.push(signStamp({ ...fields, prev: prevOf(c[1].sig) }, material().piKey));
       });
     }));
     expect(r.ok).toBe(false);
@@ -505,6 +540,41 @@ describe("verifyEvidence: replay, handshakes, chains and client roots, responses
     expect(r.ok).toBe(false);
     expect(results(r.items, "session")).toEqual(["OK", "OK"]);
     expect(results(r.items, "call").slice(0, 2)).toEqual(["OK", "REPLAY"]);
+  });
+
+  it("aCallWhoseRecordedProofIsNotTheOneItsStampCommitsToIsProofMismatch", () => {
+    // check 8b offline: the call's last stamp commits to the proof sent with it, so the record's proof cannot be
+    // removed, swapped for another route's, or altered. Each is refused before the route is judged, and before the
+    // call's nonce key is spent: the response that follows has no verified call to answer.
+    const proofOf = (rs: any[], id: string) => callOf(rs, id).params._meta["paztport/proof"];
+    const edits: [string, (rs: any[]) => void][] = [
+      ["removed", (rs) => { delete callOf(rs, "toolu_a").params._meta["paztport/proof"]; }],
+      ["another route's", (rs) => { callOf(rs, "toolu_a").params._meta["paztport/proof"] = proofOf(rs, "toolu_b"); }],
+      ["one sibling altered", (rs) => {
+        const meta = callOf(rs, "toolu_a").params._meta;
+        meta["paztport/proof"] = changed(meta["paztport/proof"], (proof) => { proof.siblings[0] = proof.siblings[1]; });
+      }],
+    ];
+    for (const [what, edit] of edits) {
+      const r = verifyEvidence(write(genuine, edit));
+      expect(r.ok, what).toBe(false);
+      expect(results(r.items, "call"), what).toEqual(["PROOF_MISMATCH", "OK", "OK", "OK"]);
+      expect(results(r.items, "response"), what).toEqual(["NO_CALL", "OK", "OK", "REFUSED"]);
+    }
+  });
+
+  it("aResponseWhoseAttestedProofIsNotTheOneItsEntryStampCommitsToIsProofMismatch", () => {
+    // in a response the attestation's entry stamp commits to the server's route proof, not the response stamp
+    const attestationOf = (rs: any[], id: string) => rs.find((x) => x.type === "response" && x.callId === id).result._meta;
+    const genuineChain = readToken(attestationOf(genuine.map((l) => JSON.parse(l)), "toolu_a")["paztport/attestation"]) as any;
+    expect(genuineChain.chain.map((stamp: any) => stamp.proof === "")).toEqual([false, true]);
+    const altered = verifyEvidence(write(genuine, (rs) => {
+      const meta = attestationOf(rs, "toolu_a");
+      meta["paztport/attestation"] = changed(meta["paztport/attestation"], (att) => { att.proof.siblings[0] = att.proof.siblings[1]; });
+    }));
+    expect(altered.ok).toBe(false);
+    expect(results(altered.items, "response")).toEqual(["PROOF_MISMATCH", "OK", "OK", "REFUSED"]);
+    expect(results(altered.items, "call")).toEqual(["OK", "OK", "OK", "OK"]);
   });
 
   it("swappedClientRootWithForgedProofFails", () => {
@@ -532,8 +602,8 @@ describe("verifyEvidence: replay, handshakes, chains and client roots, responses
     const request = readSessionRequest(s.request);
     const text = rootText(request.clientRoot!.root);
     const notAfter = request.clientRoot!.notAfter;
-    const clientRoot = { ...request.clientRoot!, root: text, sig: encode(sign(policy.privateKey, rootSigningBytes(request.clientRoot!.rootId, text, notAfter))) };
-    const ringSig = encode(sign(policy.privateKey, keyringSigningBytes(policy.publicKey, request.clientKeyring, request.clientKeyringNotAfter)));
+    const clientRoot = { ...request.clientRoot!, root: text, sig: encode(rawSign(policy.privateKey, rootSigningBytes(request.clientRoot!.rootId, text, notAfter, ED25519))) };
+    const ringSig = encode(rawSign(policy.privateKey, keyringSigningBytes(policy.publicKey, request.clientKeyring, request.clientKeyringNotAfter, ED25519)));
     const signed = { ...request, clientRoot, clientPolicyKey: policy.publicKey, clientKeyringSig: ringSig };
     s.request = tokenOf(signed);
     const { sig: _sig, ...reply } = readSessionReply(s.reply);
@@ -545,7 +615,7 @@ describe("verifyEvidence: replay, handshakes, chains and client roots, responses
       const { sig: _o, v: _ov, ...originFields } = origin!;
       const { sig: _h, v: _hv, ...hopFields } = hop!;
       const o = signStamp({ ...originFields, sess }, material().sessionKey);
-      meta["paztport/chain"] = writeToken([o, signStamp({ ...hopFields, sess, prev: o.sig }, material().piKey)]);
+      meta["paztport/chain"] = writeToken([o, signStamp({ ...hopFields, sess, prev: prevOf(o.sig) }, material().piKey)]);
     }
     return signed;
   }
@@ -581,7 +651,7 @@ describe("verifyEvidence: replay, handshakes, chains and client roots, responses
     // the same session beside a client record under its own key (its responses, signed over the old session id, are
     // not this test's)
     const its = beside((request) => ({
-      v: 2,
+      v: 3,
       type: "client",
       keyring: writeToken({ notAfter: request.clientKeyringNotAfter, policy: policy.publicKey, services: request.clientKeyring, sig: request.clientKeyringSig }),
       root: writeToken(request.clientRoot),
@@ -628,7 +698,7 @@ describe("verifyEvidence: replay, handshakes, chains and client roots, responses
   });
 
   it("onlyForgedRefusalsIsNotOk", () => {
-    const refusal = (callId: string) => ({ v: 2, type: "response", server: "github", tool: "create_branch", callId, rid: "r", now: 1, result: { isError: true, content: [{ type: "text", text: "Paztport refused this call: INFLUENCE_DENIED" }], _meta: { "paztport/verdict": writeToken({ reason: "INFLUENCE_DENIED" }) } } });
+    const refusal = (callId: string) => ({ v: 3, type: "response", server: "github", tool: "create_branch", callId, rid: "r", now: 1, result: { isError: true, content: [{ type: "text", text: "Paztport refused this call: INFLUENCE_DENIED" }], _meta: { "paztport/verdict": writeToken({ reason: "INFLUENCE_DENIED" }) } } });
     const lines = [genuine.find((l) => JSON.parse(l).type === "session")!, JSON.stringify(refusal("x")), JSON.stringify(refusal("y"))];
     const r = verifyEvidence(write(lines));
     expect(r.ok).toBe(false);
@@ -1022,7 +1092,7 @@ describe("verifyEvidence: keyring and root lifetimes", { timeout: 60_000 }, () =
     const resigned = signStamp({ ...origin, ts }, m.sessionKey);
     const { sig: _p, v: _pv, ...hop } = second!;
     const bind = bindMcpCall(c.params.name, id, c.params.arguments);
-    meta["paztport/chain"] = writeToken([resigned, signStamp({ ...hop, ts, bind, prev: resigned.sig }, m.piKey)]);
+    meta["paztport/chain"] = writeToken([resigned, signStamp({ ...hop, ts, bind, prev: prevOf(resigned.sig) }, m.piKey)]);
     return c;
   }
   /** The calls of `lines` with two copies of toolu_a after it, at `t` and 1 ms after, reported by call id. */
@@ -1195,7 +1265,7 @@ describe("verifyEvidence: signed local steps", { timeout: 60_000 }, () => {
     const client = rs.find((x) => x.type === "client");
     const ring = readKeyring(client.keyring);
     const valueClient = {
-      v: 2, type: "client", keyring: ring.services, keyringSig: ring.sig, keyringNotAfter: ring.notAfter, policyPublicKey: ring.policy,
+      v: 3, type: "client", keyring: ring.services, keyringSig: ring.sig, keyringNotAfter: ring.notAfter, policyPublicKey: ring.policy,
       signedRoot: readRoot(client.root), rules: valueOf(client.rules), rulesProof: valueOf(client.rulesProof),
     };
     const inValueForm = (x: any) =>
@@ -1395,7 +1465,7 @@ describe("verifyEvidence: signed local steps", { timeout: 60_000 }, () => {
       const policy = generateKeyPair();
       const services = { ...ring.services, [extra]: ring.services.pi };
       const signedRoot = signRoot(decode(root.root), root.rootId, policy.privateKey, root.notAfter);
-      const sig = encode(sign(policy.privateKey, keyringSigningBytes(policy.publicKey, services, ring.notAfter)));
+      const sig = encode(rawSign(policy.privateKey, keyringSigningBytes(policy.publicKey, services, ring.notAfter, ED25519)));
       return { ...rec, keyring: tokenOf({ notAfter: ring.notAfter, policy: policy.publicKey, services, sig }), root: writeToken(signedRoot) };
     };
     expect(verifyClient(withName("pi-2"), [])).toBeDefined();
@@ -1429,16 +1499,17 @@ describe("verifyEvidence: signed local steps", { timeout: 60_000 }, () => {
   });
 
   it("proofsAreCheckedAgainstTheClientRoot", () => {
-    // an allowed call whose proof is removed no longer matches its signed routeAllowed
+    // an allowed call whose proof is removed: its stamp commits to the proof that was recorded (check 8b)
     const dropped = verifyEvidence(write(localLines, (rs) => { localOf(rs, "l_read").proof = null; }));
     expect(localResult(dropped, "l_read")).toBe("PROOF_MISMATCH");
-    // a signed "route not listed" that carries a proof
+    // a signed "route not listed" beside a stamp that commits to a proof, which proves the route: the recorded route
+    // verdict is not what the chain proves
     const listed = verifyEvidence(write(localLines, (rs) => { const x = localOf(rs, "l_read"); decide(x, (d) => { d.routeAllowed = false; }); resign(x); }));
     expect(localResult(listed, "l_read")).toBe("PROOF_MISMATCH");
-    // another route's proof does not prove this one
+    // another route's proof is not the one the stamp commits to
     const swapped = verifyEvidence(write(localLines, (rs) => { localOf(rs, "l_read").proof = localOf(rs, "l_note").proof; }));
     expect(localResult(swapped, "l_read")).toBe("PROOF_MISMATCH");
-    // a refusal for an unlisted route can't borrow a proof either
+    // a refusal for an unlisted route can't borrow a proof either: its stamp commits to none
     const borrowed = verifyEvidence(write(localLines, (rs) => { localOf(rs, "l_route").proof = localOf(rs, "l_read").proof; }));
     expect(localResult(borrowed, "l_route")).toBe("PROOF_MISMATCH");
   });
@@ -1517,7 +1588,7 @@ describe("verifyEvidence: signed local steps", { timeout: 60_000 }, () => {
       rechain(x, (c) => {
         const { sig: _sig, v: _v, ...fields } = c[0];
         c[0] = signStamp({ ...fields, inst: "pi-2" }, local.material.sessionKey);
-        c[1].prev = c[0].sig;
+        c[1].prev = prevOf(c[0].sig);
       });
       resign(x);
     }));
@@ -1546,7 +1617,7 @@ describe("verifyEvidence: signed local steps", { timeout: 60_000 }, () => {
     const three = structuredClone(rec);
     rechain(three, (c) => {
       const { sig: _sig, v: _v, ...fields } = c[1];
-      c.push(signStamp({ ...fields, prev: c[1].sig }, local.material.piKey));
+      c.push(signStamp({ ...fields, prev: prevOf(c[1].sig) }, local.material.piKey));
     });
     expect(verifyLocal(three, client, runOf, new Set())).toBe("BAD_SIGNATURE");
   });
@@ -1614,7 +1685,7 @@ describe("verifyEvidence: signed local steps", { timeout: 60_000 }, () => {
     evidence.write(clientRecord(material));
     const ts = Date.now();
     runs.start(PROMPT, ts);
-    evidence.write({ v: 2, type: "run", rid: runs.current()!.rid, ts, prompt: PROMPT });
+    evidence.write({ v: 3, type: "run", rid: runs.current()!.rid, ts, prompt: PROMPT });
     const gate = new LocalGate({
       mode: "enforce",
       material,

@@ -21,6 +21,10 @@ const RULES: SessionRules = {
 
 const DAY_MS = 86_400_000;
 const REGENERATE = "regenerate the demo keys with npm run setup-demo -- --force";
+/** The SDK's refusal of a key file or pin that holds no key text (keyTextOf). */
+const NOT_KEY_TEXT = "not a key text (<suite>.<base64url>): a key that names no signature suite was written for an earlier wire version, so make new keys";
+/** A key as protocol version 4 wrote it: the base64url alone, naming no suite. */
+const version4 = (key: string): string => key.slice("ed25519.".length);
 /** When the server's root and keyring stop being valid: 2100-01-01. */
 const NOT_AFTER = 4_102_444_800_000;
 
@@ -146,11 +150,12 @@ describe("loadServerConfig", () => {
     const pin = writeDir(cfg, (f) => {
       f["client-policy.pub"] = `${c}${cfg.pinnedClientKeys[0]}${c}`;
     });
-    expect(() => loadServerConfig(pin)).toThrow("is not a public key");
+    // the character stays in the text, which is then no key text by its grammar
+    expect(() => loadServerConfig(pin)).toThrow(`${pin}/client-policy.pub is ${NOT_KEY_TEXT}: ${REGENERATE}`);
     const key = writeDir(cfg, (f) => {
       f["github-tools.key"] = `${c}${cfg.signingKeys["github-tools"]}${c}`;
     });
-    expect(() => loadServerConfig(key)).toThrow("server policy refused: signingKeys[github-tools]");
+    expect(() => loadServerConfig(key)).toThrow(`${key}/github-tools.key is ${NOT_KEY_TEXT}: ${REGENERATE}`);
   });
   it("loadServerConfigIgnoresAStalePolicyKey", () => {
     const cfg = serverConfig();
@@ -199,19 +204,19 @@ describe("loadServerConfig", () => {
     expect(source).toContain("checkServerPolicy(cfg, now)");
   });
   it("loadServerConfigRefusesFilesWithoutAWindowAsMalformed", () => {
-    // each signed over its other fields alone, so only the missing window refuses it
+    // each signed over its other fields alone, in version 5's bytes, so only the missing window refuses it
     const { cfg, policyPrivateKey } = serverSetup();
     const { rootId, root } = cfg.signedRoot;
     const ring = writeDir(cfg, (f) => {
       const k = f["keyring.json"] as { notAfter?: number; sig: string };
       delete k.notAfter;
-      k.sig = encode(sign(policyPrivateKey, utf8("paztport-keyring\n" + canonicalize({ policy: cfg.policyPublicKey, services: cfg.keyring }))));
+      k.sig = encode(sign(policyPrivateKey, "paztport-keyring\n", utf8(canonicalize({ policy: cfg.policyPublicKey, services: cfg.keyring }))));
     });
     expect(() => loadServerConfig(ring)).toThrow(
       `malformed keyring.json in ${ring}: no member notAfter: ${REGENERATE}`,
     );
     const rootDir = writeDir(cfg, (f) => {
-      f["root.json"] = { rootId, root, sig: encode(sign(policyPrivateKey, utf8(`${rootId}|${root}`))) };
+      f["root.json"] = { rootId, root, sig: encode(sign(policyPrivateKey, "paztport-root\n", utf8(canonicalize({ root, rootId })))) };
     });
     expect(() => loadServerConfig(rootDir)).toThrow(
       `malformed root.json in ${rootDir}: no member notAfter: ${REGENERATE}`,
@@ -288,13 +293,30 @@ describe("loadServerConfig", () => {
     });
     expect(() => loadServerConfig(dir)).toThrow(`${dir}/client-policy.pub is missing: regenerate the demo keys with npm run setup-demo -- --force`);
   });
-  it("loadServerConfigRejectsAClientPinThatIsNotAPublicKey", () => {
-    for (const text of ["", "  \n", "not-a-key", generateKeyPair().privateKey]) {
+  it("loadServerConfigRejectsAClientPinThatHoldsNoKeyText", () => {
+    // a version 4 pin among them: it names no suite, and the message says to make new keys
+    for (const text of ["", "  \n", "not-a-key", version4(CLIENT_POLICY.publicKey), `${version4(CLIENT_POLICY.publicKey)}\n`]) {
       const dir = writeDir(serverConfig());
       writeFileSync(join(dir, "client-policy.pub"), text);
-      expect(() => loadServerConfig(dir), JSON.stringify(text)).toThrow(
-        `${dir}/client-policy.pub is not a public key: regenerate the demo keys with npm run setup-demo -- --force`,
-      );
+      expect(() => loadServerConfig(dir), JSON.stringify(text)).toThrow(`${dir}/client-policy.pub is ${NOT_KEY_TEXT}: ${REGENERATE}`);
+    }
+  });
+  it("loadServerConfigRefusesToStartOverAPinTheSdkCannotUse", () => {
+    // each is a key text, so the pin reads; none is a public key of a suite this SDK implements (isUsablePublicKey).
+    // The SDK would open every session unsafe under such a pin; this server has one client and does not start.
+    const short = `ed25519.${encode(decode(version4(CLIENT_POLICY.publicKey)).slice(0, 43))}`;
+    for (const text of ["mldsa44.AAAA", `mldsa44.${version4(CLIENT_POLICY.publicKey)}`, "ed25519.AAAA", short, generateKeyPair().privateKey]) {
+      const dir = writeDir(serverConfig());
+      writeFileSync(join(dir, "client-policy.pub"), text + "\n");
+      let message = "";
+      try {
+        loadServerConfig(dir);
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message, text.slice(0, 12)).toBe(`${dir}/client-policy.pub is not a public key this server can use: ${REGENERATE}`);
+      // the message names the file and never quotes what it holds
+      expect(message).not.toContain(text.slice(text.indexOf(".") + 1));
     }
   });
   it("loadServerConfigRejectsMalformedProof", () => {
@@ -352,21 +374,45 @@ describe("loadServerConfig", () => {
     });
     expect(() => loadServerConfig(dir)).toThrow(`server policy refused: the keyring has no key for the tools hop github-tools (loaded from ${dir}): ${REGENERATE}`);
   });
-  it("loadServerConfigRejectsUnusableKey", () => {
-    const dir = writeDir(serverConfig(), (f) => {
-      f["mcp-entry.key"] = "not-a-key";
-    });
-    expect(() => loadServerConfig(dir)).toThrow("signingKeys[mcp-entry] is not the entry's keyring key");
+  it("loadServerConfigRejectsAKeyFileThatHoldsNoKeyText", () => {
+    const cfg = serverConfig();
+    for (const text of ["not-a-key", version4(cfg.signingKeys["mcp-entry"]!)]) {
+      const dir = writeDir(cfg, (f) => {
+        f["mcp-entry.key"] = text;
+      });
+      let message = "";
+      try {
+        loadServerConfig(dir);
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message).toBe(`${dir}/mcp-entry.key is ${NOT_KEY_TEXT}: ${REGENERATE}`);
+      expect(message).not.toContain(text);
+    }
+  });
+  it("loadServerConfigRejectsAPrivateKeyTheSdkCannotUse", () => {
+    // a key text, so the file reads; the SDK's start-up check of the server's own keys refuses it, saying why
+    const cfg = serverConfig();
+    const cases: [string, string][] = [
+      ["mldsa44.AAAA", "the private key is in a signature suite this SDK does not implement"],
+      [cfg.keyring["mcp-entry"]!, "the private key is not an ed25519 private key"],
+    ];
+    for (const [text, why] of cases) {
+      const dir = writeDir(cfg, (f) => {
+        f["mcp-entry.key"] = text;
+      });
+      expect(() => loadServerConfig(dir)).toThrow(`server policy refused: signingKeys[mcp-entry] cannot be used: ${why} (loaded from ${dir}): ${REGENERATE}`);
+    }
   });
   it("loadServerConfigKeyringProtoKeyIsOrdinary", () => {
     const { cfg, policyPrivateKey } = serverSetup();
     const dir = writeDir(cfg);
     const path = join(dir, "keyring.json");
-    const services = JSON.parse(JSON.stringify(cfg.keyring).replace("{", '{"__proto__":"x",')) as Record<string, string>;
+    const services = JSON.parse(JSON.stringify(cfg.keyring).replace("{", '{"__proto__":"mldsa44.AAAA",')) as Record<string, string>;
     const ring = signKeyring(services, cfg.policyPublicKey, policyPrivateKey, NOT_AFTER);
     writeFileSync(path, JSON.stringify({ services: ring.services, policy: ring.policy, sig: ring.sig, notAfter: ring.notAfter }));
     const loaded = loadServerConfig(dir);
     expect(Object.hasOwn(loaded.keyring, "__proto__")).toBe(true);
-    expect(loaded.keyring["__proto__"]).toBe("x");
+    expect(loaded.keyring["__proto__"]).toBe("mldsa44.AAAA");
   });
 });

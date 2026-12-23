@@ -9,7 +9,7 @@
 
 import { createInterface } from "node:readline";
 import {
-  bindResponse, bindResult, commitBlock, extensionSettings, INFLUENCE, influenceBlock, newContentId, signStamp,
+  bindResponse, bindResult, commitBlock, commitProof, extensionSettings, INFLUENCE, influenceBlock, newContentId, prevOf, signStamp,
   writeToken, type JsonValue, type ResponseAttestation,
 } from "@paztport/core";
 import { bindMcpCall, McpServerSession, META_ATTESTATION, refusedToolResult } from "@paztport/mcp";
@@ -35,12 +35,12 @@ function attested(params: Record<string, any>): object {
   const base = { rid: check.rid, ts: Date.now(), inst: policy.inst, sess: check.session.sess };
   const took = bindMcpCall(params.name, check.callId, params.arguments ?? {});
   const s0 = signStamp(
-    { ...base, svc: entry, rcv: hop, bind: took, ext: commitBlock(blocks[0]!), prev: "" },
+    { ...base, svc: entry, rcv: hop, bind: took, ext: commitBlock(blocks[0]!), proof: commitProof(policy.routeProof), prev: "" },
     policy.signingKeys[entry]!,
   );
   const answered = bindResponse(resultHash, check.callId);
   const s1 = signStamp(
-    { ...base, svc: hop, rcv: check.caller, bind: answered, ext: commitBlock(blocks[1]!), prev: s0.sig },
+    { ...base, svc: hop, rcv: check.caller, bind: answered, ext: commitBlock(blocks[1]!), proof: "", prev: prevOf(s0.sig) },
     policy.signingKeys[hop]!,
   );
   const attestation: ResponseAttestation = { blocks, chain: [s0, s1], proof: policy.routeProof, resultHash };

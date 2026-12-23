@@ -998,7 +998,7 @@ function openDrawer(step, ctx, opener) {
       {},
       h("h3", {}, "Signed request chain"),
       Array.isArray(chain)
-        ? [h("p", { class: "note" }, "Each link is signed by the part of the system that passed the request on, and carries the signature of the link before it."), chainList(chain)]
+        ? [h("p", { class: "note" }, "Each link is signed by the part of the system that passed the request on, and carries a hash of the signature of the link before it."), chainList(chain)]
         : unreadable(call, "paztport/chain")
           ? unreadableNote("request chain")
           : h("p", { class: "muted" }, attested ? "No signed request was recorded for this call." : "Paztport was off for this run, so requests were not signed."),

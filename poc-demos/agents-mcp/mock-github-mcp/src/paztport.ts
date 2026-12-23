@@ -4,8 +4,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  isEd25519PublicKey,
-  keyFileText,
+  isUsablePublicKey,
+  keyTextOf,
   readKeyringFile,
   readProofBundleFile,
   readReplyCertFile,
@@ -21,8 +21,17 @@ const ROUTE = routeOf(HOPS);
 /** The fix for files that are missing, malformed, expired, or that do not agree with each other. */
 const REGENERATE = "regenerate the demo keys with npm run setup-demo -- --force";
 
-function readText(path: string): string {
-  return keyFileText(readFileSync(path, "utf8"));
+/**
+ * The key text the key file or pin at `path` holds. A file that holds none, as one written for an earlier wire version
+ * does, is refused naming the file and the fix, never quoting its text.
+ */
+function readKey(path: string): string {
+  const text = readFileSync(path, "utf8");
+  try {
+    return keyTextOf(text);
+  } catch (e) {
+    throw new Error(`${path} is ${(e as Error).message}: ${REGENERATE}`);
+  }
 }
 
 /** Runs the SDK's whole server-policy check at `now`; its refusal is passed on with where the files came from and the fix. */
@@ -58,7 +67,8 @@ function readReplyCert(path: string): ReplyCert {
 
 /**
  * Loads and validates the files the policy-tool keygen and policy CLIs write into one directory, including the
- * reply certificate, and the client policy key the server pins (client-policy.pub, written by setup-demo). It reads
+ * reply certificate, and the client policy key the server pins (client-policy.pub, written by setup-demo), which must
+ * be a public key this SDK can use. It reads
  * no policy private key, and leaves every judgement of the material, its signatures, lifetime and agreement, to the
  * SDK's checkServerPolicy at `now`. The root is read whole and the keyring's window kept; a window that is missing or
  * not an integer is refused.
@@ -75,15 +85,16 @@ export function loadServerConfig(dir: string, now: number = Date.now()): ServerP
   const replyCert = readReplyCert(certPath);
   const pinPath = join(dir, "client-policy.pub");
   if (!existsSync(pinPath)) {
-    throw new Error(`${pinPath} is missing: regenerate the demo keys with npm run setup-demo -- --force`);
+    throw new Error(`${pinPath} is missing: ${REGENERATE}`);
   }
-  const clientPin = readText(pinPath);
-  if (!isEd25519PublicKey(clientPin)) {
-    throw new Error(`${pinPath} is not a public key: regenerate the demo keys with npm run setup-demo -- --force`);
+  const clientPin = readKey(pinPath);
+  // the SDK opens unsafe sessions for a pinned key it cannot use; this demo has one client, so it refuses to start
+  if (!isUsablePublicKey(clientPin)) {
+    throw new Error(`${pinPath} is not a public key this server can use: ${REGENERATE}`);
   }
   const cfg: ServerPolicy = {
     policyPublicKey: ring.policy,
-    signingKeys: { "mcp-entry": readText(join(dir, "mcp-entry.key")), "github-tools": readText(join(dir, "github-tools.key")) },
+    signingKeys: { "mcp-entry": readKey(join(dir, "mcp-entry.key")), "github-tools": readKey(join(dir, "github-tools.key")) },
     keyring: ring.services,
     keyringSig: ring.sig,
     keyringNotAfter: ring.notAfter,

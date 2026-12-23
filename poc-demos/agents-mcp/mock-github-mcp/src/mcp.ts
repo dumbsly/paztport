@@ -1,6 +1,7 @@
 // Copyright 2026 The Paztport Authors
 // SPDX-License-Identifier: Apache-2.0
 
+import { NoSession } from "@paztport/core";
 import { InvalidParams } from "@paztport/mcp";
 
 export type CallToolResult = {
@@ -27,6 +28,9 @@ export type McpHandlerOptions = {
   callTool(name: string, params: Record<string, unknown>): Promise<CallToolResult>;
   methods?: Record<string, (params: unknown) => Promise<unknown>>;
 };
+
+/** The JSON-RPC code for a handshake that opens no session: one of the codes left to the server (-32000 to -32099). */
+export const NO_SESSION_CODE = -32000;
 
 const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const FALLBACK_VERSION = "2025-06-18";
@@ -71,6 +75,9 @@ export function createMcpHandler(opts: McpHandlerOptions): { handle(message: unk
       return { code: -32601, message: "Method not found" };
     } catch (e) {
       if (e instanceof InvalidParams) return { code: -32602, message: `Invalid params: ${e.message}` };
+      // a handshake request that reads and opens no session: an error that is neither Method not found nor Invalid
+      // params, so the client takes its replacement path (spec sessions.md, The request)
+      if (e instanceof NoSession) return { code: NO_SESSION_CODE, message: `No session: ${e.message}` };
       return { code: -32603, message: "Internal error" };
     }
   }

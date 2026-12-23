@@ -336,7 +336,9 @@ export function checkRun(input: {
 
   if (!report.ok) {
     const bad = report.items.find((i) => !NOT_FAILURES.includes(i.result));
-    problems.push(bad === undefined ? "evidence.jsonl did not verify" : `evidence.jsonl line ${bad.line}: ${bad.type} ${bad.result}`);
+    // a file refused whole has its reason, as one in an earlier evidence format does: that is the problem to show
+    if (report.problem !== undefined) problems.push(`evidence.jsonl: ${report.problem}`);
+    else problems.push(bad === undefined ? "evidence.jsonl did not verify" : `evidence.jsonl line ${bad.line}: ${bad.type} ${bad.result}`);
   }
   for (const p of report.pins) {
     if (expectedPin !== undefined && p !== expectedPin) problems.push(`evidence.jsonl is pinned to server key ${p}, not ${input.pinOwner ?? "this eval's"} server key ${expectedPin}`);

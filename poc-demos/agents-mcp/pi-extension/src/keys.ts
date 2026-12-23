@@ -6,8 +6,9 @@ import { join } from "node:path";
 import {
   decode,
   describeNotAfter,
-  keyFileText,
   keyPairMatches,
+  keyTextOf,
+  privateKeyProblem,
   provesPath,
   readKeyringFile,
   readLocalRulesFile,
@@ -63,12 +64,28 @@ function requireCurrent(path: string, notAfter: number, now: number): void {
   }
 }
 
-function readText(dir: string, name: string): string {
+/**
+ * The private key in the file `name` of `dir`. A file that holds no key text, as one written for an earlier wire
+ * version does, or a key this SDK cannot sign with, is refused naming the file and the fix, never quoting the key.
+ */
+function readPrivateKey(dir: string, name: string): string {
+  let text: string;
   try {
-    return keyFileText(readFileSync(join(dir, name), "utf8"));
+    text = readFileSync(join(dir, name), "utf8");
   } catch (e) {
     throw new Error(`cannot read ${name} in ${dir}: ${(e as Error).message}`);
   }
+  let key: string;
+  try {
+    key = keyTextOf(text);
+  } catch (e) {
+    throw new Error(`${name} in ${dir} is ${(e as Error).message}: ${REGENERATE}`);
+  }
+  const problem = privateKeyProblem(key);
+  if (problem !== null) {
+    throw new Error(`${name} in ${dir} cannot be used: ${problem}: ${REGENERATE}`);
+  }
+  return key;
 }
 
 /** The file `name` in `dir` as `read` reads it; a file that does not read is refused naming the file and the fix. */
@@ -86,12 +103,43 @@ function readAs<T>(dir: string, name: string, read: (bytes: Uint8Array) => T): T
   }
 }
 
-/** Returns the key text of a pin file without its surrounding JSON whitespace (the server policy public key). */
+/**
+ * The key text a pin file holds (the server policy public key), without its surrounding JSON whitespace. Throws for
+ * a file that cannot be read or holds no key text, as an empty one does and one written for an earlier wire version.
+ */
 export function readPin(path: string): string {
+  let text: string;
   try {
-    return keyFileText(readFileSync(path, "utf8"));
+    text = readFileSync(path, "utf8");
   } catch (e) {
     throw new Error(`cannot read pin file ${path}: ${(e as Error).message}`);
+  }
+  try {
+    return keyTextOf(text);
+  } catch (e) {
+    throw new Error(`pin file ${path} is ${(e as Error).message}`);
+  }
+}
+
+/**
+ * Throws when the pin file at `path` holds text that is not a key text, naming the file and the fix: a pin an earlier
+ * wire version wrote is a start-up error, not an unsafe session. A file that is missing or holds nothing is left to
+ * the handshake, which opens no attested session without a pin (PIN_MISSING).
+ */
+export function checkPinFile(path: string): void {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    return;
+  }
+  if (/^[ \t\n\r]*$/.test(text)) {
+    return;
+  }
+  try {
+    keyTextOf(text);
+  } catch (e) {
+    throw new Error(`pin file ${path} is ${(e as Error).message}: ${REGENERATE}`);
   }
 }
 
@@ -101,7 +149,8 @@ export function readPin(path: string): string {
  * is checked with the policy public key alone, so the policy private key (policy.key) is not read.
  * Keys and keyring come from `dir`; root.json, proofs-pi.json and rules.json come from `policyDir` (the client root,
  * or the local-tools root that also binds the folder rules). The keyring must be signed by its policy key over its
- * notAfter, and a rules.json covered by a verifying proof for its hash, or loading fails. The root is read whole; a
+ * notAfter, and a rules.json covered by a verifying proof for its hash, or loading fails. Each private key is checked
+ * as it is read (privateKeyProblem): one this SDK cannot sign with fails loading, naming its file. The root is read whole; a
  * window that is missing or not an integer is refused. At `now` the keyring and the root must each be current (at
  * their notAfter they still are), each judged only after its signature verified; otherwise loading fails naming the
  * file and the fix. Each with no more than WARN_WITHIN_MS left is passed to `warn` as one line
@@ -115,8 +164,8 @@ export function loadClientMaterial(dir: string, policyDir: string = dir, now: nu
   const keyringNotAfter = ring.notAfter;
   const signedRoot = readAs(policyDir, "root.json", readRootFile);
   const m = {
-    sessionKey: readText(dir, "session.key"),
-    piKey: readText(dir, "pi.key"),
+    sessionKey: readPrivateKey(dir, "session.key"),
+    piKey: readPrivateKey(dir, "pi.key"),
   };
 
   if (!verifyRoot(signedRoot, policyPublicKey)) {

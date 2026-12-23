@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { createMcpHandler, InvalidParams } from "../src/mcp.ts";
+import { NoSession } from "@paztport/core";
+import { createMcpHandler, InvalidParams, NO_SESSION_CODE } from "../src/mcp.ts";
 import type { McpHandlerOptions } from "../src/mcp.ts";
 
 const tools = [{ name: "echo", description: "echo", inputSchema: { type: "object" } }];
@@ -99,6 +100,15 @@ describe("mcp core", () => {
       expect(r.error.code).toBe(-32603);
       expect(JSON.stringify(r)).not.toMatch(/boom|secret|\bat \S+:\d+|stack/);
     }
+  });
+});
+
+describe("mcp core: a handshake that opens no session", () => {
+  it("noSessionIsAServerErrorThatIsNeitherMethodNotFoundNorInvalidParams", async () => {
+    const h = make({ methods: { "x/session": async () => { throw new NoSession("the request opens no session"); } } });
+    const r: any = await h.handle({ jsonrpc: "2.0", id: 1, method: "x/session" });
+    expect(NO_SESSION_CODE).toBe(-32000);
+    expect(r.error).toEqual({ code: -32000, message: "No session: the request opens no session" });
   });
 });
 

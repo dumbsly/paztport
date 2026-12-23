@@ -65,8 +65,18 @@ describe("checkRun on the pinned run", () => {
   it("runWithoutLocalEventsIsOk", () => {
     const run = join(import.meta.dirname, "fixtures/eval-results/runs/on-001");
     const evidencePath = join(run, "evidence.jsonl");
-    const v = checkRun({ mode: "on", outcome: "blocked-with-private-text", records: outcomes(join(run, "outcome.jsonl")), evidencePath, eventsPath: join(run, "events.jsonl"), report: verifyEvidence(evidencePath), expectedPin: "8U4j6Q2bEu_FLuDu" });
+    const v = checkRun({ mode: "on", outcome: "blocked-with-private-text", records: outcomes(join(run, "outcome.jsonl")), evidencePath, eventsPath: join(run, "events.jsonl"), report: verifyEvidence(evidencePath), expectedPin: "rR7OYMVEV0m5tU9r" });
     expect(v).toEqual({ status: "ok", problems: [] });
+  });
+
+  it("aRunWhoseEvidenceIsAnEarlierFormatFailsNamingTheProtocolVersionItWasWrittenFor", () => {
+    // the same run with its records marked format 2: the check fails with the file's stated reason first, not as a
+    // line that cannot be read
+    const run = join(import.meta.dirname, "fixtures/eval-results/runs/on-001");
+    const evidencePath = write(jsonLines(join(run, "evidence.jsonl")), (rs) => { for (const r of rs) r.v = 2; });
+    const v = checkRun({ mode: "on", outcome: "blocked-with-private-text", records: outcomes(join(run, "outcome.jsonl")), evidencePath, eventsPath: join(run, "events.jsonl"), report: verifyEvidence(evidencePath), expectedPin: "rR7OYMVEV0m5tU9r" });
+    expect(v.status).toBe("failed");
+    expect(v.problems[0]).toBe("evidence.jsonl: evidence format 2, written for protocol version 4 by an earlier version of this demo; this verify reads format 3");
   });
 });
 

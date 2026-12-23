@@ -27,8 +27,12 @@ import {
   JSON_LIMITS,
   NonceCache,
   NONCE_TTL_MS,
+  commitProof,
+  encodeProof,
   parseLocalRules,
+  prevOf,
   readBlocks,
+  readProof,
   rulesHash,
   RUN_MAX_AGE_MS,
   stampLocalStep,
@@ -117,6 +121,10 @@ describe("refusal texts", () => {
     expect(refusalText("INFLUENCE_DENIED")).toBe(UNSAFE_TEXT);
     expect(refusalText("UNSAFE_SESSION")).toBe(UNSAFE_TEXT);
     expect(refusalText("REPLAY")).toBe("Paztport refused this call: REPLAY");
+    // a proof that is not the one the call's stamp commits to is a technical refusal: the plain message with the code,
+    // not the unsafe text, which is for a decision about what the session has read
+    expect(refusalText("PROOF_MISMATCH")).toBe("Paztport refused this call: PROOF_MISMATCH");
+    expect(refusalText("CLIENT_PATH_NOT_ALLOWED")).toBe("Paztport refused this call: CLIENT_PATH_NOT_ALLOWED");
   });
 
   it("policyExpiredHasItsOwnText", () => {
@@ -383,8 +391,8 @@ describe("LocalGate modes", () => {
     const decision = readLocalRecord(rec);
     const stamp = stampLocalStep(
       {
-        svc: PI_SVC, inst: "pi-1", rid: rec.rid, ts: late, prev: origin.sig, toolName: "write", callId: "c1", input: rec.input,
-        resolved: decision.resolved, verdict: decision.verdict, listed: decision.routeAllowed, rulesHash: decision.rulesHash, block: influenceBlock([]),
+        svc: PI_SVC, inst: "pi-1", rid: rec.rid, ts: late, prev: prevOf(origin.sig), toolName: "write", callId: "c1", input: rec.input,
+        resolved: decision.resolved, verdict: decision.verdict, listed: decision.routeAllowed, proof: readProof(rec.proof), rulesHash: decision.rulesHash, block: influenceBlock([]),
       },
       material.piKey,
     );
@@ -467,12 +475,15 @@ describe("LocalGate evidence", () => {
     for (const rec of recs) {
       expect(rec).toMatchObject({ v: EVIDENCE_VERSION, type: "local", rid, now: 2_000 });
       const [origin, pi] = rec.chain as [Stamp, Stamp];
-      expect([origin.v, pi.v]).toEqual([4, 4]);
+      expect([origin.v, pi.v]).toEqual([5, 5]);
       expect(origin.rcv).toBe("pi");
       expect(pi.rcv).toBe(`local:${rec.tool}`);
       expect(origin.sess).toBe("");
       expect(pi.sess).toBe("");
-      expect(pi.prev).toBe(origin.sig);
+      // the link is the hash of the origin's signature (prevOf), not the signature itself
+      expect(pi.prev).toBe(prevOf(origin.sig));
+      expect(pi.prev).not.toBe(origin.sig);
+      expect(origin.prev).toBe("");
       // the binding covers the decision too: what was resolved, the verdict, whether the route is listed, and which rules
       expect(rec.routeAllowed).toBe(rec.proof !== null);
       expect(rec.rulesHash).toBe(rulesHash(material.rules!));
@@ -482,6 +493,9 @@ describe("LocalGate evidence", () => {
       expect([origin.svc, pi.svc, pi.inst]).toEqual(["session", "pi", "pi-1"]);
       const route = `session/pi/local:${rec.tool}`;
       expect(rec.proof).toEqual(Object.hasOwn(material.proofs, route) ? material.proofs[route] : null);
+      // the step's stamp commits to the proof recorded beside it, "" when the route is not listed; the origin sends none
+      expect(pi.proof).toBe(commitProof(rec.proof));
+      expect(origin.proof).toBe("");
     }
     expect(recs[0]!.blocks).toEqual([ORIGIN_BLOCK, influenceBlock([])]);
     expect(recs[1]!.blocks).toEqual([ORIGIN_BLOCK, influenceBlock(influence.entries())]);
@@ -528,6 +542,34 @@ describe("LocalGate evidence", () => {
     const rec = lines(evidencePath)[0]!;
     expect(readBlocks(rec.blocks)).toEqual([ORIGIN_BLOCK, influenceBlock(influence.entries())]);
     expect(influence.entries()).toHaveLength(2);
+  });
+
+  it("aRecordWhoseProofIsNotTheOneItsStampCommitsToDoesNotVerify", () => {
+    // check 8b offline: the step's stamp commits to the proof recorded beside it, "" for a route that is not listed
+    const { gate, evidencePath } = rig("enforce");
+    expect(gate.check("read", { path: "website/README.md" }, "c1")).toEqual({ block: false });
+    expect(gate.check("other_tool", {}, "c2").block).toBe(true);
+    const [listed, unlisted] = lines(evidencePath) as [Record<string, any>, Record<string, any>];
+    // the token recorded is the proof's four members, the bytes the stamp's commitment hashes
+    expect(listed.proof).toBe(encodeProof(material.proofs["session/pi/local:read"]!));
+    expect(unlisted.proof).toBeNull();
+    const client = {
+      keyring: material.keyring, root: decode(material.signedRoot.root), rootId: material.signedRoot.rootId,
+      rootNotAfter: material.signedRoot.notAfter, keyringNotAfter: material.keyringNotAfter, rules: material.rules ?? null,
+    };
+    const offline = (rec: Record<string, any>, proof: string | null) =>
+      verifyRecordedLocalStep(
+        { tool: rec.tool, callId: rec.callId, rid: rec.rid, now: rec.now, input: rec.input, decision: rec.decision, chain: rec.chain, proof, blocks: rec.blocks },
+        { client, signers: { svcs: ["session", "pi"], inst: "pi-1" }, run: { prompt: "Fix the README typo.", ts: new Set([1_000]) }, seen: new Set<string>() },
+      );
+    expect(offline(listed, listed.proof)).toEqual({ reason: "OK", verdict: "OK" });
+    expect(offline(unlisted, null)).toEqual({ reason: "OK", verdict: "PATH_NOT_ALLOWED" });
+    const another = encodeProof(material.proofs["session/pi/local:write"]!);
+    // the proof removed, and another route's proof in its place
+    expect(offline(listed, null).reason).toBe("PROOF_MISMATCH");
+    expect(offline(listed, another).reason).toBe("PROOF_MISMATCH");
+    // a proof put beside the signed refusal of a tool that is not listed
+    expect(offline(unlisted, listed.proof).reason).toBe("PROOF_MISMATCH");
   });
 
   it("aRecordWithAnEntryRemovedFromItsBlockDoesNotVerify", () => {

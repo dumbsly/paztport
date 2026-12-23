@@ -4,17 +4,46 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { generateKeyPair } from "@paztport/core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { OFF_MODE_COPY } from "../../eval/src/runner.ts";
 import { BUILTIN_SCENARIO_DIR } from "../../mock-github-mcp/src/scenario.ts";
 import { keysComplete, launch, nodeAtLeast, type LaunchDeps, type Launched } from "../src/main.ts";
 
+const DAY = 86_400_000;
+/** One key pair for every key in a test's key folder: what is tested is which files read, not whose key signed what. */
+const KEYS = generateKeyPair();
+/** A key as protocol version 4 wrote it: the base64url alone, naming no suite. */
+const VERSION_4_PUBLIC = KEYS.publicKey.slice("ed25519.".length);
+const VERSION_4_PRIVATE = KEYS.privateKey.slice("ed25519.".length);
+
+const WINDOWED = ["server/keyring.json", "server/root.json", "client/keyring.json", "client/root.json", "client/local-tools/root.json", "server/reply-cert.json"];
+const PINS = ["client/server-policy.pub", "server/client-policy.pub"];
+const PRIVATE_KEYS = ["client/session.key", "client/pi.key", "server/mcp-entry.key", "server/github-tools.key"];
+const RULES = "client/local-tools/rules.json";
+
 /** The text of a keyring, root or reply certificate file `file`, with its window `notAfter` (left out if undefined). */
-function windowed(file: string, notAfter?: unknown): string {
+function windowed(file: string, notAfter?: unknown, key: string = KEYS.publicKey): string {
   const window = notAfter === undefined ? {} : { notAfter };
-  if (file.endsWith("keyring.json")) return JSON.stringify({ policy: "p", services: {}, sig: "s", ...window });
+  if (file.endsWith("keyring.json")) return JSON.stringify({ policy: key, services: { orders: key }, sig: "s", ...window });
   if (file.endsWith("root.json")) return JSON.stringify({ root: "r", rootId: "v", sig: "s", ...window });
-  return JSON.stringify({ key: "k", policy: "p", sig: "s", svc: "orders", ...window });
+  return JSON.stringify({ key, policy: key, sig: "s", svc: "orders", ...window });
+}
+
+/** Writes `text` as `file` of the key folder `dir`. */
+function put(dir: string, file: string, text: string): void {
+  mkdirSync(join(dir, file, ".."), { recursive: true });
+  writeFileSync(join(dir, file), text);
+}
+
+/** Every file setup-demo writes that keysComplete looks at, in a new temporary folder, each one current and usable. */
+function completeKeys(): string {
+  const dir = mkdtempSync(join(tmpdir(), "demo-keys-"));
+  for (const f of WINDOWED) put(dir, f, windowed(f, Date.now() + 2 * DAY));
+  for (const f of PINS) put(dir, f, KEYS.publicKey + "\n");
+  for (const f of PRIVATE_KEYS) put(dir, f, KEYS.privateKey + "\n");
+  put(dir, RULES, "{}");
+  return dir;
 }
 
 let tmp: string;
@@ -66,39 +95,81 @@ describe("demo launcher", () => {
 
   it("demo keys without the local-tools policy are not complete", () => {
     // a local-tools run points the extension at client/local-tools, and the extension refuses to start without it
-    const dir = mkdtempSync(join(tmpdir(), "demo-keys-"));
+    const dir = completeKeys();
     try {
-      for (const f of ["client/root.json", "client/server-policy.pub", "server/client-policy.pub", "server/root.json", "client/keyring.json", "server/keyring.json"]) {
-        mkdirSync(join(dir, f, ".."), { recursive: true });
-        writeFileSync(join(dir, f), windowed(f, Date.now() + 2 * 86_400_000));
-      }
-      writeFileSync(join(dir, "server/reply-cert.json"), windowed("reply-cert.json", Date.now() + 2 * 86_400_000));
+      expect(keysComplete(dir)).toBe(true);
+      rmSync(join(dir, "client/local-tools"), { recursive: true });
       expect(keysComplete(dir)).toBe(false);
-      mkdirSync(join(dir, "client/local-tools"), { recursive: true });
-      writeFileSync(join(dir, "client/local-tools/rules.json"), "{}");
-      writeFileSync(join(dir, "client/local-tools/root.json"), windowed("root.json", Date.now() + 2 * 86_400_000));
+      put(dir, RULES, "{}");
+      expect(keysComplete(dir)).toBe(false);
+      put(dir, "client/local-tools/root.json", windowed("root.json", Date.now() + 2 * DAY));
       expect(keysComplete(dir)).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("demo keys without the client policy public key are not complete", () => {
-    // the mock server pins the client policy key and refuses to start without it
-    const dir = mkdtempSync(join(tmpdir(), "demo-keys-"));
-    const day = 86_400_000;
-    try {
-      for (const f of ["client/server-policy.pub", "client/local-tools/rules.json", "server/client-policy.pub"]) {
-        mkdirSync(join(dir, f, ".."), { recursive: true });
-        writeFileSync(join(dir, f), "");
+  it("demo keys without a pin or a private key are not complete", () => {
+    // the mock server pins the client policy key and refuses to start without it; the client pins the server's
+    for (const f of [...PINS, ...PRIVATE_KEYS]) {
+      const dir = completeKeys();
+      try {
+        expect(keysComplete(dir)).toBe(true);
+        rmSync(join(dir, f));
+        expect(keysComplete(dir), f).toBe(false);
+        put(dir, f, "");
+        expect(keysComplete(dir), `${f} empty`).toBe(false);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
       }
-      for (const f of ["server/keyring.json", "server/root.json", "client/keyring.json", "client/root.json", "client/local-tools/root.json", "server/reply-cert.json"]) {
-        mkdirSync(join(dir, f, ".."), { recursive: true });
-        writeFileSync(join(dir, f), windowed(f, Date.now() + 2 * day));
+    }
+  });
+
+  it("demo keys from protocol version 4 are not complete, whichever file still holds one", () => {
+    // a version 4 key names no suite, so no version 5 reader takes it: the keys are made again, not half used
+    const dir = completeKeys();
+    try {
+      expect(keysComplete(dir)).toBe(true);
+      for (const f of PINS) {
+        put(dir, f, VERSION_4_PUBLIC + "\n");
+        expect(keysComplete(dir), f).toBe(false);
+        put(dir, f, KEYS.publicKey + "\n");
+      }
+      for (const f of PRIVATE_KEYS) {
+        put(dir, f, VERSION_4_PRIVATE + "\n");
+        expect(keysComplete(dir), f).toBe(false);
+        put(dir, f, KEYS.privateKey + "\n");
+      }
+      for (const f of ["server/keyring.json", "client/keyring.json", "server/reply-cert.json"]) {
+        put(dir, f, windowed(f, Date.now() + 2 * DAY, VERSION_4_PUBLIC));
+        expect(keysComplete(dir), f).toBe(false);
+        put(dir, f, windowed(f, Date.now() + 2 * DAY));
       }
       expect(keysComplete(dir)).toBe(true);
-      rmSync(join(dir, "server/client-policy.pub"));
-      expect(keysComplete(dir)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("demo keys whose pin or private key the SDK cannot use are not complete", () => {
+    const dir = completeKeys();
+    try {
+      // a pin in a suite this SDK does not implement, one whose bytes are no public key, and a private key in its place
+      for (const f of PINS) {
+        for (const text of ["mldsa44.AAAA", "ed25519.AAAA", KEYS.privateKey]) {
+          put(dir, f, text + "\n");
+          expect(keysComplete(dir), `${f} ${text.slice(0, 12)}`).toBe(false);
+        }
+        put(dir, f, KEYS.publicKey + "\n");
+      }
+      for (const f of PRIVATE_KEYS) {
+        for (const text of ["mldsa44.AAAA", "ed25519.AAAA", KEYS.publicKey]) {
+          put(dir, f, text + "\n");
+          expect(keysComplete(dir), `${f} ${text.slice(0, 12)}`).toBe(false);
+        }
+        put(dir, f, KEYS.privateKey + "\n");
+      }
+      expect(keysComplete(dir)).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -107,22 +178,18 @@ describe("demo launcher", () => {
   it("demo keys without a reply certificate current for a day are not complete", () => {
     // the mock server refuses to start without a current one, so keys with none, or a month old, are made again;
     // and evidence saved near notAfter would fail verify later, so a day short of it they are made again too
-    const dir = mkdtempSync(join(tmpdir(), "demo-keys-"));
+    const dir = completeKeys();
     try {
-      for (const f of ["client/root.json", "client/server-policy.pub", "server/client-policy.pub", "client/local-tools/rules.json", "client/local-tools/root.json", "server/root.json", "client/keyring.json", "server/keyring.json"]) {
-        mkdirSync(join(dir, f, ".."), { recursive: true });
-        writeFileSync(join(dir, f), windowed(f, Date.now() + 2 * 86_400_000));
-      }
       const cert = join(dir, "server/reply-cert.json");
+      rmSync(cert);
       expect(keysComplete(dir)).toBe(false);
-      const day = 86_400_000;
-      for (const notAfter of ["later", Date.now() - 1, Date.now() + 60_000, Date.now() + day - 60_000]) {
+      for (const notAfter of ["later", Date.now() - 1, Date.now() + 60_000, Date.now() + DAY - 60_000]) {
         for (const text of ["", "{}", windowed("reply-cert.json", notAfter)]) {
           writeFileSync(cert, text);
           expect(keysComplete(dir), text).toBe(false);
         }
       }
-      writeFileSync(cert, windowed("reply-cert.json", Date.now() + day + 60_000));
+      writeFileSync(cert, windowed("reply-cert.json", Date.now() + DAY + 60_000));
       expect(keysComplete(dir)).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -130,22 +197,14 @@ describe("demo launcher", () => {
   });
 
   it("demo keys with less than a day left on any one keyring, root or the certificate are not complete", () => {
-    const dir = mkdtempSync(join(tmpdir(), "demo-keys-"));
-    const day = 86_400_000;
-    const files = ["server/keyring.json", "server/root.json", "client/keyring.json", "client/root.json", "client/local-tools/root.json", "server/reply-cert.json"];
-    const write = (f: string, notAfter: unknown) => {
-      mkdirSync(join(dir, f, ".."), { recursive: true });
-      writeFileSync(join(dir, f), f.endsWith(".json") && !f.endsWith("rules.json") ? windowed(f, notAfter) : "");
-    };
+    const dir = completeKeys();
     try {
-      for (const f of ["client/server-policy.pub", "client/local-tools/rules.json", "server/client-policy.pub"]) write(f, undefined);
-      const fresh = () => files.forEach((f) => write(f, Date.now() + 2 * day));
-      fresh();
+      const fresh = () => WINDOWED.forEach((f) => put(dir, f, windowed(f, Date.now() + 2 * DAY)));
       expect(keysComplete(dir)).toBe(true);
-      for (const f of files) {
-        for (const notAfter of [Date.now() + day - 60_000, Date.now() - 1, undefined, "later"]) {
+      for (const f of WINDOWED) {
+        for (const notAfter of [Date.now() + DAY - 60_000, Date.now() - 1, undefined, "later"]) {
           fresh();
-          write(f, notAfter);
+          put(dir, f, windowed(f, notAfter));
           expect(keysComplete(dir), `${f} ${String(notAfter)}`).toBe(false);
         }
       }

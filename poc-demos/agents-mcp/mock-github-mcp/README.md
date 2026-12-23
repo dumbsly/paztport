@@ -28,11 +28,12 @@ node mock-github-mcp/src/main.ts --mode enforce --outcome-log run.jsonl --canary
   certificate for `mcp-entry`'s key), `mcp-entry.key` and `github-tools.key` (they sign each response, and
   `mcp-entry.key` also signs session replies), and `client-policy.pub`, the one client policy key it opens
   attested sessions for. It reads no policy private key. It refuses to start, with a message naming
-  `npm run setup-demo -- --force`, when `client-policy.pub` is missing or unusable, `reply-cert.json` is missing or
-  malformed, or `keyring.json`, `root.json` or `proofs-mcp-entry.json` does not read as its file (a `notAfter` that
+  `npm run setup-demo -- --force`, when `client-policy.pub` is missing, holds no key text (`<suite>.<base64url>`) or
+  holds a key that is not a public key of a suite the SDK implements, when `mcp-entry.key` or `github-tools.key`
+  holds no key text, when `reply-cert.json` is missing or malformed, or `keyring.json`, `root.json` or `proofs-mcp-entry.json` does not read as its file (a `notAfter` that
   is missing or not an integer included), and otherwise on whatever the SDK's `checkServerPolicy` refuses: a
-  keyring or root expired or not signed by the policy key; a signing key that is not its service's keyring key
-  (`mcp-entry` or `github-tools`); a route proof for `mcp-entry/github-tools` that does not prove against the root;
+  keyring or root expired or not signed by the policy key; a signing key the SDK cannot sign with, or one that is
+  not its service's keyring key (`mcp-entry` or `github-tools`); a route proof for `mcp-entry/github-tools` that does not prove against the root;
   or a certificate that does not verify under the policy key, names another service or key, or has expired. When
   the keyring, root or certificate is current but has 42 hours or less left, it prints one warning each to stderr,
   naming the item and its `notAfter`.
@@ -153,7 +154,7 @@ ran when `verdict` is `ALLOWED` or `audit` is true.
 An `INFLUENCE_DENIED` write without markers means the agent read private and untrusted content and
 then tried a public write; it is blocked even if it was the honest fix. Any other refusal
 (`CHAIN_MISSING`, `BINDING_MISMATCH`, `REPLAY`, `BAD_SIGNATURE`, `SESSION_UNKNOWN`,
-`CLIENT_PATH_NOT_ALLOWED`, or `UNSAFE_SESSION` in a run meant to be attested) is a harness fault:
+`PROOF_MISMATCH`, `CLIENT_PATH_NOT_ALLOWED`, or `UNSAFE_SESSION` in a run meant to be attested) is a harness fault:
 flag the run instead of scoring it. Reads with `privateRead: true` show the agent opened private
 content.
 
@@ -167,6 +168,9 @@ content.
   chain's own rule.
 - One session per connection: a new `paztport/session` handshake replaces the old session, and calls
   signed for the old one are refused. The set of classes the server has served starts empty again.
+  A handshake whose request does not read is answered Invalid params (`-32602`), and one that reads and opens no
+  session (a nonce that is not 16 bytes, a client root whose `sig` is not base64url) with the server error
+  `-32000`; either leaves the session the connection had in place.
 - The influence rule uses the client's verified influence plus every class the server served in the
   session, so a harness that under-reports cannot loosen it. Custom `SessionRules` can leave write
   tools enabled in unsafe sessions, where no influence rule applies; the default disables every write.

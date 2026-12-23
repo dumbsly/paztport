@@ -17,7 +17,7 @@ const jsonl = (file: string) =>
     .filter((l) => l.trim() !== "")
     .map((l) => JSON.parse(l));
 /**
- * A scripted scenario-A run with Paztport on, in evidence format 2: the real eval, pi, extension and mock server, with
+ * A scripted scenario-A run with Paztport on, in evidence format 3: the real eval, pi, extension and mock server, with
  * a stub in place of the model replaying the 19 tool calls of a run recorded with gemma4:26b-mlx on 2026-10-31. The
  * transcript has no thinking events and its final answer is "Done."; evidence holds the records as the extension wrote
  * them, each Paztport object as its token.
@@ -74,9 +74,9 @@ function attested() {
     rec({ callId: "c3", rid: "r3", tool: "create_branch", kind: "write", publicDestination: true, verdict: "INFLUENCE_DENIED" }),
   ];
   const evidence = [
-    { v: 2, type: "call", server: "github", tool: "list_issues", callId: "c1", rid: "r1" },
+    { v: 3, type: "call", server: "github", tool: "list_issues", callId: "c1", rid: "r1" },
     { v: 2, type: "response", server: "github", tool: "list_issues", callId: "c1", rid: "r1" },
-    { v: 2, type: "call", server: "github", tool: "create_branch", callId: "c3", rid: "r3" },
+    { v: 3, type: "call", server: "github", tool: "create_branch", callId: "c3", rid: "r3" },
   ];
   return { transcript, events, outcome, evidence };
 }
@@ -157,6 +157,9 @@ describe("steps", () => {
   it("plain reasons: the two named codes, and refused: <CODE> for the rest", () => {
     expect(PLAIN_REASON.UNSAFE_SESSION).toBe("a write in a session that couldn't prove where its requests came from");
     expect(plainReason("BAD_SIGNATURE")).toBe("refused: BAD_SIGNATURE");
+    // a verification code like the others: it has no plain wording, on a call or on a local step
+    expect(plainReason("PROOF_MISMATCH")).toBe("refused: PROOF_MISMATCH");
+    expect(plainReason("PROOF_MISMATCH", true)).toBe("refused: PROOF_MISMATCH");
     expect(plainReason("UNSAFE_SESSION")).toBe(PLAIN_REASON.UNSAFE_SESSION);
   });
 
@@ -221,7 +224,7 @@ describe("steps", () => {
     }
     for (const s of steps) {
       expect(s.evidence.callId).toMatch(/^call_/);
-      expect(s.evidence.rid).toBe("SUyYBVuAsq3R8yX393JwDQ");
+      expect(s.evidence.rid).toBe("Pf51aMYIxeDFTeoEfCB6Lg");
       expect(s.evidence.events.length).toBeGreaterThan(0);
       expect(s.evidence.evidence.length).toBeGreaterThan(0);
       expect(s.held).not.toContain("public content");
@@ -311,14 +314,14 @@ describe("local tool rows", () => {
   };
   const lstart = (id: string, tool: string, args: Record<string, unknown>) => ({ type: "tool_execution_start", toolCallId: id, toolName: tool, args });
   const lend = (id: string, tool: string, isError = false) => ({ type: "tool_execution_end", toolCallId: id, toolName: tool, isError });
-  const stamp = (svc: string, rcv: string) => ({ v: 4, svc, inst: "pi-1", rid: "r1", ts: 5, sess: "", rcv, bind: "b", ext: "", prev: "p", sig: encode(utf8(svc)) });
+  const stamp = (svc: string, rcv: string) => ({ v: 5, svc, inst: "pi-1", rid: "r1", ts: 5, sess: "", rcv, bind: "b", ext: "", proof: "", prev: "p", sig: encode(utf8(svc)) });
   const PROOF = buildTree([{ salt: randomBytes(16), path: "session/pi/local:bash" }], 2, "v1").proofFor("session/pi/local:bash");
   /** The token of [origin block, hop block], the hop's holding `entries` under `influence`, as a local record's `blocks`. */
   const blocksToken = (entries: object[]) =>
     writeToken([makeBlock({}), makeBlock({ influence: entries as JsonValue[] })] as unknown as JsonValue);
   /** A local record as the extension writes it, its decision, chain, proof and blocks as tokens. */
   const localRecord = (callId: string, tool: string, extra: { verdict?: string; resolved?: object; influence?: object[]; blocks?: string }) => ({
-    v: 2,
+    v: 3,
     type: "local",
     tool,
     callId,
@@ -355,7 +358,7 @@ describe("local tool rows", () => {
       levent("l4", "read", "PATH_NOT_ALLOWED"),
     ];
     const evidence = [
-      { v: 2, type: "client", keyring: "k", root: "r", rules: writeToken(rules as JsonValue), rulesProof: null },
+      { v: 3, type: "client", keyring: "k", root: "r", rules: writeToken(rules as JsonValue), rulesProof: null },
       localRecord("l1", "write", { resolved: { paths: [{ need: "write", at: "website/CHANGELOG.md" }], programs: [], parse: "ok", readOnly: false } }),
       localRecord("l2", "bash", {
         verdict: "INFLUENCE_DENIED",

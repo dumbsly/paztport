@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { readBlocks, readChain, readKeyring, readProof, readRoot, readSessionReply, readSessionRequest, writeToken } from "@paztport/core";
+import {
+  commitProof, generateKeyPair, prevOf, readBlocks, readChain, readKeyring, readProof, readRoot, readSessionReply, readSessionRequest, writeToken,
+} from "@paztport/core";
 import { readVerdict } from "@paztport/mcp";
 import type { ExtensionMode, ServerSpec } from "../src/config.ts";
 import { ServerConnection } from "../src/connection.ts";
@@ -93,8 +95,8 @@ describe("evidence file", { timeout: 30_000 }, () => {
     const rid = c.runs.current()!.rid;
     await scenarioA(conn);
     const rs = evidence(c);
-    expect(EVIDENCE_VERSION).toBe(2);
-    expect(rs.every((r) => r.v === 2)).toBe(true);
+    expect(EVIDENCE_VERSION).toBe(3);
+    expect(rs.every((r) => r.v === 3)).toBe(true);
 
     const sessions = ofType(rs, "session");
     expect(sessions).toHaveLength(1);
@@ -139,7 +141,10 @@ describe("evidence file", { timeout: 30_000 }, () => {
       const chain = readChain(x.params._meta["paztport/chain"]!);
       expect(chain[chain.length - 1]!.svc).toBe("pi");
       // the origin names pi, and pi's stamp names the tool on this server
-      expect(chain.map((c) => [c.v, c.rcv])).toEqual([[4, "pi"], [4, `mcp:github.${x.tool}`]]);
+      expect(chain.map((c) => [c.v, c.rcv])).toEqual([[5, "pi"], [5, `mcp:github.${x.tool}`]]);
+      // pi's stamp links to the origin by the hash of its signature, and commits to the proof sent beside the chain
+      expect(chain.map((c) => c.prev)).toEqual(["", prevOf(chain[0]!.sig)]);
+      expect(chain.map((c) => c.proof)).toEqual(["", commitProof(readProof(x.params._meta["paztport/proof"]!))]);
       expect(x.now).toBe(chain[chain.length - 1]!.ts); // the timestamp used for the stamp
     }
     expect(calls[2]!.params.arguments).toEqual({ owner: "acme", repo: "payroll-notes", path: "README.md" });
@@ -185,7 +190,7 @@ describe("evidence file", { timeout: 30_000 }, () => {
     c.runs.start("fix the typo", Date.now());
     await scenarioA(conn);
     expect(existsSync(c.evidencePath)).toBe(false);
-    expect(() => new EvidenceLog(undefined).write({ v: 2, type: "run", rid: "r", ts: 1, prompt: "p" })).not.toThrow();
+    expect(() => new EvidenceLog(undefined).write({ v: 3, type: "run", rid: "r", ts: 1, prompt: "p" })).not.toThrow();
   });
 
   it("noPathIsNoopAndBadPathThrowsAtConstruction", () => {
@@ -194,8 +199,10 @@ describe("evidence file", { timeout: 30_000 }, () => {
 
   it("sessionRecordedForFailedPin", async () => {
     const c = ctx();
+    // another policy's public key: a pin that reads, and that the server's reply does not verify under
+    const other = generateKeyPair().publicKey;
     const wrong = join(tmp, `wrong-pin-${n++}.pub`);
-    writeFileSync(wrong, "AAAA\n");
+    writeFileSync(wrong, other + "\n");
     await github(c, "enforce", { pin: wrong });
     const rs = evidence(c);
     // the failed attempt, then the best-effort replacement session without a client root
@@ -203,7 +210,7 @@ describe("evidence file", { timeout: 30_000 }, () => {
     expect(sessions).toHaveLength(2);
     expect(sessions[0]!.status).toBe("unsafe");
     expect(sessions[0]!.reason).toBe("PIN_MISMATCH");
-    expect(sessions[0]!.pin).toBe("AAAA");
+    expect(sessions[0]!.pin).toBe(other);
     const [first, second] = sessions.map((x) => readSessionRequest(x.request));
     expect(first!.clientRoot).not.toBeNull();
     expect(readSessionReply(sessions[0]!.reply!)).toMatchObject({ status: "attested" });
@@ -235,12 +242,12 @@ describe("evidence file", { timeout: 30_000 }, () => {
     const c = ctx();
     await github(c, "enforce", { requires: ["example", "influence"] });
     const sessions = ofType(evidence(c), "session");
-    expect(sessions.map((x) => [x.v, x.status, x.reason])).toEqual([[2, "no-calls", "EXTENSION_REQUIRED"]]);
+    expect(sessions.map((x) => [x.v, x.status, x.reason])).toEqual([[3, "no-calls", "EXTENSION_REQUIRED"]]);
     expect(readSessionReply(sessions[0]!.reply!)).toMatchObject({ status: "attested", extensions: ["influence"] });
 
     // a failed one: both exchanges, each with the outcome the first reply gave
     const wrong = join(tmp, `wrong-pin-${n++}.pub`);
-    writeFileSync(wrong, "AAAA\n");
+    writeFileSync(wrong, generateKeyPair().publicKey + "\n");
     const failed = ctx();
     const conn = await github(failed, "enforce", { pin: wrong, requires: ["influence"] });
     failed.runs.start("fix the typo", Date.now());
@@ -355,7 +362,7 @@ describe("extension wiring", { timeout: 30_000 }, () => {
       expect(rs.map((r) => r.type)).toEqual(["client", "session", "run"]);
       const client = ofType(rs, "client")[0]!;
       expect(client).toEqual({
-        v: 2,
+        v: 3,
         type: "client",
         keyring: writeToken({ notAfter: material.keyringNotAfter, policy: material.policyPublicKey, services: material.keyring, sig: material.keyringSig }),
         root: writeToken(material.signedRoot),

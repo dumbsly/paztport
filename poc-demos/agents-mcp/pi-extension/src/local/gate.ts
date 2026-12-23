@@ -9,10 +9,12 @@ import {
   CALL_MAX_AGE_MS,
   decideLocalCall,
   earliestNotAfter,
+  encodeProof,
   influenceBlock,
   influenceClasses,
   localReceiver,
   NOTHING_RESOLVED,
+  prevOf,
   resultLabels,
   routeOf,
   rulesHash,
@@ -82,9 +84,10 @@ function spellings(path: string): string[] {
 
 /**
  * Checks pi tool calls against the signed client rules. In enforce mode each checked call during a run is a signed
- * client-mesh step: a version 4 stamp with an empty `sess`, naming `local:<tool>` as its receiver, chained from the
+ * client-mesh step: a version 5 stamp with an empty `sess`, naming `local:<tool>` as its receiver, chained from the
  * run's origin and bound to the input and the decision (the call id, what the gate resolved, the verdict, whether
- * the route is listed and the rules' hash), written to the evidence file with the decision, the chain, the route
+ * the route is listed and the rules' hash), committing in `proof` to the route proof recorded beside it ("" when the
+ * route is not listed and there is none), written to the evidence file with the decision, the chain, the route
  * proof and the blocks (the origin's, then the step's, which holds the session's influence) as tokens. The input is
  * bound and recorded with the workspace and home folder paths replaced by "<workspace>" and "<home>"
  * (encodePlaceholders, reversible); the tool runs with the input as given.
@@ -178,13 +181,14 @@ export class LocalGate {
           inst: INST,
           rid: run.rid,
           ts: now,
-          prev: origin.sig,
+          prev: prevOf(origin.sig),
           toolName,
           callId: toolCallId,
           input: signedInput,
           resolved,
           verdict,
           listed: routeAllowed,
+          proof,
           rulesHash: hash,
           block,
         },
@@ -200,7 +204,7 @@ export class LocalGate {
         input: signedInput,
         decision: writeToken({ callId: toolCallId, resolved, verdict, routeAllowed, rulesHash: hash }),
         chain: writeToken([origin, stamp]),
-        proof: proof === null ? null : writeToken(proof),
+        proof: proof === null ? null : encodeProof(proof),
         blocks: writeBlocks([ORIGIN_BLOCK, block]),
       });
     } catch {

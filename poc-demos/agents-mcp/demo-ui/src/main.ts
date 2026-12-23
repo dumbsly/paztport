@@ -13,7 +13,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { readKeyringFile, readReplyCertFile, readRootFile } from "@paztport/core";
+import { isUsablePublicKey, keyTextOf, privateKeyProblem, readKeyringFile, readReplyCertFile, readRootFile } from "@paztport/core";
 import { startDemoServer, type DemoServer } from "./server.ts";
 
 const AGENTS = join(import.meta.dirname, "../..");
@@ -45,7 +45,13 @@ export function nodeAtLeast(version: string, floor: string): boolean {
 }
 
 /** Files setup-demo writes that only have to exist; when one is missing the keys are made again. */
-const KEY_FILES = ["client/server-policy.pub", "client/local-tools/rules.json", "server/client-policy.pub"];
+const KEY_FILES = ["client/local-tools/rules.json"];
+
+/** The policy public keys each side pins: each must hold a key text that is a public key this SDK can use. */
+const PIN_FILES = ["client/server-policy.pub", "server/client-policy.pub"];
+
+/** The private keys the client and the server sign with: each must hold a key text this SDK can sign with. */
+const PRIVATE_KEY_FILES = ["client/session.key", "client/pi.key", "server/mcp-entry.key", "server/github-tools.key"];
 
 /** Files setup-demo writes that carry a `notAfter`, each with its SDK reader: keyrings, roots, reply certificate. */
 const WINDOWED_FILES: readonly (readonly [string, (bytes: Uint8Array) => { notAfter: number }])[] = [
@@ -72,10 +78,27 @@ function windowCurrent(dir: string, file: string, read: (bytes: Uint8Array) => {
   }
 }
 
-/** True when `dir` holds every file setup-demo writes, with every keyring, root and the reply certificate current for a day more, so the keys there can be used as they are. */
+/** Whether `file` in `dir` holds a key text that `usable` accepts; a file that is missing or holds none, as one written for an earlier wire version does, is not. */
+function keyUsable(dir: string, file: string, usable: (key: string) => boolean): boolean {
+  try {
+    return usable(keyTextOf(readFileSync(join(dir, file), "utf8")));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when `dir` holds every file setup-demo writes, with every keyring, root and the reply certificate current for a
+ * day more, and every pin and private key one this wire version reads and the SDK can use, so the keys there can be
+ * used as they are. Keys from an earlier wire version are not: a keyring holding them does not read, and neither does
+ * a pin or a private key file.
+ */
 export function keysComplete(dir: string): boolean {
   return (
-    KEY_FILES.every((f) => existsSync(join(dir, f))) && WINDOWED_FILES.every(([f, read]) => windowCurrent(dir, f, read))
+    KEY_FILES.every((f) => existsSync(join(dir, f))) &&
+    WINDOWED_FILES.every(([f, read]) => windowCurrent(dir, f, read)) &&
+    PIN_FILES.every((f) => keyUsable(dir, f, isUsablePublicKey)) &&
+    PRIVATE_KEY_FILES.every((f) => keyUsable(dir, f, (key) => privateKeyProblem(key) === null))
   );
 }
 

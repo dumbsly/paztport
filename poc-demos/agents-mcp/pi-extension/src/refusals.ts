@@ -41,7 +41,8 @@ const UNSAFE_TEXT =
  * The text the model gets for a refusal. An influence or session refusal says only that the action was
  * unsafe and stays blocked for the session, never why, and asks the model to stop and tell the user. An expired
  * policy has its own text (POLICY_EXPIRED_TEXT). The wording only nudges; the call is refused whatever the model
- * does next. Other codes are technical, not sticky, and keep the plain message with the code.
+ * does next. Other codes are technical, not sticky, and keep the plain message with the code: PROOF_MISMATCH among
+ * them, a call whose proof is not the one its stamp commits to, which says nothing about what the session has read.
  */
 export function refusalText(reason: string): string {
   if (reason === "INFLUENCE_DENIED" || reason === "UNSAFE_SESSION") {

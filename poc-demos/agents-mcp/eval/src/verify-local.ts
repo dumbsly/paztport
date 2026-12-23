@@ -41,12 +41,14 @@ import {
  * chain's blocks, [origin block, hop block]), each refused as its reader refuses it, and its order is in its own
  * comment: the binding of the call and the decision (BINDING_MISMATCH, also for a decision that does not read), the
  * chain with every offline check (the run's recorded prompt and start times, and the file's spent keys; its blocks
- * must be one per stamp and match each stamp's `ext`, else EXTENSION_MISMATCH), the reading of the items under
- * `influence` in those blocks (INFLUENCE_MISMATCH), POLICY_EXPIRED against the client record's root and keyring at
- * the step's time, PROOF_MISMATCH, RULES_MISMATCH and VERDICT_MISMATCH. The client signs the step's time itself:
+ * must be one per stamp and match each stamp's `ext`, else EXTENSION_MISMATCH; the step's stamp must commit to the
+ * record's `proof`, "" when that is null, else PROOF_MISMATCH), the reading of the items under `influence` in those
+ * blocks (INFLUENCE_MISMATCH), POLICY_EXPIRED against the client record's root and keyring at the step's time,
+ * PROOF_MISMATCH for a signed `routeAllowed` that is not what the chain proves, RULES_MISMATCH and VERDICT_MISMATCH.
+ * The client signs the step's time itself:
  * verify relies on it, as on every recorded time, but no edit moves a window. A verified step is OK when it was
  * allowed and REFUSED when it was refused: local refusals are signed and checked, unlike the server's. A chain is
- * version 4, its stamps naming pi and then `local:<tool>` as their receivers (BINDING_MISMATCH).
+ * version 5, its stamps naming pi and then `local:<tool>` as their receivers (BINDING_MISMATCH).
  *
  * Verify does not look at the disk: it checks that the rules were applied correctly to what the gate saw, not
  * that the gate saw the disk correctly. Freshness windows do not apply offline: a local step is checked against

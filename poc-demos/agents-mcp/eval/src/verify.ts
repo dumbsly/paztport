@@ -27,9 +27,11 @@ import { ORIGIN_SVC, verifyClient, verifyLocal, type Client, type LocalResult, t
  * Offline re-check of a run's evidence file (the `evidenceLog` of the pi extension). It needs no keys
  * of ours: the pinned server key is in the file, and everything else is checked against it.
  *
- * It reads evidence format 2 (version 4 tokens: a call's `_meta` holds the blocks token as sent, a local record's
- * `blocks` the token of its chain's blocks). A file whose every readable record is format 1, written for protocol
- * version 3, is refused whole with one stated reason (`problem`), not line by line.
+ * It reads evidence format 3 (version 5 tokens: keys are key texts, and every stamp carries `proof`, the commitment
+ * to the route proof sent with it; a call's `_meta` holds the proof and blocks tokens as sent, a local record's
+ * `proof` and `blocks` the tokens recorded beside its chain). A file whose every readable record is of one earlier
+ * format, 2 (written for protocol version 4) or 1 (for version 3), is refused whole with one stated reason
+ * (`problem`), not line by line.
  *
  * Every signature, link, binding, proof, influence, replay, session and local-step check is the library's: calls
  * are recorded chains (verifyRecordedCall), responses are checked as the client checked them (verifyMcpResponse
@@ -49,10 +51,15 @@ import { ORIGIN_SVC, verifyClient, verifyLocal, type Client, type LocalResult, t
  *   record, or two that disagree); also a second run record for a rid with another prompt.
  * - OUTSIDE_SESSION: a call that verifies, with its items read, in a verified session, but recorded after its
  *   session's reply certificate, or a root or keyring of its handshake (either side's), expired.
- * - PROOF_MISMATCH: a local record whose route proof does not prove `session/pi/local:<tool>` against the client
- *   root, or whose signed `routeAllowed` does not match whether it has a proof.
  * - RULES_MISMATCH: a local record whose signed rules hash is not the client record's.
  * - VERDICT_MISMATCH: a local record whose verdict does not follow from the signed rules applied to what it records.
+ *
+ * PROOF_MISMATCH is given live and offline (check 8b): the stamp that ends the route does not commit to the proof
+ * recorded with it. For a call that is the proof token in its `_meta`, for a response the proof inside its
+ * attestation, which the attestation's entry stamp commits to, and for a local step its `proof`, "" in the stamp
+ * when the record's is null. A proof removed from a record, swapped for another route's or altered is refused so,
+ * before any route is judged. A local record is also given it when its signed `routeAllowed` is not what its chain
+ * proves.
  *
  * Results that are this verifier's own, about the evidence file rather than the protocol:
  * - BAD_SESSION: the session record does not verify against its pin, or the server did not attest it, or the client
@@ -210,8 +217,14 @@ function verifySession(r: Rec, clientKeys: readonly string[]): Session | undefin
 
 const RECORD_TYPES = ["run", "session", "call", "response", "client", "local"];
 
-/** Why a file of format 1 records is refused whole. */
-const FORMAT_1 = "evidence format 1, written for protocol version 3 by an earlier version of this demo; this verify reads format 2";
+/**
+ * Why a file whose records are all of one earlier format is refused whole, by that format: each names the protocol
+ * version it was written for.
+ */
+const EARLIER_FORMATS: ReadonlyMap<unknown, string> = new Map<unknown, string>([
+  [1, `evidence format 1, written for protocol version 3 by an earlier version of this demo; this verify reads format ${EVIDENCE_VERSION}`],
+  [2, `evidence format 2, written for protocol version 4 by an earlier version of this demo; this verify reads format ${EVIDENCE_VERSION}`],
+]);
 
 /** A file failed as a whole, with the reason: one UNREADABLE item for the file. */
 function failedFile(file: string, problem: string): VerifyReport {
@@ -231,7 +244,7 @@ function verifyFile(path: string, label: string): VerifyReport {
   }
   const items: VerifyItem[] = [];
   const lines: { line: number; rec: Rec }[] = [];
-  let format1 = 0;
+  const earlier = new Map<unknown, number>();
   text.split("\n").forEach((raw, i) => {
     if (raw.trim() === "") {
       return;
@@ -243,8 +256,8 @@ function verifyFile(path: string, label: string): VerifyReport {
           lines.push({ line: i + 1, rec });
           return;
         }
-        if (rec.v === 1) {
-          format1++;
+        if (EARLIER_FORMATS.has(rec.v)) {
+          earlier.set(rec.v, (earlier.get(rec.v) ?? 0) + 1);
         }
       }
     } catch {
@@ -252,10 +265,10 @@ function verifyFile(path: string, label: string): VerifyReport {
     }
     items.push({ line: i + 1, type: "line", result: "UNREADABLE" });
   });
-  // A file whose every readable record is format 1 was written for protocol version 3: one reason for the whole file,
-  // not a list of lines it cannot read.
-  if (lines.length === 0 && format1 > 0) {
-    return failedFile(label, FORMAT_1);
+  // A file whose every readable record is of one earlier format was written for an earlier protocol version: one
+  // reason for the whole file, not a list of lines it cannot read. The earliest format found names it.
+  if (lines.length === 0 && earlier.size > 0) {
+    return failedFile(label, EARLIER_FORMATS.get(Math.min(...([...earlier.keys()] as number[])))!);
   }
   if (lines.length === 0 && items.length === 0) {
     return unreadable(label, 0, "file"); // an empty file verifies nothing

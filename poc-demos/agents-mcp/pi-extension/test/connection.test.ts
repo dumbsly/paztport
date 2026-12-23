@@ -860,7 +860,7 @@ describe("a client's requirement of its server", { timeout: 30_000 }, () => {
     // the response, as received, is in the evidence file; its text is in neither the outcome nor the events log
     const [response] = records(evidencePath).filter((r) => r.type === "response");
     // the record says the client withheld it: check 9c is live only, so nothing offline would show it
-    expect(response).toMatchObject({ v: 2, callId: "toolu_W1", rid: out.details.rid, withheld: true });
+    expect(response).toMatchObject({ v: 3, callId: "toolu_W1", rid: out.details.rid, withheld: true });
     expect(JSON.stringify(response!.result)).toContain("Typo in README");
     expect(out.text).not.toContain("Typo in README");
     expect(readFileSync(c.eventsPath, "utf8")).not.toContain("Typo in README");
@@ -875,7 +875,7 @@ describe("a client's requirement of its server", { timeout: 30_000 }, () => {
     normal.runs.start("fix the typo", Date.now());
     expect((await read.conn.call("list_issues", LIST, "toolu_W2")).details.verify).toBe("OK");
     const [plain] = records(normalPath).filter((r) => r.type === "response");
-    expect(plain).toMatchObject({ v: 2, callId: "toolu_W2" });
+    expect(plain).toMatchObject({ v: 3, callId: "toolu_W2" });
     expect(plain).not.toHaveProperty("withheld");
   });
 

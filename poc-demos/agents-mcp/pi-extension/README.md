@@ -64,7 +64,10 @@ then classify the run from the outcome log as the
   defaults to `clientDir`. It holds no policy private key: setup-demo deletes the client's
   `policy.key` once it has signed the root and keyring, and both are checked with the policy public
   key from `keyring.json`. A `keyring.json` with no `sig` is refused with a message naming
-  `npm run setup-demo -- --force`. The keyring and the root (from `clientPolicyDir`: the client root,
+  `npm run setup-demo -- --force`. So is a private key file that holds no key text
+  (`<suite>.<base64url>`), as one made before keys named their suite does, or that holds a key the SDK cannot sign
+  with, and a pin file that holds text which is no key text: each stops the extension at startup with a message
+  naming the file. An empty or missing pin file does not: it leaves that server's session unsafe. The keyring and the root (from `clientPolicyDir`: the client root,
   or the local-tools root that also binds the folder rules) must each have a `notAfter` its
   signature covers, and not be past it. One without a `notAfter`, or expired, stops the extension
   at startup with a message naming the file (and, when expired, its `notAfter`) and the same fix. One with 42
@@ -106,8 +109,9 @@ then classify the run from the outcome log as the
   `enforce` mode, the client's keyring, root and rules and each gated call's signed step
   ([Local tool gating](#local-tool-gating)). Every Paztport object in it is a token, as the protocol
   carries it, and the [eval README](../eval/README.md#the-evidence-format) gives each record's fields.
-  Every record is evidence format 2 (`"v": 2`), which holds protocol version 4 tokens; `npm run verify`
-  refuses a file in format 1, which an earlier version of this extension wrote for protocol version 3.
+  Every record is evidence format 3 (`"v": 3`), which holds protocol version 5 tokens; `npm run verify`
+  refuses a file in format 2, which an earlier version of this extension wrote for protocol version 4, and one in
+  format 1, which it wrote for protocol version 3.
   It is non-secret: no private keys. It does include prompts, tool arguments and tool results, so it
   can hold private content. The model never sees it, and it is not workspace-guarded, so keep it
   outside the agent's working directory.

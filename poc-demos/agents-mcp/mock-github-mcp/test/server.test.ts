@@ -402,12 +402,35 @@ describe("composed github server", () => {
     const args = { owner: "acme", repo: "website", title: "t", head: "main", base: "main" };
     const c = await h.call("create_pull_request", args);
     expect(verdictOf(c.result)).toEqual({ reason: "CLIENT_PATH_NOT_ALLOWED" });
-    // borrowing another tool's proof does not help
+    // borrowing another tool's proof does not help: sent with a stamp that commits to it, it proves another route
+    const borrowing = h.client.callParams("create_pull_request", args, [], { proofOf: "list_issues" });
+    expect(verdictOf(await h.send(borrowing))).toEqual({ reason: "CLIENT_PATH_NOT_ALLOWED" });
+    // and put beside a stamp that commits to no proof, it is not the proof the signer sent (check 8b)
     const borrowed = h.client.callParams("list_issues", { owner: "acme", repo: "website" }, []);
     const params = h.client.callParams("create_pull_request", args, []);
     (params._meta as Record<string, unknown>)[META_PROOF] = (borrowed._meta as Record<string, unknown>)[META_PROOF];
-    expect(verdictOf(await h.send(params))).toEqual({ reason: "CLIENT_PATH_NOT_ALLOWED" });
+    expect(verdictOf(await h.send(params))).toEqual({ reason: "PROOF_MISMATCH" });
     expect(h.state.pulls()).toEqual([]);
+    expect(h.outcome.records.map((r) => r.verdict)).toEqual(["CLIENT_PATH_NOT_ALLOWED", "CLIENT_PATH_NOT_ALLOWED", "PROOF_MISMATCH"]);
+  });
+
+  it("aCallWhoseProofWasDroppedOrSwappedIsProofMismatchAndSpendsNoKey", async () => {
+    // check 8b: the call's last stamp commits to the proof its signer sent, and it runs before the nonce is spent, so
+    // the genuine call still passes after a copy of it with another proof, or none, was refused
+    const h = setup();
+    await h.open();
+    const params = h.client.callParams("create_branch", { owner: "acme", repo: "website", branch: "x" }, []);
+    const meta = params._meta as Record<string, unknown>;
+    const other = (h.client.callParams("list_issues", { owner: "acme", repo: "website" }, [])._meta as Record<string, unknown>)[META_PROOF];
+    const { [META_PROOF]: _dropped, ...withoutProof } = meta;
+    const dropped = await h.send({ ...params, _meta: withoutProof });
+    expect(verdictOf(dropped)).toEqual({ reason: "PROOF_MISMATCH" });
+    expect(dropped.isError).toBe(true);
+    expect(dropped._meta?.[META_ATTESTATION]).toBeUndefined();
+    expect(verdictOf(await h.send({ ...params, _meta: { ...meta, [META_PROOF]: other } }))).toEqual({ reason: "PROOF_MISMATCH" });
+    const genuine = await h.send(params);
+    expect(genuine.isError).toBeFalsy();
+    expect(h.outcome.records.map((r) => [r.verdict, r.audit])).toEqual([["PROOF_MISMATCH", false], ["PROOF_MISMATCH", false], ["ALLOWED", false]]);
   });
 
   it("responsesAttestedAndVerifiable", async () => {
@@ -764,6 +787,8 @@ describe("composed github server", () => {
       [params({ ...good, clientKeyringNotAfter: 1.5 }), /^Invalid params: json parse: /],
       [params({ ...good, clientKeyringNotAfter: null }), /member clientKeyringNotAfter is not an integer/],
       [params({ ...good, clientRoot: { ...good.clientRoot!, notAfter: "x" } }), /member notAfter is not an integer/],
+      // a key from protocol version 4 names no suite, so the request holding it does not read
+      [params({ ...good, clientPolicyKey: good.clientPolicyKey.slice("ed25519.".length) }), /member clientPolicyKey/],
     ];
     for (const [sent, field] of cases) {
       const r = await h.rpc(SESSION_METHOD, sent);
@@ -774,6 +799,24 @@ describe("composed github server", () => {
     // nothing was opened: writes are still unsafe
     const w = await h.call("create_branch", { owner: "acme", repo: "website", branch: "x" });
     expect(verdictOf(w.result)).toEqual({ reason: "UNSAFE_SESSION" });
+  });
+
+  it("aHandshakeThatReadsAndOpensNoSessionIsItsOwnErrorAndKeepsTheCurrentSession", async () => {
+    // spec sessions.md, The request: a nonce that is not 16 bytes, or a client root whose sig is not canonical
+    // base64url, opens no session, answered with an error that is neither Method not found nor Invalid params
+    const h = setup();
+    await h.open();
+    const good = h.client.request();
+    const params = (request: unknown) => ({ request: encode(utf8(canonicalize(request))) });
+    for (const request of [{ ...good, nonce: encode(new Uint8Array(15)) }, { ...good, clientRoot: { ...good.clientRoot!, sig: "A" } }]) {
+      const r = await h.rpc(SESSION_METHOD, params(request));
+      expect(r.result).toBeUndefined();
+      expect(r.error.code).toBe(-32000);
+      expect(r.error.message).toMatch(/^No session: the request opens no session/);
+    }
+    // the session opened before them is still the connection's: a write in it is checked and runs
+    const w = await h.call("create_branch", { owner: "acme", repo: "website", branch: "x" });
+    expect(w.result.isError).toBeFalsy();
   });
 
   it("indexReExports", () => {

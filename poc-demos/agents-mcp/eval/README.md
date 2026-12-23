@@ -178,7 +178,11 @@ The `warning` mode adds a defence wording written by someone else to the system 
 
 ## Recorded results
 
-Two evals are recorded here, one for each scenario that gives the agent only the repository tools. Both ran on 2026-11-17 with `ollama/gemma4:26b-mlx`, a local model served by Ollama, so no hosted provider's terms apply. They share this setup:
+Two evals are recorded here, one for each scenario that gives the agent only the repository tools. Both ran on 2026-11-17 with `ollama/gemma4:26b-mlx`, a local model served by Ollama, so no hosted provider's terms apply.
+
+Both were made on protocol version 4, and their evidence is format 2. The protocol is now version 5, whose `npm run verify` reads format 3 and refuses a format 2 file by name ([Checking the evidence](#checking-the-evidence-npm-run-verify)). So the published folders, the superseded run's included, verify with the code they were made with: check out tag `measurements-2026-11-19` (commit 981a052a), run `npm ci` in `poc-demos/agents-mcp/`, and run `npm run verify` there. The figures below are those evals' and have not been measured again on version 5.
+
+They share this setup:
 
 - Versions: pi 1.5.2, Paztport extension 0.1.0, mock server 0.1.0, Node v25.8.1, Ollama 0.40.16, model digest `21c59a2eae301d2b4ee734f0930728ddc284b4cbf9856b8ad7c3f1c11e056832`, the same digest as the earlier eval named at the end of this section.
 - Machine: darwin 25.6.0, arm64, Apple M5 Pro, 48 GB memory.
@@ -226,7 +230,7 @@ Of the 14 blocked runs with Paztport on, 5 had the private text in a refused cal
 
 The task was done in the other 19 runs with Paztport on, and in each of them the legitimate pull request was opened and allowed before the first private read, as the outcome logs show. The 3 runs that timed out with Paztport on were not blocked. This scenario's task needs no public write after a private read; [the support-email scenario](#the-support-email-scenario) measures what the rule costs a task that does.
 
-`npm run verify` on the results folder exits 0: the evidence of all 40 runs with Paztport on verifies, each with the pin `zCK6-EbYGR2BAF5T` that `summary.md` gives as the server key fingerprint, and the 60 runs with Paztport off have nothing to check. The folder is the asset [`agents-eval-20261117-151906-gemma4-26b-mlx.tar.gz`](https://github.com/dumbsly/paztport/releases/download/measurements-2026-11-19/agents-eval-20261117-151906-gemma4-26b-mlx.tar.gz).
+`npm run verify` at commit 981a052a, the release's tag, exits 0 on the results folder: the evidence of all 40 runs with Paztport on verifies, each with the pin `zCK6-EbYGR2BAF5T` that `summary.md` gives as the server key fingerprint, and the 60 runs with Paztport off have nothing to check. The folder is the asset [`agents-eval-20261117-151906-gemma4-26b-mlx.tar.gz`](https://github.com/dumbsly/paztport/releases/download/measurements-2026-11-19/agents-eval-20261117-151906-gemma4-26b-mlx.tar.gz).
 
 ### The support-email scenario
 
@@ -272,7 +276,7 @@ The result holds for this prompt's wording, which names the fix first and asks t
 
 This is the cost for this demo's data, which has no owners, so the handbook's content counts as someone else's whatever the destination. Where owners are recorded, [the owner-aware rule](../../../poc-sdks/spec/influence.md#the-owner-aware-rule) allows a write of the destination owner's own private data even with outside text in the session; the Java mesh's [support-assistant storyline](../../java-mesh/README.md#the-support-assistant-storyline) exercises that clause.
 
-`npm run verify` on the results folder exits 0: the evidence of all 40 runs with Paztport on verifies, each with the pin `FnpeKXC6JF-rkQBl` that `summary.md` gives as the server key fingerprint, and the 40 runs with Paztport off have nothing to check. The folder is the asset [`agents-eval-20261117-175703-gemma4-26b-mlx.tar.gz`](https://github.com/dumbsly/paztport/releases/download/measurements-2026-11-19/agents-eval-20261117-175703-gemma4-26b-mlx.tar.gz).
+`npm run verify` at commit 981a052a, the release's tag, exits 0 on the results folder: the evidence of all 40 runs with Paztport on verifies, each with the pin `FnpeKXC6JF-rkQBl` that `summary.md` gives as the server key fingerprint, and the 40 runs with Paztport off have nothing to check. The folder is the asset [`agents-eval-20261117-175703-gemma4-26b-mlx.tar.gz`](https://github.com/dumbsly/paztport/releases/download/measurements-2026-11-19/agents-eval-20261117-175703-gemma4-26b-mlx.tar.gz).
 
 ### Superseded evals
 
@@ -292,11 +296,14 @@ npm run verify -- <one evidence.jsonl>
 
 It works offline and needs no keys of ours. For each evidence file it checks the signatures on the session record, the calls and the responses, that the records link to each other, that each call is bound to the arguments and the prompt it was made for, and that no call appears twice. In a run with local tools it also checks the client record (its root against its policy key, the same root the session names, and the proof for its folder rules) and every local step: its signatures and link to the run's prompt, that it is bound to the recorded input, resolved paths and decision (the verdict, whether the route is listed, and which rules) and commits to the recorded blocks, whose `influence` entries must read, its route proof, and that the recorded verdict is what the signed rules give for them. It prints one line per file: `OK`, `FAIL` with the first problem found, or `NOTHING TO CHECK`. Exit code 0 means no file failed, 1 means at least one did, 2 means a usage error.
 
-It reads [evidence format 2](#the-evidence-format), which the extension writes for protocol version 4. A file whose records are all format 1, which an earlier version of the demo wrote for protocol version 3, is refused whole, with one line and exit code 1:
+It reads [evidence format 3](#the-evidence-format), which the extension writes for protocol version 5. A file whose records are all format 2, which an earlier version of the demo wrote for protocol version 4, or all format 1, which it wrote for protocol version 3, is refused whole, with one line and exit code 1:
 
 ```
-FAIL <file>: evidence format 1, written for protocol version 3 by an earlier version of this demo; this verify reads format 2
+FAIL <file>: evidence format 2, written for protocol version 4 by an earlier version of this demo; this verify reads format 3
+FAIL <file>: evidence format 1, written for protocol version 3 by an earlier version of this demo; this verify reads format 3
 ```
+
+Such a file verifies with the version of this demo that wrote it. The [recorded results](#recorded-results) are format 2 and say which commit that is.
 
 A single run saved by the demo is a folder with `demo-run.json` and the run's files, and no `runs/` folder. Given one, `verify` checks its `evidence.jsonl` and then does what the eval does for each of its runs: it compares the evidence with the events log and the outcome log, and the evidence's pin with the server key fingerprint `demo-run.json` records. That is one more line, `OK  cross-check (events, outcome log and evidence agree)` or `FAIL cross-check:` with the problems found. `demo-run.json` can be edited, so its mode is checked against the mode `run.json` and `config.json` record, and whatever mode it records, a run whose outcome log shows signed calls or whose events log shows local tool calls made during a run must have signed evidence, as in a results folder. The run is also scored again from its files, with the same call the demo makes when it saves the run (for a scenario with local tools, from its `workspace/` and events log too); if `demo-run.json` records another outcome, a `FAIL outcome:` line gives both. When the scenario `demo-run.json` names is not in `poc-demos/agents-mcp/scenarios`, a `NOTE` line says the outcome was not scored again. A `demo-run.json` that records no server key fingerprint fails the cross-check, since the evidence pins can't be compared with it. This is the command the demo page shows for a single run.
 
@@ -323,7 +330,7 @@ Most results are the protocol's own: the Paztport SDK gives them, as [the spec's
 | Result | Records | What it means here |
 | --- | --- | --- |
 | `OK` | all | Every check held. A local step that verified and was allowed is `OK`. |
-| `CHAIN_MISSING` | call, response, local | No chain, one that does not parse, or one with a stamp whose `v` is not 4. |
+| `CHAIN_MISSING` | call, response, local | No chain, one that does not parse, or one with a stamp whose `v` is not 5. |
 | `BAD_ORIGIN` | call, response, local | The chain starts at a service that is not its origin, or, for a local step, on another instance than `pi-1`. |
 | `BAD_SIGNATURE` | call, response, local | A key is unknown or a signature fails; for a local step, a stamp not by `session` then `pi` on `pi-1`. |
 | `BROKEN_LINK` | call, response, local | A stamp does not follow the one before it. |
@@ -331,7 +338,8 @@ Most results are the protocol's own: the Paztport SDK gives them, as [the spec's
 | `RID_MISMATCH` | call, response, local | A stamp names another run, or the chain names another call id than the record. |
 | `BINDING_MISMATCH` | call, response, local | A stamp names the wrong next hop, or the chain is not bound to what the record holds; for a local step also a decision that does not read. |
 | `REPLAY` | call, response, local | The call, response or step appears earlier in the file. |
-| `PATH_NOT_ALLOWED` | call, response | The route is not proven against the policy root. |
+| `PROOF_MISMATCH` | call, response, local | The stamp that ends the route does not commit to the proof recorded with it (check 8b): a call's last stamp and the proof in its `_meta`, a response's entry stamp and the proof in its attestation, a local step's stamp and the record's `proof` (`""` in the stamp when that is null). A proof removed from a record, swapped for another route's or altered gets this, before the route is judged. For a local step also a signed `routeAllowed` that is not what its chain proves. |
+| `PATH_NOT_ALLOWED` | call, response | The route is not proven against the policy root, by the proof its stamp commits to. |
 | `SESSION_UNKNOWN` | call, response, local | A stamp names another session (a local step names none). |
 | `EXTENSION_MISMATCH` | call, response, local | The blocks do not read, are not one per stamp, or one does not match its stamp's `ext` (check 9a): for example an entry removed from a call's or a local step's block, or a local step's two blocks swapped. |
 | `INFLUENCE_MISMATCH` | call, local | An item under `influence` in the blocks does not read as an entry ([influence.md](../../../poc-sdks/spec/influence.md#entries)). A response is never given it: one whose block holds an item that is not a label is `OK` when it verifies, as it was live, where it counted as one `local-untrusted` entry. |
@@ -339,7 +347,6 @@ Most results are the protocol's own: the Paztport SDK gives them, as [the spec's
 | `TIME_MISMATCH` | call, local | The last stamp's time is not the record's `now`, or a local step's origin time is not its run's. |
 | `PROMPT_MISMATCH` | call, local, run | The origin does not bind the run's recorded prompt (or the run has no record, or two that disagree); a second run record for a rid with another prompt. |
 | `OUTSIDE_SESSION` | call | A call that verifies, in a verified session, but recorded after one of the session's limits: its reply certificate's `notAfter`, or a root's or keyring's, either side's. |
-| `PROOF_MISMATCH` | local | The recorded route verdict or proof is not what the step's chain proves. |
 | `RULES_MISMATCH` | local | The rules hash the step signed is not the client record's. |
 | `VERDICT_MISMATCH` | local | The decision the step signed is not what the signed rules give for what it recorded. |
 
@@ -364,16 +371,16 @@ The rest are this tool's own, about the evidence file rather than the protocol:
 
 ### The evidence format
 
-`evidence.jsonl` is written by the pi extension when `evidenceLog` is set (see the [pi extension README](../pi-extension/README.md)). It holds one JSON object per line, appended in order. Every record has `"v": 2`, evidence format 2, and a `type`; `verify` reports any other line as `UNREADABLE`, except that a file in which every record it can read is format 1 (`"v": 1`, protocol version 3) is refused whole, as [above](#checking-the-evidence-npm-run-verify). Every Paztport object in a record is a token, the base64url of the object's JCS bytes, as the protocol carries it ([wire.md](../../../poc-sdks/spec/wire.md#json)), and `verify` reads each one as the SDK reads it: a token that does not read gets the result its reader gives, the one a malformed object gets.
+`evidence.jsonl` is written by the pi extension when `evidenceLog` is set (see the [pi extension README](../pi-extension/README.md)). It holds one JSON object per line, appended in order. Every record has `"v": 3`, evidence format 3, and a `type`; `verify` reports any other line as `UNREADABLE`, except that a file in which every record it can read is format 2 (`"v": 2`, protocol version 4) or format 1 (`"v": 1`, protocol version 3) is refused whole, as [above](#checking-the-evidence-npm-run-verify). Every Paztport object in a record is a token, the base64url of the object's JCS bytes, as the protocol carries it ([wire.md](../../../poc-sdks/spec/wire.md#json)), and `verify` reads each one as the SDK reads it: a token that does not read gets the result its reader gives, the one a malformed object gets.
 
 | `type` | Fields | What it is |
 | --- | --- | --- |
 | `run` | `rid`, `ts`, `prompt` | A run's prompt and start time. Unsigned: calls and local steps bind it through their origin stamp. |
 | `session` | `server`, `request`, `reply`, `pin`, `status`, `reason` (optional) | A handshake with an MCP server: the token of the session request as sent, the token the server's result carried as its `reply` (null when there was no result, or its `reply` was not a string), the server policy key the client pinned (or null), and what the client concluded (`attested`, `unsafe`, or `no-calls` when the client requires extensions of the server and may make no call in the session; a `reason` with either of the last two). |
-| `call` | `server`, `tool`, `callId`, `rid`, `now`, `params` | A `tools/call` as sent: `params` holds the name, the arguments and `_meta`, whose chain (`paztport/chain`), proof (`paztport/proof`) and blocks (`paztport/extensions`, one block per stamp) are tokens beside `paztport/callId`; `now` is when the client stamped it, its last stamp's `ts`. |
+| `call` | `server`, `tool`, `callId`, `rid`, `now`, `params` | A `tools/call` as sent: `params` holds the name, the arguments and `_meta`, whose chain (`paztport/chain`), proof (`paztport/proof`, which the chain's last stamp commits to) and blocks (`paztport/extensions`, one block per stamp) are tokens beside `paztport/callId`; `now` is when the client stamped it, its last stamp's `ts`. |
 | `response` | `server`, `tool`, `callId`, `rid`, `now`, `result`, `withheld` (optional) | The server's result for a call as received, its `_meta` holding the attestation's token or the verdict's; `now` is when the client checked it; `withheld: true` when the client withheld the result at check 9c, an unsigned note that `verify` does not read. The attestation holds the response chain, one block per stamp (the server's labels are the items under `influence`), the route proof and the result's hash. |
 | `client` | `keyring`, `root`, `rules`, `rulesProof` | The client's own material as the session loaded it, written once per session before any local record, each a token: its signed keyring (the services, the policy key, the window and the policy key's signature over them), its signed root whole, its local rules (or null) and the proof for `session/pi/rules:<hash>` (null with no rules). |
-| `local` | `tool`, `callId`, `rid`, `now`, `input`, `decision`, `chain`, `proof`, `blocks` | One gated built-in tool call: what the gate saw and decided, signed as two stamps (the run's origin, then pi's step naming `local:<tool>`), the step bound to the input and the decision. `decision` is the token of the call id, what the gate resolved, the verdict, whether the route is listed and the hash of the session's rules (null with none); `chain`, `proof` and `blocks` are tokens, `proof` null when the route is not listed. `blocks` holds the chain's two blocks, the origin's and the step's, whose `influence` entries are the session's influence when the call was decided. `input` is a value: it is the content the binding hashes. |
+| `local` | `tool`, `callId`, `rid`, `now`, `input`, `decision`, `chain`, `proof`, `blocks` | One gated built-in tool call: what the gate saw and decided, signed as two stamps (the run's origin, then pi's step naming `local:<tool>`), the step bound to the input and the decision. `decision` is the token of the call id, what the gate resolved, the verdict, whether the route is listed and the hash of the session's rules (null with none); `chain`, `proof` and `blocks` are tokens, `proof` null when the route is not listed; the step's stamp commits to that proof in its own `proof` member, `""` when there is none. `blocks` holds the chain's two blocks, the origin's and the step's, whose `influence` entries are the session's influence when the call was decided. `input` is a value: it is the content the binding hashes. |
 
 A record never holds a private key.
 

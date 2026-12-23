@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { bindPrompt, commitBlock, decode, generateKeyPair, signingBytes, verify } from "@paztport/core";
+import { bindPrompt, commitBlock, decode, generateKeyPair, signStamp } from "@paztport/core";
 import { ORIGIN_BLOCK, RunState } from "../src/runs.ts";
 
 const key = generateKeyPair();
@@ -68,9 +68,8 @@ describe("RunState", () => {
     const r = new RunState();
     r.start("the prompt", 4242);
     const o = r.origin("S9", key.privateKey, "my-inst");
-    const { sig, ...rest } = o;
-    expect(rest).toEqual({
-      v: 4,
+    const { sig: _sig, ...rest } = o;
+    const fields = {
       svc: "session",
       inst: "my-inst",
       rid: r.current()!.rid,
@@ -79,9 +78,12 @@ describe("RunState", () => {
       rcv: "pi",
       bind: bindPrompt("the prompt"),
       ext: commitBlock(ORIGIN_BLOCK),
+      proof: "",
       prev: "",
-    });
-    expect(verify(key.publicKey, signingBytes(rest), decode(sig))).toBe(true);
+    };
+    expect(rest).toEqual({ v: 5, ...fields });
+    // the signature is the SDK's over those fields: Ed25519 is deterministic, so signing them again gives the same stamp
+    expect(o).toEqual(signStamp(fields, key.privateKey));
   });
 
   it("theOriginCommitsToTheBlockThatNamesInfluenceWithNothing", () => {

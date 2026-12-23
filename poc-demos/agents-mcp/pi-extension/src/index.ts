@@ -19,7 +19,7 @@ import { ServerConnection, type CallOutcome } from "./connection.ts";
 import { EventLog } from "./events.ts";
 import { clientRecord, EVIDENCE_VERSION, EvidenceLog } from "./evidence.ts";
 import { contentHash, InfluenceStore } from "./influence.ts";
-import { loadClientMaterial, type ClientMaterial } from "./keys.ts";
+import { checkPinFile, loadClientMaterial, type ClientMaterial } from "./keys.ts";
 import { LocalGate } from "./local/gate.ts";
 import { canonical } from "./local/paths.ts";
 import { createGatedBash } from "./local/shell.ts";
@@ -384,6 +384,12 @@ export default function paztport(pi: ExtensionAPI): void {
       // a keyring or root near its notAfter: one warning line each, shown to the user (stderr without a UI)
       const warn = (message: string) => (ctx.hasUI ? ctx.ui.notify(message, "warning") : console.error(message));
       const material = loadClientMaterial(config.clientDir, config.clientPolicyDir, Date.now(), warn);
+      for (const spec of config.servers) {
+        // a pin that holds text which is no key text, as one from an earlier wire version does, stops the start
+        if (spec.attested && spec.pin !== undefined) {
+          checkPinFile(spec.pin);
+        }
+      }
       return { config, events, evidence: evidenceLog, material };
     } catch (e) {
       events?.emit({ type: "refused_start", code });

@@ -30,9 +30,9 @@ npm test
 `npm run demo` opens a local page for one run ([demo-ui](demo-ui/README.md)).
 `npm run eval -- --model ollama/<model>` repeats the runs and writes a results table ([eval](eval/README.md)).
 
-## Protocol version 4
+## Protocol version 5
 
-The SDK and this demo speak protocol version 4 ([spec](../../poc-sdks/spec/README.md)):
+The SDK and this demo speak protocol version 5 ([spec](../../poc-sdks/spec/README.md)):
 
 - **Every stamp names its receiver.** The run's origin names `pi`, a call names `mcp:<server>.<tool>`, a
   response chain ends at `pi`, the client that made the call, and a local step names `local:<tool>`. A chain
@@ -51,6 +51,15 @@ The SDK and this demo speak protocol version 4 ([spec](../../poc-sdks/spec/READM
   the configs the eval and the demo page write for runs with Paztport on, require it of the GitHub server, so the
   client calls that server only in an attested session whose reply lists it
   ([pi-extension](pi-extension/README.md#config)).
+- **Keys name their suite.** Every key, in a key file, a keyring, a pin or the handshake, is a key text: the
+  name of its signature suite, a `.`, and the key's bytes in base64url ([Suites](../../poc-sdks/spec/wire.md#suites)).
+  Only `ed25519` is built. A key file or pin that names no suite, as `.demo` held before version 5, is refused by
+  name, and the demo makes its keys again (below).
+- **A stamp commits to the proof sent with it.** A call's stamp holds the hash of its route proof in `proof`, a
+  local step's that of the proof recorded beside it (`""` for a tool the session does not list), and a response's
+  entry stamp that of the server's proof ([The proof commitment](../../poc-sdks/spec/wire.md#the-proof-commitment)).
+  A proof that was dropped, swapped or altered on the way, or in an evidence file, is refused `PROOF_MISMATCH`
+  before the route is judged.
 - **No transport peer here.** The SDK's verifier checks the sender a transport authenticated, and names it in
   every result. The MCP servers here run over stdio, which has no TLS, so there is no peer, and the peer check
   doesn't apply: attribution falls back to the chain's own rule.
@@ -61,9 +70,11 @@ The SDK and this demo speak protocol version 4 ([spec](../../poc-sdks/spec/READM
 
 **Remaking `.demo`.** `./run agents-mcp` sets up the demo keys when `.demo` does not exist, and the demo checks
 `.demo` each time it starts: it remakes the keys when a file is missing, does not read, or has a keyring, root or the
-reply certificate within a day of expiring. The server and the extension refuse to start when a file there is missing
-or does not read, when the keyring has no `sig` or `client-policy.pub` is missing, or when a keyring, root or the
-reply certificate has expired. A server or extension started by hand is not checked that way; make the keys again
+reply certificate within a day of expiring. Keys from before version 5 do not read: a keyring, a pin or a private
+key file that holds a key naming no suite is made again with the rest. The server and the extension refuse to start
+when a file there is missing or does not read, when the keyring has no `sig` or `client-policy.pub` is missing,
+when a private key or a pin holds no key text or one they cannot use, or when a keyring, root or the reply
+certificate has expired. A server or extension started by hand is not checked that way; make the keys again
 with:
 
 ```bash

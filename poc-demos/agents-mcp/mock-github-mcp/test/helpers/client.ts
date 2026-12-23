@@ -9,6 +9,7 @@ import {
   bindPrompt,
   bindResult,
   buildPolicy,
+  commitBlock,
   decode,
   extensionSettings,
   generateKeyPair,
@@ -18,13 +19,16 @@ import {
   newNonce,
   NonceCache,
   NONCE_TTL_MS,
+  prevOf,
   readKeyringFile,
   readProofBundleFile,
   readRootFile,
   responseEntries,
   signKeyring,
   signRoot,
+  signStamp,
   verifySessionReply,
+  writeBlocks,
   writeToken,
   type ExtensionSettings,
   type InfluenceEntry,
@@ -34,7 +38,7 @@ import {
   type SessionRequest,
   type SignedRoot,
 } from "@paztport/core";
-import { META_PROOF, stampToolCall, verifyMcpResponse } from "@paztport/mcp";
+import { bindMcpCall, META_CALL_ID, META_CHAIN, META_EXTENSIONS, stampToolCall, verifyMcpResponse } from "@paztport/mcp";
 import type { CallToolResult } from "../../src/mcp.ts";
 
 export const ALL_TOOLS = [
@@ -56,7 +60,7 @@ export type TestClient = {
     name: string,
     args: object,
     influence: InfluenceEntry[],
-    opts?: { now?: number; callId?: string; rid?: string },
+    opts?: { now?: number; callId?: string; rid?: string; proofOf?: string },
   ): Record<string, unknown>;
   /**
    * Verifies a response as this client, acting on influence: the result's code, and the entries the response adds, as
@@ -70,9 +74,6 @@ export type TestClient = {
     now?: number,
   ): { reason: ReasonCode; entries: InfluenceEntry[] };
 };
-
-/** What stampToolCall writes where the client policy has no proof for a tool; the call is sent without it. */
-const NO_PROOF: MerkleProof = { leafSalt: "", siblings: [], dirs: "", rootId: "" };
 
 /** The settings of a test client that acts on influence, as the agents demo's does. */
 const CLIENT_EXTENSIONS: ExtensionSettings = extensionSettings([INFLUENCE]);
@@ -184,17 +185,26 @@ export function makeClient(opts: { withRoot?: boolean; forgeRoot?: boolean; tool
         { svc: "session", inst: "session-1", rid, ts: now, sess, rcv: "pi", bind: bindPrompt("test prompt"), block: originBlock },
         session.privateKey,
       );
-      // a tool outside the client policy has no proof, so the call carries none: stampToolCall only writes the proof it
-      // is given, without checking it, so it gets a placeholder, which is dropped from the call's _meta
-      const proof = m.proofFor(name);
-      const meta = stampToolCall(
-        { name, args, callId },
+      const block = influenceBlock(influence, [INFLUENCE]);
+      // `proofOf` sends, and commits to, another tool's proof in place of this tool's
+      const proof = m.proofFor(o.proofOf ?? name);
+      if (proof !== undefined) {
+        const meta = stampToolCall(
+          { name, args, callId },
+          { origin, originBlock, svc: "pi", inst: "pi-1", privateKey: pi.privateKey, ts: now, block, requires: [], proof, serverId: "github" },
+        );
+        return { name, arguments: args, _meta: meta };
+      }
+      // A tool outside the client policy has no proof. stampToolCall stamps only a call it has a proof to send, so the
+      // call is stamped here as it stamps one, the hop committing to no proof ("") and the call carrying none.
+      const hop = signStamp(
         {
-          origin, originBlock, svc: "pi", inst: "pi-1", privateKey: pi.privateKey, ts: now,
-          block: influenceBlock(influence, [INFLUENCE]), requires: [], proof: proof ?? NO_PROOF, serverId: "github",
+          svc: "pi", inst: "pi-1", rid, ts: now, sess, rcv: `mcp:github.${name}`, bind: bindMcpCall(name, callId, args),
+          ext: commitBlock(block), proof: "", prev: prevOf(origin.sig),
         },
+        pi.privateKey,
       );
-      if (proof === undefined) delete meta[META_PROOF];
+      const meta = { [META_CHAIN]: writeToken([origin, hop]), [META_EXTENSIONS]: writeBlocks([originBlock, block]), [META_CALL_ID]: callId };
       return { name, arguments: args, _meta: meta };
     },
     verify(result, call, serverKeyring, serverRoot, now = Date.now()) {

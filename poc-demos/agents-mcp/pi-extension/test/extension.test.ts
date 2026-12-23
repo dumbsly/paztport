@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -232,6 +232,31 @@ describe("paztport pi extension", { timeout: 30_000 }, () => {
     await ok.pi.emit("session_start", { reason: "startup" }, { ...ok.pi.ctx, hasUI: true, ui } as unknown as ExtensionContext);
     expect(notes).toEqual([[expect.stringMatching(/^paztport: .*client\/root\.json expires soon \(notAfter \d+ \(.*Z\)\); regenerate the demo keys/), "warning"]]);
     expect(records(ok.eventsPath).filter((e) => e.type === "refused_start")).toEqual([]);
+  });
+
+  it("refusesKeysAndPinsFromAnEarlierWireVersion", async () => {
+    // a version 4 key names no suite. Nothing is half used: each file refuses the start, named with the fix.
+    const version4 = (file: string) => writeFileSync(file, readFileSync(file, "utf8").trim().slice("ed25519.".length) + "\n");
+    const fix = "npm run setup-demo -- --force";
+    const oldKey = join(tmp, `old-key-${n++}`);
+    cpSync(join(demo, "client"), oldKey, { recursive: true });
+    version4(join(oldKey, "pi.key"));
+    const key = setup([], { clientDir: oldKey });
+    await expect(key.pi.emit("session_start", { reason: "startup" })).rejects.toThrow(
+      `Paztport refused to start: pi.key in ${oldKey} is not a key text (<suite>.<base64url>): a key that names no signature suite was written for an earlier wire version, so make new keys: regenerate the demo keys with ${fix}`,
+    );
+    expect(key.pi.registrations).toEqual([]);
+    expect(records(key.eventsPath)).toEqual([expect.objectContaining({ type: "refused_start", code: "CLIENT_MATERIAL" })]);
+
+    const oldPin = join(tmp, `old-pin-${n++}.pub`);
+    copyFileSync(join(demo, "client/server-policy.pub"), oldPin);
+    version4(oldPin);
+    const pinned = setup([{ ...github(), pin: oldPin }]);
+    await expect(pinned.pi.emit("session_start", { reason: "startup" })).rejects.toThrow(
+      `Paztport refused to start: pin file ${oldPin} is not a key text (<suite>.<base64url>): a key that names no signature suite was written for an earlier wire version, so make new keys: regenerate the demo keys with ${fix}`,
+    );
+    expect(pinned.pi.registrations).toEqual([]);
+    expect(records(pinned.eventsPath)).toEqual([expect.objectContaining({ type: "refused_start", code: "CLIENT_MATERIAL" })]);
   });
 
   it("refusesWhenConfigOrPinInsideWorkspace", async () => {

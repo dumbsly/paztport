@@ -18,7 +18,7 @@ From `poc-demos/agents-mcp/`:
 npm run demo
 ```
 
-The first launch makes a set of throwaway demo keys in `poc-demos/agents-mcp/.demo/` (git-ignored). A later launch makes them again when files are missing or a keyring, root or the reply certificate is within a day of expiring. The command prints an address and opens it in your browser. Press Ctrl-C to stop.
+The first launch makes a set of throwaway demo keys in `poc-demos/agents-mcp/.demo/` (git-ignored). A later launch makes them again when files are missing or do not read, as keys made for an earlier protocol version do not, or a keyring, root or the reply certificate is within a day of expiring. The command prints an address and opens it in your browser. Press Ctrl-C to stop.
 
 Flags, after `--`:
 
