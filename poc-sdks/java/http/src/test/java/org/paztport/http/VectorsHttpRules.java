@@ -78,9 +78,10 @@ import org.paztport.http.wire.RequestBinding;
  * framework decides. The partner and egress kinds are {@link VectorsHttpPartner}'s. The section's fixtures also hold
  * a partner's material, handshake requests and client certificates.
  *
- * <p>Every expected answer here is written by hand from the spec, not taken from a run: {@link #assertAll} replays
- * each case and compares, so an export fails rather than record what the code happens to do. The exceptions are
- * primitives pinned on their own: what an egress sends holds blinded entries and a block commitment computed with
+ * <p>Every reason, suspect, status, body and outcome here is written by hand from the spec, not taken from a run:
+ * {@link #assertAll} replays each case and compares, so an export fails rather than record what the code happens to
+ * do. What this SDK computes is the stamps' signatures and the primitives pinned on their own, each of which Go's
+ * replay computes again: what an egress sends holds blinded entries and a block commitment computed with
  * {@code BoundaryInfluence.reduce} and {@code Block.commit}, pinned by {@code boundaryInfluence} here and by
  * {@code blocks} and {@code influence} in {@code v5.json}, and the result hashes and request bindings it records are
  * computed as {@code resultHash} and {@code requestBinding} pin them.

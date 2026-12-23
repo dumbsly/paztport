@@ -43,11 +43,12 @@ import org.paztport.core.policy.Keyring;
  * committed bytes and {@code EventVectorsTest} pins them. The writer is opt-in, and this class is not matched by
  * Surefire's default includes, so name it: {@code (cd poc-sdks/java && mvn -q -pl core test
  * -Dtest=EventVectorsExport -Dpaztport.exportEventVectors=true
- * -Dvectors.out=<repo>/poc-sdks/spec/vectors/events.json -Dsurefire.failIfNoSpecifiedTests=false)}. Each recorded
- * answer is the verifier's own, and {@link #build} replays every case read back from the text it is written as, so
- * the recorded answer always matches a replay of the written text. The cases wire version 5 added (the suites, and
- * {@code PROOF_MISMATCH} among the attributable reasons) have their answers written here by hand, from the spec
- * ({@link #pinned}), and the build fails where the verifier gives another.
+ * -Dvectors.out=<repo>/poc-sdks/spec/vectors/events.json -Dsurefire.failIfNoSpecifiedTests=false)}. Every answer,
+ * the refusal or acceptance of each {@code verify} case and the verdict of each {@code attributable} case, is written
+ * here by hand, from the spec, and {@link #build} replays every case read back from the text it is written as, so the
+ * build fails where the verifier gives another. What this SDK computes is an envelope case's {@code payload},
+ * {@code signingBytes} and {@code sig}, and the signatures inside the bodies the cases carry; the TypeScript and Go
+ * replays compute an envelope's again and hold them to the file.
  */
 class EventVectorsExport {
 

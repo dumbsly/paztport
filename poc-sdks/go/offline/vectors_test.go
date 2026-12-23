@@ -30,8 +30,8 @@ import (
 func TestVectors(t *testing.T) {
 	v5 := vectors.Load(t, "v5.json")
 	cases := v5.Get("offline")
-	if cases.Len() != 28 {
-		t.Fatalf("v5.json has %d offline cases, want 28", cases.Len())
+	if cases.Len() != 31 {
+		t.Fatalf("v5.json has %d offline cases, want 31", cases.Len())
 	}
 	occur := map[reason.Code]bool{}
 	cases.Each(func(_ string, c vectors.Node) { occur[reason.Code(c.Get("expected").Get("reason").Str())] = true })
@@ -64,8 +64,8 @@ func TestVectors(t *testing.T) {
 			}
 		})
 	})
-	if stated != 6 || mismatches != 4 {
-		t.Fatalf("%d cases state keySpent and %d are PROOF_MISMATCH; want 6 and 4", stated, mismatches)
+	if stated != 9 || mismatches != 6 {
+		t.Fatalf("%d cases state keySpent and %d are PROOF_MISMATCH; want 9 and 6", stated, mismatches)
 	}
 }
 
@@ -262,8 +262,8 @@ func asArrays(c vectors.Node, notAfter string, split bool) vectors.Node {
 func TestRecordedHandshakeVectors(t *testing.T) {
 	v5 := vectors.Load(t, "v5.json")
 	cases := v5.Get("recordedHandshake")
-	if cases.Len() != 23 {
-		t.Fatalf("v5.json has %d recordedHandshake cases, want 23", cases.Len())
+	if cases.Len() != 24 {
+		t.Fatalf("v5.json has %d recordedHandshake cases, want 24", cases.Len())
 	}
 	cases.Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
@@ -301,10 +301,10 @@ func TestRecordedHandshakeVectors(t *testing.T) {
 func TestRecordedCallVectors(t *testing.T) {
 	v5 := vectors.Load(t, "v5.json")
 	cases := v5.Get("recordedCall")
-	if cases.Len() != 7 {
-		t.Fatalf("v5.json has %d recordedCall cases, want 7", cases.Len())
+	if cases.Len() != 8 {
+		t.Fatalf("v5.json has %d recordedCall cases, want 8", cases.Len())
 	}
-	// The section's shape, from its data, so that a filtered run still checks it: eleven calls, and at least
+	// The section's shape, from its data, so that a filtered run still checks it: thirteen calls, and at least
 	// one that is OUTSIDE_SESSION.
 	calls, outside := 0, 0
 	cases.Each(func(_ string, c vectors.Node) {
@@ -316,8 +316,8 @@ func TestRecordedCallVectors(t *testing.T) {
 			}
 		})
 	})
-	if calls != 11 || outside == 0 {
-		t.Fatalf("the section has %d calls, %d of them OUTSIDE_SESSION; want 11, and at least one", calls, outside)
+	if calls != 13 || outside == 0 {
+		t.Fatalf("the section has %d calls, %d of them OUTSIDE_SESSION; want 13, and at least one", calls, outside)
 	}
 	cases.Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
@@ -409,15 +409,25 @@ func answers(c vectors.Node) []reason.Code {
 	return want
 }
 
-// record reads h, a handshake in the recordedHandshake shape, from its tokens, its pin named in file's keys.
+// record reads h, a handshake in the recordedHandshake shape, from its tokens, its pin named in file's keys or
+// otherKeys.
 func record(t *testing.T, file, h vectors.Node) offline.RecordedSession {
 	t.Helper()
-	pin := file.With(t).Get("keys").Get(h.Get("pin").Str()).Get("pub").Str() // every recorded pin is the file's own key
-	return offline.Record(decode(t, h.Get("requestToken").Str()), decode(t, h.Get("replyToken").Str()), pin,
-		h.Get("serverEntry").Str())
+	return offline.Record(decode(t, h.Get("requestToken").Str()), decode(t, h.Get("replyToken").Str()),
+		pinOf(file.With(t), h.Get("pin").Str()), h.Get("serverEntry").Str())
 }
 
-// input returns the offline input case c gives, with the proof its proofRoute names in policy p.
+// pinOf returns the key text file gives the name: a key of the file's own, as its pub, or one of otherKeys, which
+// are key texts that are not the file's keys.
+func pinOf(file vectors.Node, name string) string {
+	if own := file.Get("keys"); own.Has(name) {
+		return own.Get(name).Get("pub").Str()
+	}
+	return file.Get("otherKeys").Get(name).Str()
+}
+
+// input returns the offline input case c gives: its proof is the case's proofToken, the token recorded as it is,
+// where it has one, and otherwise the proof its proofRoute names in policy p.
 func input(t *testing.T, c, p vectors.Node) offline.Input {
 	t.Helper()
 	in := offline.Input{
@@ -430,7 +440,9 @@ func input(t *testing.T, c, p vectors.Node) offline.Input {
 		RID:             optional(c.Get("rid")),
 		Prompt:          optional(c.Get("prompt")),
 	}
-	if route := c.Get("proofRoute"); !route.IsNull() {
+	if c.Has("proofToken") {
+		in.Proof = optional(c.Get("proofToken"))
+	} else if route := c.Get("proofRoute"); !route.IsNull() {
 		tok := p.Get("proofTokens").Get(route.Str()).Str()
 		in.Proof = &tok
 	}

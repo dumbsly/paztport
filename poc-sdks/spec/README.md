@@ -146,11 +146,12 @@ nonce are, so the file can be rebuilt byte for byte. Every key in `keys` is a [k
 `ed25519`. `otherKeys` holds, by name, key texts that are not the file's keys: three that hold a vector key's own bytes
 under `mldsa44`, a suite no implementation builds, two in `ed25519` whose bytes are one short of a key, and two
 malformed, each a key with no suite. A case that names a key takes it from `keys`, as its `pub`, or from `otherKeys`. Where
-an `otherKeys` text holds a vector key's bytes, the case's signature is that key's Ed25519 signature, and there are
-two cases of each kind: one signed over the bytes that name the other suite, which an implementation that tried the
+an `otherKeys` text holds a vector key's bytes, a case checked under it carries that key's Ed25519 signature, and the
+cases are of two kinds: one signed over the bytes that name the other suite, which an implementation that tried the
 bytes as an Ed25519 key under the key's own suite line would verify, and one, whose name ends "signed as ed25519" or
-names the genuine object, over the bytes that name `ed25519`, which one that dropped the key's suite name would. Each
-fails such an implementation. A verify case runs the live verifier `uses` times against one nonce
+says its object is the signed or genuine one, over the bytes that name `ed25519`, which an implementation that dropped
+the key's suite name, or compared keys as bytes, would. Each fails such an implementation. A verify case runs the live
+verifier `uses` times against one nonce
 cache, and the last result is the one expected. An offline case runs the offline verifier once, with no peer, clock or
 nonce TTL: `recordedTs.last` is the recorded time of the last stamp, and `seen` is the set of nonce keys already spent
 in the record set. A verify or offline case may pin several keyrings and roots: `keyrings`, in place of `keyring`, is a
@@ -167,9 +168,10 @@ Every stamp of a chain holds `proof`. The stamp whose `rcv` ends the case's rout
 receives, unless the case's name says otherwise, and an earlier stamp's `proof` is never compared: the mesh chains'
 first stamp holds `""`, and one case gives it other text. A `verify` or `offline` case receives the proof of
 `proofRoute` in `policy`, none when it is null, unless it has `proofToken`, the token received in its place, beside its
-readable value `proof`. That token is its value's JCS bytes but in two `verify` cases: "a proof token whose members
-are not in JCS order", which writes the members `rootId`, `dirs`, `leafSalt`, `siblings`, and "a proof token that is
-not base64url", whose `proof` is null. A `verify` case may have `proofRoutes` beside `proofRoute`: use `i` receives the
+readable value `proof`. That token is its value's JCS bytes but in the `verify` case "a proof token whose members
+are not in JCS order", which writes the members `rootId`, `dirs`, `leafSalt`, `siblings`, and in the `verify` case and
+the `offline` case "a proof token that is not base64url", whose `proof` is null. A `verify` case may have `proofRoutes`
+beside `proofRoute`: use `i` receives the
 proof of `proofRoutes[i]`, and `proofRoute` is the last of them.
 
 Where a `verify`, `offline`, `responseAttestation` or `recordedLocalStep` case has `keySpent`, it says whether the
@@ -213,7 +215,7 @@ the spec's objects and times, never from any implementation's record format:
 - A **`recordedHandshake`** case is a recorded handshake
   ([sessions.md](sessions.md#recorded-handshakes)): `request` and `reply` as
   recorded, read from `requestToken` and `replyToken`, `pin` (the server policy key the client pinned, by name in
-  `keys`) and `serverEntry` (the server's entry service from the verifier's own configuration).
+  `keys` or `otherKeys`) and `serverEntry` (the server's entry service from the verifier's own configuration).
   `expected.attestedAt[i]` is whether it opened an attested session judged at `at[i]`, `attested` whether it did at
   all (judged at the earliest of its limits), `responseNotAfter` the `policyNotAfter` a response recorded in it is
   checked with (the server root's `notAfter`, or in the entry-key form the earlier of it and
@@ -259,8 +261,13 @@ the spec's objects and times, never from any implementation's record format:
 `v5.json` records version 5. It is written by TypeScript's exporter,
 `poc-sdks/typescript/mcp/test/vectors-v5-export.ts`, and TypeScript's replay checks that the committed file is byte for
 byte what the exporter writes. The seed strings its `about` names still say `v3`: version 3's vectors used them, and
-keeping them keeps every key's bytes and every policy unchanged. Each new answer is written by hand in the exporter,
-from the spec, and the exporter fails where the library gives another. To regenerate the file:
+keeping them keeps every key's bytes and every policy unchanged. Every reason, suspect, status, outcome and verdict,
+and whether each object reads, verifies or is attested, is written by hand in the exporter, from the spec, and the
+exporter fails where the library gives another. The exporting SDK computes the values those answers rest on: the
+keys, hashes, bindings, commitments, session ids, signed bytes and signatures, and each `current`. Where it computes
+an answer itself, as for a recorded handshake or call, the exporter holds the answer to a table written by hand.
+Java's and Go's replays compute those values again, in the sections they replay, and hold them to the file. To
+regenerate the file:
 
 ```bash
 cd poc-sdks/typescript && node mcp/test/vectors-v5-export.ts --write
@@ -293,8 +300,9 @@ cd poc-sdks/typescript && node mcp/test/vectors-v5-export.ts --write
   valid; the root-as-keyring and keyring-as-root cases do not pin the domain prefixes, since their signed bodies
   differ and would fail without them: each case's literal signed bytes do; a signature over the bytes with no suite
   line, as an earlier wire version signed them, and a keyring and a root under a pin in a suite no implementation
-  builds, each signed once over the bytes naming that suite and once over those naming `ed25519`, none of which
-  verifies; and a keyring with a service key in such a suite and one whose `ed25519` bytes are not a key, which read
+  builds, each signed once over the bytes naming that suite and once over those naming `ed25519`, and the signed
+  keyring itself, which names the `ed25519` policy key, under that pin, none of which verifies; and a keyring with a
+  service key in such a suite and one whose `ed25519` bytes are not a key, which read
   and verify, and one with a malformed service key and one with a malformed policy key, which a reader refuses). The
   two cases with no `notAfter`, and the two with one added, are signed over version 5's bytes of the object without
   it, so a verifier whose signed bytes left `notAfter` out would verify them. A case's
@@ -302,8 +310,9 @@ cd poc-sdks/typescript && node mcp/test/vectors-v5-export.ts --write
 - `replyCert`: reply certificates (the signed bytes and signature, a tampered `notAfter`, one signed by and one
   naming another policy key, one with an extra field and the largest `notAfter`; one for a key in a suite no
   implementation builds, which verifies, one whose `key` and one whose `policy` is malformed, which a reader refuses,
-  one signed over the bytes with no suite line, and two under a pin in such a suite, signed over the bytes naming it
-  and over those naming `ed25519`, none of which verifies).
+  one signed over the bytes with no suite line, two under a pin in such a suite, signed over the bytes naming it
+  and over those naming `ed25519`, and the signed certificate itself, which names the `ed25519` policy key, under that
+  pin, none of which verifies).
 - `verify`: live verify cases: each kind of receiver; operations named in `rcv` (a route through them, a chain naming
   another operation, a receiver naming none, an inner `rcv` naming another service's operation, an empty operation, an
   inner operation holding a `/`, a `#` or a `|`, each `BINDING_MISMATCH`, and a proof for another operation's route);
@@ -350,7 +359,10 @@ cd poc-sdks/typescript && node mcp/test/vectors-v5-export.ts --write
   then once and then twice by its signer; and a request with no proof, as its signer sent it, sent twice.
 - `offline`: offline cases (a recorded call, a stamp whose `v` is 3 and one whose `v` is 4, a chain recorded with
   no proof or another route's beside a stamp that commits, and with a proof beside a stamp whose `proof` is `""`,
-  each `PROOF_MISMATCH` before the record's key is spent and before an altered item, an unproven route reached with
+  each `PROOF_MISMATCH` before the record's key is spent and before an altered item, a proof token that is not
+  base64url beside a stamp that commits, which is none received and `PROOF_MISMATCH`, a chain whose receiver is off
+  its route, as a response's is, recorded with a proof beside an entry stamp whose `proof` is `""`, which is
+  `PROOF_MISMATCH`, and with the proof its entry stamp commits to, which is `OK`, an unproven route reached with
   the proof, or the absence of one, that its stamp committed to, which names the last signer, a broken receiver, the recorded time, age,
   prompt and replay checks, a record with no time, `recordedTs` `null`, and no age limits, `callMaxAgeMs` and
   `runMaxAgeMs` `null`, with the last stamp at the run window and 1 ms past it, and the origin at the call window
@@ -361,14 +373,16 @@ cd poc-sdks/typescript && node mcp/test/vectors-v5-export.ts --write
   only).
 - `recordedHandshake`: recorded handshakes (attested at a time, at all and the response limit, and none where the
   server's signatures do not verify, in both reply forms, at each kind of limit, and not attested, a reply the server
-  signed that fails the client's shape check included, and a request without a client keyring signature or
+  signed that fails the client's shape check and the genuine handshake under a pin that holds the reply's policy key
+  bytes in another suite included, and a request without a client keyring signature or
   `notAfter`, or with a client root without one; a reply without `extensions`, which is not attested, and one listing
   an extension, judged with no requirement, since step 5 is live only; and a request holding a malformed key, which
   does not read, so its session is not attested, and one holding a key in a suite no implementation builds, which
   is).
 - `recordedCall`: recorded calls (the session's limits, a failing call past them, replay across a record set, a
-  repeated handshake included, and a client key in the recorded request that the verifier cannot use, which is kept
-  and signs no call).
+  repeated handshake included, a client key in the recorded request that the verifier cannot use, which is kept
+  and signs no call, and a call recorded with another route's proof, which is `PROOF_MISMATCH` and spends no key,
+  then with its own).
 - `recordedLocalStep`: recorded local steps ([MCP profile](#the-mcp-profile): allowed, refused and unlisted steps, the
   client's root and keyring windows, each re-check, and a step at the run window and 1 ms past it; the proof: a listed
   step whose proof was dropped from the record, one recorded with another route's, one whose stamp's `proof` is `""`
@@ -400,7 +414,8 @@ cd poc-sdks/typescript && node mcp/test/vectors-v5-export.ts --write
 - `sessionStatus`: session status cases (the server's status for a request, against its own root and keyring and its
   pins: each side's root and keyring at its `notAfter` and expired, a client window moved, a client root signature of
   63 bytes, a pinned client policy key in a suite no implementation builds, signed for over the bytes naming that
-  suite and over those naming `ed25519`, and one whose `ed25519` bytes are not a key, the last four unsafe).
+  suite and over those naming `ed25519`, one whose `ed25519` bytes are not a key, and a pinned client policy key
+  holding the request's key bytes under another suite, the last five unsafe).
 - `sessionRequest`: session request cases (a well-formed request, and one with no keyring signature, or a `null`,
   empty or numeric one, with no keyring `notAfter`, with a client root without one, or whose keyring names a service
   that is not a route node, each malformed; a malformed `clientPolicyKey` or `clientKeyring` value, each `MALFORMED`,
@@ -433,14 +448,19 @@ the stamp's block does not name the extension. A `verify` case may have `peers` 
 under test. A `sessionReply` case's `requires`, `[]` when absent, is what the client requires of the server. A
 `recordedLocalStep` step's blocks are, unless the case's name says otherwise, the origin's, naming `influence` with
 `[]`, and the client hop's, holding the session's entries. The file's `about` gives the shape of `sessionRequirement`
-and of each section of `influence`.
+and of each section of `influence`. Java's verifiers take a proof as the text its transport decoded, so Java's replay
+hands them no proof for the `verify` case and the `offline` case "a proof token that is not base64url", a token that
+holds no text.
 
 ### http-v5.json
 
 `http-v5.json` records version 5 over HTTP. It is written by Java's exporter,
 `poc-sdks/java/http/src/test/java/org/paztport/http/VectorsHttpV5Export.java`, and Java's replay checks that the
-committed file is byte for byte what the exporter writes. Each expected answer is written by hand in the exporter,
-from the spec, and the exporter fails where the SDK gives another. Its keys are [key texts](wire.md#suites) in the
+committed file is byte for byte what the exporter writes. Every reason, suspect, status, body and outcome is written
+by hand in the exporter, from the spec, and the exporter fails where the SDK gives another. The exporting SDK computes
+the hashes, bindings, signed bytes, signatures and salts (`resultHash`, `requestBinding`, a table's `opsHash`, the
+`boundaryInfluence` salts and each stamp) and whether each of `headerNames` is Paztport's, and Go's replay computes
+each again and holds it to the file. Its keys are [key texts](wire.md#suites) in the
 suite `ed25519`.
 
 - `resultHash`: the HTTP result hash.
@@ -501,7 +521,9 @@ cd poc-sdks/java && mvn -q -pl core,http test -Dtest=VectorsHttpV5Export -Dpaztp
 [key texts](wire.md#suites) in the suite `ed25519`. Two entries of `keys` have no `priv` and are not the file's own
 keys: `payment-mldsa44` holds `payment`'s public key bytes under `mldsa44`, a suite no implementation builds, and
 `payment-short` is `ed25519.` over the first 43 of them, which are not a key. Each reads as a key text and verifies
-nothing. Every answer, in `verify` and in `attributable`, is written by hand in the exporter, from
+nothing. An envelope's `payload`, `signingBytes` and `sig` are computed by the exporting SDK, and TypeScript's and
+Go's replays compute them again and hold them to the file. Every answer, in `verify` and in `attributable`, is written
+by hand in the exporter, from
 [Receiving an event](verification.md#receiving-an-event) and [the event](wire.md#the-event), and the exporter fails
 where the verifier gives another.
 To regenerate the file:

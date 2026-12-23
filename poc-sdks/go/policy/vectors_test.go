@@ -45,7 +45,7 @@ func sectionOf(t *testing.T, v5 vectors.Node, name string, want int) vectors.Nod
 func TestKeyring(t *testing.T) {
 	v5 := vectors.Load(t, "v5.json")
 	unusable := 0
-	sectionOf(t, v5, "keyring", 18).Each(func(name string, c vectors.Node) {
+	sectionOf(t, v5, "keyring", 19).Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
 			policyKey := c.Get("policyKey").Str()
@@ -158,7 +158,7 @@ func TestRoot(t *testing.T) {
 // issued again by its signer when it verifies.
 func TestReplyCert(t *testing.T) {
 	v5 := vectors.Load(t, "v5.json")
-	sectionOf(t, v5, "replyCert", 12).Each(func(name string, c vectors.Node) {
+	sectionOf(t, v5, "replyCert", 13).Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
 			pin := pinOf(v5.With(t), c.Get("pin").Str())
@@ -405,7 +405,8 @@ func canonical(t *testing.T, v json.Value) []byte {
 }
 
 // refused checks a read of case c's file against the case: the reader refuses the file exactly when the case
-// gives no signing bytes. It reports whether the file was refused.
+// gives no signing bytes. It reports whether the file was refused. A refused file gives this SDK no object to
+// ask, so its answers are the refusal's: the case says it verifies under no pin and is current at no time.
 func refused(t *testing.T, c vectors.Node, err error) bool {
 	t.Helper()
 	want := c.Get("signingBytes").IsNull()
@@ -418,6 +419,10 @@ func refused(t *testing.T, c vectors.Node, err error) bool {
 	if !want {
 		t.Fatalf("the reader refused the file: %v", err)
 	}
+	if c.Get("verifies").Bool() {
+		t.Fatal("the case says a file no reader keeps verifies")
+	}
+	current(t, c, func(int64) bool { return false })
 	return true
 }
 

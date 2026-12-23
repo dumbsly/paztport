@@ -101,6 +101,55 @@ class VectorsV5Test {
      * wire.md, Suites: which texts are key texts, and for one that is, its suite and whether this SDK can use it. A
      * reader checks the grammar alone, so every SDK agrees on which read.
      */
+    /**
+     * Each section this replay reads holds the cases it was written for: a loop over a section that had lost its
+     * cases would check nothing and pass. A case added to the file is added here.
+     */
+    @Test
+    void everySectionHoldsItsCases() {
+        Map<String, Integer> want = new LinkedHashMap<>();
+        want.put("keys", 9);
+        want.put("otherKeys", 7);
+        want.put("keyText", 34);
+        want.put("policies", 6);
+        want.put("blocks.read", 25);
+        want.put("blocks.commit", 5);
+        want.put("signingBytes", 4);
+        want.put("signatures", 3);
+        want.put("prev", 3);
+        want.put("keyring", 19);
+        want.put("root", 14);
+        want.put("verify", 139);
+        want.put("offline", 31);
+        want.put("recordedHandshake", 24);
+        want.put("recordedCall", 8);
+        want.put("replyCert", 13);
+        want.put("sessionReply", 74);
+        want.put("sessionRequirement", 18);
+        want.put("sessionStatus", 16);
+        want.put("sessionRequest", 16);
+        want.put("fixedInputs", 5);
+        want.put("deriveSessionId.cases", 5);
+        want.put("merkle.leaves", 3);
+        want.put("merkle.nodes", 1);
+        want.put("merkle.proofs", 3);
+        want.put("merkle.proofHeaders", 3);
+        want.put("influence.entries", 17);
+        want.put("influence.labels", 9);
+        want.put("influence.rule", 13);
+        want.put("influence.request", 14);
+        want.put("influence.recordedCall", 1);
+        Map<String, Integer> got = new LinkedHashMap<>();
+        for (String path : want.keySet()) {
+            JsonNode section = v5;
+            for (String part : path.split("\\.")) {
+                section = section == null ? null : section.get(part);
+            }
+            got.put(path, section == null ? -1 : section.size());
+        }
+        assertEquals(want, got);
+    }
+
     @Test
     void keyText() {
         JsonNode cases = v5.get("keyText");
@@ -544,13 +593,7 @@ class VectorsV5Test {
     static String proof(JsonNode c, int use) {
         if (c.has("proofToken")) {
             assertFalse(c.has("proofRoutes"), c.get("name").asText() + ": a token or routes, not both");
-            try {
-                return Vectors.tokenText(c.get("proofToken"));
-            } catch (IllegalArgumentException e) {
-                assertEquals("a proof token that is not base64url", c.get("name").asText());
-                assertTrue(c.get("proof").isNull());
-                return null;
-            }
+            return proofTokenText(c);
         }
         if (c.has("proofRoutes")) {
             JsonNode routes = c.get("proofRoutes");
@@ -559,6 +602,21 @@ class VectorsV5Test {
             return proof(policy(c), routes.get(use));
         }
         return proof(policy(c), c.get("proofRoute"));
+    }
+
+    /**
+     * The text of a case's {@code proofToken}, as a transport hands it to the verifier, which takes text: null, no
+     * proof received, for the one token, in each of {@code verify} and {@code offline}, that is not base64url and so
+     * holds no text.
+     */
+    private static String proofTokenText(JsonNode c) {
+        try {
+            return Vectors.tokenText(c.get("proofToken"));
+        } catch (IllegalArgumentException e) {
+            assertEquals("a proof token that is not base64url", c.get("name").asText());
+            assertTrue(c.get("proof").isNull());
+            return null;
+        }
     }
 
     /** A case's blocks as received: its token's text, or null where no token was received. */
@@ -756,7 +814,7 @@ class VectorsV5Test {
             }
         }
         return new OfflineInput(Vectors.tokenText(c.get("chainToken")), c.get("expectedBind").asText(), blocks(c),
-                c.has("proofToken") ? Vectors.tokenText(c.get("proofToken")) : proof(policy, c.get("proofRoute")),
+                c.has("proofToken") ? proofTokenText(c) : proof(policy, c.get("proofRoute")),
                         c.get("receiver").asText(), c.get("receiverInRoute").asBoolean(),
                 c.get("nonceKey").asText(), c.get("rid").asText(),
                 t.isNull() ? null : new RecordedTimes(t.get("last").asLong(), run), c.get("prompt").asText());
@@ -798,8 +856,8 @@ class VectorsV5Test {
                 assertEquals(c.get("keySpent").booleanValue(), keySpent, name + ": keySpent");
             }
         }
-        assertEquals(28, cases.size(), "offline cases");
-        assertEquals(6, stated, "offline cases stating keySpent");
+        assertEquals(31, cases.size(), "offline cases");
+        assertEquals(9, stated, "offline cases stating keySpent");
     }
 
     private static OfflineResult replayOffline(JsonNode c) {

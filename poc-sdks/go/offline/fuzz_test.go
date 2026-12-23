@@ -126,9 +126,8 @@ func FuzzVerify(f *testing.F) {
 func FuzzRecord(f *testing.F) {
 	v5 := vectors.Load(f, "v5.json")
 	v5.Get("recordedHandshake").Each(func(_ string, c vectors.Node) {
-		pin := v5.Get("keys").Get(c.Get("pin").Str()).Get("pub").Str()
-		f.Add(decode(f, c.Get("requestToken").Str()), decode(f, c.Get("replyToken").Str()), pin,
-			c.Get("serverEntry").Str(), c.Get("at").Index(0).Int())
+		f.Add(decode(f, c.Get("requestToken").Str()), decode(f, c.Get("replyToken").Str()),
+			pinOf(v5, c.Get("pin").Str()), c.Get("serverEntry").Str(), c.Get("at").Index(0).Int())
 	})
 	f.Add([]byte{}, []byte{}, "", "", int64(0))
 	f.Fuzz(func(t *testing.T, request, reply []byte, pin, entry string, at int64) {

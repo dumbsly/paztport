@@ -255,6 +255,26 @@ const sectionAt = (file: any, path: string): unknown => path.split(".").reduce((
 describe("known-answer vectors, version 5", () => {
   it("the committed file is what the exporter builds", () => expect(buildVectors()).toEqual(committed));
   it("the committed file is byte for byte what the exporter writes", () => expect(committedText).toBe(vectorsText()));
+  // it.each over a section that had lost its cases would run nothing and pass, so each section's count is pinned;
+  // a case added to the file is added here
+  it("each section holds the cases this replay was written for", () => {
+    const counts = Object.fromEntries(
+      Object.entries(committed).flatMap(([name, section]): [string, number][] => {
+        if (Array.isArray(section)) return [[name, section.length]];
+        if (name === "blocks" || name === "influence") return Object.entries(section as object).map(([part, cases]) => [`${name}.${part}`, cases.length]);
+        if (name === "keys" || name === "otherKeys" || name === "policies") return [[name, Object.keys(section as object).length]];
+        return name === "deriveSessionId" ? [[name, (section as any).cases.length]] : [];
+      }),
+    );
+    expect(counts).toEqual({
+      keys: 9, otherKeys: 7, keyText: 34, policies: 6, "blocks.read": 25, "blocks.commit": 5, signingBytes: 4, signatures: 3, prev: 3,
+      keyring: 19, root: 14, verify: 139, offline: 31, recordedHandshake: 24, recordedCall: 8, recordedLocalStep: 34,
+      responseAttestation: 26, sessionParams: 9, sessionResult: 7, replyCert: 13, sessionReply: 74, sessionRequirement: 18,
+      sessionStatus: 16, sessionRequest: 16, deriveSessionId: 5,
+      "influence.entries": 17, "influence.labels": 9, "influence.rule": 13, "influence.request": 14, "influence.response": 9,
+      "influence.recordedCall": 1,
+    });
+  });
 
   const blockReads = (committed.blocks.read as any[]).map((c: any): [string, any] => [c.name, c]);
   it.each(blockReads)("blocks read %s", (_n, c: any) => {
@@ -822,11 +842,17 @@ describe("known-answer vectors, version 5", () => {
     expect(isAttestedSession(request, token, keys["server-policy"].pub, entry, good.now)).toBe(false);
   });
 
-  it("each keyring case's named services and policy key are its readable keyring's", () => {
+  it("each keyring case's named services are its readable keyring's, and its policy key but in the one case that differs in suite", () => {
+    // the genuine keyring under a pin that holds its policy key's bytes in another suite: the two differ as text
+    const differs = "the signed keyring, under a pin in a suite no implementation builds";
     for (const k of committed.keyring) {
       expect(k.signed.sig).toBe(k.sig);
       expect(k.signed.services).toEqual(keysOf(committed, k.services));
-      expect(k.signed.policy).toBe(keyOf(committed, k.policyKey));
+      if (k.name !== differs) expect(k.signed.policy, k.name).toBe(keyOf(committed, k.policyKey));
     }
+    const k = committed.keyring.find((c: any) => c.name === differs);
+    const pin = keyOf(committed, k.policyKey);
+    expect([k.signed.policy, suiteOf(pin)]).toEqual([committed.keys["client-policy"].pub, "mldsa44"]);
+    expect(pin.slice(pin.indexOf("."))).toBe(k.signed.policy.slice(k.signed.policy.indexOf(".")));
   });
 });

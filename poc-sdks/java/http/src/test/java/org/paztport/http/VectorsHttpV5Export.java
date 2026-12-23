@@ -67,9 +67,12 @@ import org.paztport.http.wire.RequestBinding;
  * reproduces the committed bytes and {@code VectorsHttpV5Test} pins them. The writer is opt-in. This class is not
  * matched by Surefire's default includes, so name it: {@code (cd poc-sdks/java && mvn -q -pl core,http test
  * -Dtest=VectorsHttpV5Export -Dpaztport.exportHttpVectors=true -Dvectors.out=<repo>/poc-sdks/spec/vectors/http-v5.json
- * -Dsurefire.failIfNoSpecifiedTests=false)}. Every expected answer is written here by hand from the spec, and
- * {@link #build} replays every case it records against it, so an export fails rather than record what the code
- * happens to do.
+ * -Dsurefire.failIfNoSpecifiedTests=false)}. Every reason, suspect, status, body and outcome is written here by
+ * hand from the spec, and {@link #build} replays every case it records against it, so an export fails rather than
+ * record what the code happens to do. What this SDK computes is the hashes, bindings, signed bytes, signatures and
+ * salts ({@code resultHash}, {@code requestBinding}, a table's {@code opsHash}, the {@code boundaryInfluence} salts,
+ * each stamp) and whether each of {@code headerNames} is Paztport's; Go's replay computes each again and holds it to
+ * the file.
  */
 class VectorsHttpV5Export {
 
@@ -151,7 +154,6 @@ class VectorsHttpV5Export {
     private static final String OPS_ORIGIN_ROUTE = "gateway/orders#createOrder";
     private static final byte[] REQUEST_BODY = "{\"amount\":100}".getBytes(StandardCharsets.UTF_8);
     private static final byte[] RESPONSE_BODY = "{\"paid\":true}".getBytes(StandardCharsets.UTF_8);
-    private static final String KEY_PREFIX = "302e020100300506032b657004220420";
     private static final byte[] BOUNDARY_KEY =
             Crypto.sha256("paztport-http-v3-vector-boundary-key".getBytes(StandardCharsets.UTF_8));
     private static final String PARTNER_ENTRY = "psp";

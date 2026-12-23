@@ -245,7 +245,8 @@ same pair again for an entry-key reply whose keyring and certificate hold the en
 builds, a reply whose certificate holds the bytes of the keyring's `ed25519` entry key under another suite's name and
 one whose keyring holds the bytes of the certificate's `ed25519` key under another suite's name, the keyring and the
 certificate signed by the policy key and the reply by the entry key, a server root signature of 63 bytes, a server root `sig` that is not canonical base64url, and a nonce of 15
-bytes.
+bytes; and the genuine reply checked against a pin that holds its `ed25519` policy key's bytes under another suite's
+name, which is `PIN_MISMATCH`, since a key is compared as text.
 
 ### Over HTTP
 
