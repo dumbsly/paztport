@@ -71,7 +71,9 @@ What it costs, beyond the mutual TLS and the allowlist:
   response and its caller's check of that response. The stamps the callers sign are
   in both modes, so not in that figure, and a deployment that verifies at every hop
   pays it at each. At chain depth 2 the request headers come to about 1.7 KB:
-  1058 B of chain, 615 B of proof and 111 B of extensions
+  1058 B of chain, 615 B of proof and 111 B of extensions. Both figures were
+  measured on version 4 of the protocol and have not been taken again on version 5,
+  whose stamps hold a shorter `prev` and one more member, `proof`
   ([measurements](../poc-demos/java-mesh/README.md#measurements)).
 - **Replay state is per replica, and a call is made once.** The SDKs' nonce caches
   are in memory, one per replica, so a request sent twice can be served by another
@@ -92,7 +94,7 @@ What Paztport needs from a deployment, and what it deliberately doesn't cover ye
   that the last signer is the transport's authenticated sender (`PEER_MISMATCH`)
   only when it is given one. The Java mesh gives it one: every hop is mutual TLS, and
   `payment` takes the service named in the client certificate as the sender
-  ([check 12](../poc-demos/java-mesh/README.md#the-verification-pipeline)). Each
+  ([check 10](../poc-demos/java-mesh/README.md#the-verification-pipeline)). Each
   service that checks a peer terminates TLS in its own process, and the SDK reads
   the peer from the certificate verified there, first-hand. Behind a sidecar mesh
   (Istio's or Linkerd's per-pod proxy), mutual TLS ends at the sidecar and the
@@ -142,15 +144,22 @@ What Paztport needs from a deployment, and what it deliberately doesn't cover ye
   it arrived with. A value a handler relies on belongs in the body or the path, or
   among the facts the origin states
   ([bindings](../poc-sdks/spec/wire.md#bindings)).
-- **Without a peer, an unproven route names no one.** A request's proof travels
-  beside its chain, and no stamp covers it, so whoever carries a request can drop
-  or alter the proof and have it refused `PATH_NOT_ALLOWED`. Without a peer that
-  result therefore names no suspect, and a responder cannot act on it: a
-  deployment without in-process mutual TLS still refuses a call on a route the
-  policy does not list, but does not quarantine for one. With a peer the result
-  names the sender the transport authenticated
-  ([attribution](../poc-sdks/spec/verification.md#receivers-the-peer-and-attribution);
-  a stamp that commits to its proof is in [where this could go](directions.md)).
+- **Without a peer, only a call's unproven route names a suspect.** A stamp commits
+  to the route proof its signer sends with it, and a verifier matches the proof it
+  received to that commitment before it judges the route. So a call refused
+  `PATH_NOT_ALLOWED` is one its last signer signed, for this receiver, with a proof
+  that does not prove its route or with none, and the result names that signer: a
+  deployment without in-process mutual TLS can quarantine for it, by the instance
+  the signer reports of itself (see "Who a rejection can blame depends on the peer"
+  above). It can attribute no other refusal. A proof dropped or altered on the way
+  is `PROOF_MISMATCH` and names no one, since whoever carried the request could
+  have done it. A response's unproven route names no one: its last signer signed
+  for no proof. Every refusal by an earlier check names no one: for a bad
+  signature, a wrong receiver, an altered body, altered blocks or a replay, the
+  name would be unsigned or the genuine stamp would belong to another request.
+  With a peer, every result of checks 1 to 12 names the sender the transport
+  authenticated
+  ([attribution](../poc-sdks/spec/verification.md#receivers-the-peer-and-attribution)).
 - **Without a peer, a captured request can be sent again.** A stamp is good only for
   its receiver and its request. Where the transport supplies a peer, as the Java mesh
   does with mutual TLS, it is good only on the last signer's own connections: a
@@ -356,6 +365,13 @@ Engineering shortcuts of this repository, not of the design.
   Gateway demo they are Kubernetes Secrets. Anyone who can read them, or start a
   pod that mounts them, can act as that service (see "A service is whoever holds
   its keys" above).
+- **A signing key is key text held in the process.** Each SDK takes a private key
+  as its key text, read from a file, and signs with it in the process's own memory;
+  the policy tools take the policy key the same way. None takes a handle to a key
+  held in an HSM or a PKCS#11 provider, so a service that stamps, and a policy
+  owner that signs, holds the key's bytes. Lifting this takes a signer interface
+  that carries its suite: one the SDK asks for the suite's name and the public key,
+  and hands the bytes to sign, so the private key need never leave the device.
 - **The responder mounts the Docker socket**, which is host-level control.
   Acceptable for a local demo only; never do this in a real deployment.
 - **The responder's keyring is unpinned.** It checks event signatures against
@@ -385,11 +401,11 @@ Engineering shortcuts of this repository, not of the design.
   SunEC by name, so on a JDK without that provider it signs and verifies nothing.
   Another provider may check a different verification equation, and would then
   accept signatures the other SDKs refuse
-  ([the signature rule](../poc-sdks/spec/wire.md#signatures)); the repository's
-  `Ed25519ProviderOrderTest` puts another provider first to show that the SDK's
-  answers do not change. Letting an operator choose the provider, with the SDK
-  refusing to start unless that provider answers the vectors that separate the
-  equations, would lift this.
+  ([the `ed25519` suite's rule](../poc-sdks/spec/wire.md#the-ed25519-suite)); the
+  repository's `Ed25519ProviderOrderTest` puts another provider first to show that
+  the SDK's answers do not change. Letting an operator choose the provider, with
+  the SDK refusing to start unless that provider answers the vectors that separate
+  the equations, would lift this.
 - **Only the Java SDK runs the `intent` checks on a request.** Its HTTP receiver runs
   the item check, the Spring starter the check of a handler's required facts, and the
   Java mesh uses both. The Go SDK has them as functions and replays their vectors,

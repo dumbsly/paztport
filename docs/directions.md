@@ -8,33 +8,39 @@ These are design directions, except where a bullet says what is built.
 
 - **Post-quantum, and other signature algorithms.** Every signed object (stamps,
   roots, keyrings, reply certificates, session replies, events) carries an Ed25519
-  signature, and the wire format can name no other algorithm. Ed25519 is not
-  post-quantum, and it is in neither of the NSA's suites: CNSA 1.0 names P-384
-  among curves, and CNSA 2.0 names ML-DSA-87, with LMS and XMSS for firmware. The
-  Merkle tree needs no change. Replacing the signatures takes three things.
-  - *A name for the algorithm.* A suite tag written with every key, in
-    `keyring.json`, the pins and the key files, so that the policy key signs each
-    service's algorithm along with its key and a stamp cannot choose its own.
-    Signing isn't behind a swap interface yet; that would be a `StampSigner` /
-    `StampVerifier` pair.
-  - *A chain that carries each signature once.* A stamp's `prev` is the previous
-    stamp's whole `sig`, and the chain is base64url-encoded again as a header, so
-    a chain of n stamps carries 2n−1 copies of a signature at 16/9 of its size.
-    With Ed25519 a copy is about 0.1 KB. With ML-DSA-44 (FIPS 204, 2,420 bytes) it
-    is 4.3 KB, so a two-stamp `X-Path-Chain` is about 13 KB, larger than Tomcat's
-    default 8 KB header limit; with ML-DSA-87 (4,627 bytes) it is about 25 KB,
-    larger than Node's default 16 KiB. Writing `prev` as a hash of the signature
-    leaves one copy per stamp. Past that, those limits can be raised, or the chain
-    needs a more compact carrier than base64url inside base64url.
+  signature. Ed25519 is not post-quantum, and it is in neither of the NSA's suites:
+  CNSA 1.0 names P-384 among curves, and CNSA 2.0 names ML-DSA-87, with LMS and
+  XMSS for firmware. The Merkle tree needs no change. Two things a replacement
+  needs are built, in wire version 5. The format names the algorithm: a key is
+  written with the name of its signature suite, in `keyring.json`, the pins and the
+  key files, so the policy key signs each service's suite along with its key and a
+  stamp cannot choose its own, and every signature covers its suite's name. One
+  suite, `ed25519`, exists ([suites](../poc-sdks/spec/wire.md#suites)). A chain
+  carries each signature once: a stamp's `prev` is a hash of the previous stamp's
+  signature, 43 characters whatever the suite
+  ([chains](../poc-sdks/spec/wire.md#chains)). What is still open:
   - *The algorithm, with a rule as strict as
-    [the Ed25519 one](../poc-sdks/spec/wire.md#signatures).* ML-DSA is the
-    lattice-based standard. Hash-based signatures rest on the hash alone: SLH-DSA
-    (FIPS 205) is stateless, at ~8–50 KB per signature, which suits a key that
-    signs rarely, such as the offline policy key, better than a stamp; XMSS and
-    LMS are smaller but stateful, so the signer must persist key state, and
+    [the `ed25519` suite's](../poc-sdks/spec/wire.md#the-ed25519-suite).* ML-DSA is
+    the lattice-based standard. Hash-based signatures rest on the hash alone:
+    SLH-DSA (FIPS 205) is stateless, at ~8–50 KB per signature, which suits a key
+    that signs rarely, such as the offline policy key, better than a stamp; XMSS
+    and LMS are smaller but stateful, so the signer must persist key state, and
     reusing it is catastrophic. A hybrid, an Ed25519 and a post-quantum signature
     over the same bytes with both required, holds for as long as either algorithm
     does.
+  - *A carrier for larger signatures.* A stamp's `sig` is base64url, and the chain
+    is base64url-encoded again as a header, so a chain of n stamps carries n
+    signatures at 16/9 of their size. With Ed25519 that is about 0.1 KB a stamp.
+    With ML-DSA-44 (FIPS 204, 2,420 bytes) it is 4.3 KB, so the signatures of a
+    two-stamp `X-Path-Chain` come to about 8.6 KB, more than Tomcat's default 8 KB
+    header limit; with ML-DSA-87 (4,627 bytes) they come to about 16.5 KB, more
+    than Node's default 16 KiB. Those limits can be raised, or the chain needs a
+    more compact carrier than base64url inside base64url.
+  - *The keyring's size.* A keyring lists a public key for each service, and a
+    session handshake carries it within the 256 KiB limit on a wire object. An
+    ML-DSA-44 public key is 1,312 bytes, about 1.75 KB as base64url, so such a
+    keyring reaches that limit below 150 services; an ML-DSA-87 key is 2,592
+    bytes, which halves that.
 - **AI agents and MCP.** For an agent, a path is a sequence of steps
   (`user → orchestrator → subagent → tool`, or
   `read_inbox → summarize → send_email`), and the agent *runtime*, not the model,
@@ -87,15 +93,6 @@ These are design directions, except where a bullet says what is built.
   chain or the receiver's idempotency answers the retry before any onward call.
   Unlike the retry under interrupted work below, which the origin mints, this one is
   the caller's own.
-- **A stamp that commits to its proof.** A route's proof travels beside the chain
-  and no stamp covers it, so without a peer a verifier cannot tell a signer that
-  sent an unproven route from a carrier that dropped the proof, and
-  `PATH_NOT_ALLOWED` names no one there
-  ([limits](limits.md#using-it-soundly)). A stamp member holding the hash of the
-  proof its signer sent, as `ext` holds its block's, would make a missing or
-  altered proof a mismatch against the signer's own commitment, and an unproven
-  route the signer's doing again. It changes the signed bytes, so it takes a new
-  wire version.
 - **Revocation before expiry.** A version number in the signed keyring and root
   would let a partner refuse an issue older than the newest it has seen, but only
   once it has seen it ([limits](limits.md#using-it-soundly)). To end the window, the

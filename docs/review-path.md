@@ -16,8 +16,8 @@ the same or a higher level. `./run test` checks every count and every total agai
 the files.
 
 Five files of the TypeScript core are on no sitting: `index.ts` re-exports,
-`json-file.ts` writes the file form and `key-file.ts` trims a key file's text,
-`policy-owner.ts` holds the policy owner's checks before it signs, and
+`json-file.ts` writes the file form and `key-file.ts` reads a key file's text as a
+key text, `policy-owner.ts` holds the policy owner's checks before it signs, and
 `verdict-codes.ts` lists the codes a client shows from a server's verdict. None runs
 a check of a request.
 
@@ -32,9 +32,9 @@ an add-on uses, its row says so.
 | Read | What to look for | Lines |
 |---|---|---|
 | [spec: The protocol](../poc-sdks/spec/README.md#the-protocol) | What the core is, what a profile and an extension are, and the design choices: the receiver check, operations, one version, one byte form, the signed keyring, the transport peer, extensions. | 52 |
-| [wire.md: Encodings](../poc-sdks/spec/wire.md#encodings) | Base64url, the domain prefixes, and the signature rule that every signature check applies (check 3). | 130 |
+| [wire.md: Encodings](../poc-sdks/spec/wire.md#encodings) | Base64url, the domain prefixes, suites and key texts, the bytes every signature is over, and the `ed25519` suite's rule that every signature check applies (check 3). | 130 |
 | [wire.md: JSON](../poc-sdks/spec/wire.md#json) | How an object is read strictly from its bytes and written as one byte form; check 1 reads the chain this way. | 173 |
-| [wire.md: Keys and files](../poc-sdks/spec/wire.md#keys-and-files) | The one key form, and the files a service loads its material from. | 39 |
+| [wire.md: Keys and files](../poc-sdks/spec/wire.md#keys-and-files) | The one form a key is written in, its key text, and the files a service loads its material from. | 39 |
 | [wire.md: Stamps](../poc-sdks/spec/wire.md#stamps) | A stamp's members, the eleven its signature covers, the proof commitment among them, and the rules each is held to. | 91 |
 | [wire.md: Chains](../poc-sdks/spec/wire.md#chains) | How stamps link by `prev`, the hash of the signature before, and how each `rcv` names the next hop or the receiver (check 4). | 47 |
 | [wire.md: Blocks](../poc-sdks/spec/wire.md#blocks) | The claims a hop attaches, and the `ext` commitment that pins them to its stamp (checks 9a to 9c). | 84 |
@@ -128,7 +128,7 @@ call is checked against.
 
 ## The MCP binding in TypeScript
 
-Version 4 over MCP, in `@paztport/mcp`: how a call and a result carry Paztport's
+Version 5 over MCP, in `@paztport/mcp`: how a call and a result carry Paztport's
 objects in `_meta`, the server's checks of a call around the live order, and the
 client's handshake, its stamping of a call and its reading of a result. The
 handshake's MCP form is in the sessions sitting's spec row.

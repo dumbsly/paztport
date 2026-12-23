@@ -14,8 +14,8 @@ Every change that touches behaviour takes these steps, in order.
 2. The shared vectors in `poc-sdks/spec/vectors/`, each written by one exporter
    and regenerated from it, never hand-edited. The spec's section on each file
    names its exporter and how to run it:
-   [v4.json](poc-sdks/spec/README.md#v4json),
-   [http-v4.json](poc-sdks/spec/README.md#http-v4json),
+   [v5.json](poc-sdks/spec/README.md#v5json),
+   [http-v5.json](poc-sdks/spec/README.md#http-v5json),
    [events.json](poc-sdks/spec/README.md#eventsjson),
    [json.json](poc-sdks/spec/README.md#jsonjson) and
    [ed25519.json](poc-sdks/spec/README.md#ed25519json).

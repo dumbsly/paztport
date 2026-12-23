@@ -61,7 +61,7 @@ asks only *who are you?* (the payment service, the customer database, the admin
 panel) does what it's told.
 
 This repository holds Paztport, a protocol for path attestation, written as a
-[spec](poc-sdks/spec/README.md) (version 4). SDKs in Java and Go carry it over HTTP,
+[spec](poc-sdks/spec/README.md) (version 5). SDKs in Java and Go carry it over HTTP,
 and one in TypeScript carries it over MCP, the protocol AI agents use to call tools.
 Three demos run it: a small
 [mesh of Spring Boot services](poc-demos/java-mesh/README.md), an
@@ -178,15 +178,19 @@ with a clean copy, automatically, within seconds.
   1.9 ms at the median with one hop enforcing, most of it stock-JDK Ed25519,
   measured on version 4 of the protocol, and that section ends with its caveats. The
   [Envoy Gateway](poc-demos/envoy-gateway/README.md#measurements) processor adds
-  0.35 ms at the median at 1000 requests a second, measured on version 3.
+  0.35 ms at the median at 1000 requests a second, measured on version 3. Neither
+  figure has been taken again on version 5, in which a stamp differs from the ones
+  measured: its `prev` is 43 characters where there were 86, it has one more member,
+  `proof`, of 43 characters or empty, and its signed bytes gain a line that names
+  the signature suite.
 
 The code is Apache-2.0. Every cryptographic primitive the SDKs use goes through each
 language's standard library (the JDK, Node's `node:crypto`, Go's `crypto`
 packages); the Java keygen tool also uses Bouncy Castle, to write X.509
 certificates. Before a library verifies an Ed25519 signature, each SDK checks the
-signature's and the key's bytes itself, by the spec's
-[signature rule](poc-sdks/spec/wire.md#signatures), so the SDKs refuse the same
-encodings whatever their libraries would accept. The equation itself is the
+signature's and the key's bytes itself, by the rule of the spec's
+[`ed25519` suite](poc-sdks/spec/wire.md#the-ed25519-suite), so the SDKs refuse the
+same encodings whatever their libraries would accept. The equation itself is the
 library's, and each SDK's replay of the shared vectors fails on a library that
 checks a different one.
 
@@ -291,21 +295,21 @@ does not list.
 #### Proof of travel: the stamp chain
 
 Each hop appends a stamp to the chain, starting from the origin; over HTTP the chain
-travels in the `X-Path-Chain` header. Each stamp is signed by the hop's own Ed25519
-key over the previous stamp's signature:
+travels in the `X-Path-Chain` header. Each stamp is signed by the hop's own key, and
+what it signs includes `prev`, the SHA-256 hash `H` of the previous stamp's signature:
 
 ```mermaid
 flowchart LR
     s0["s0 · gateway<br/>prev = (empty)<br/>sig₀ = Sign(k_gateway, …)"]
-    s1["s1 · orders<br/>prev = sig₀<br/>sig₁ = Sign(k_orders, …)"]
-    s2["s2 · next hop<br/>prev = sig₁<br/>sig₂ = Sign(k_next, …)"]
-    s0 -->|"prev links to sig₀"| s1
-    s1 -->|"prev links to sig₁"| s2
+    s1["s1 · orders<br/>prev = H(sig₀)<br/>sig₁ = Sign(k_orders, …)"]
+    s2["s2 · next hop<br/>prev = H(sig₁)<br/>sig₂ = Sign(k_next, …)"]
+    s0 -->|"prev hashes sig₀"| s1
+    s1 -->|"prev hashes sig₁"| s2
 ```
 
 | Field | Meaning |
 |---|---|
-| `v` | Version, always `4`. |
+| `v` | Version, always `5`. |
 | `svc` | Service name. The route is rebuilt from these and the `rcv` fields. |
 | `inst` | The signer's instance, as the signer reports it (in the Java mesh, its container's hostname), so whoever acts on a failed check can act on one replica, not a whole service. |
 | `rid` | Request ID, minted by the origin and carried unchanged. |
@@ -314,14 +318,19 @@ flowchart LR
 | `rcv` | The receiver this stamp was signed for: the next stamp's `svc`, or the chain's receiver. Over HTTP it may also name an operation, `service#operation`. |
 | `bind` | The binding of what *this hop sent*. Over HTTP, `SHA-256(METHOD \n PATH \n BODY)` (`PATH` with its query). |
 | `ext` | The commitment to this stamp's block, the claims its signer attaches, such as the influence entries it adds; empty for the empty block. |
-| `prev` | The previous stamp's `sig`; empty at the origin. |
-| `sig` | Ed25519 signature over `paztport-stamp` and a newline, then the canonical (JCS) bytes of the stamp's other ten members, `v` included. |
+| `proof` | The commitment to the route proof its signer sends with it, the SHA-256 hash of that proof; empty when the signer sends none, as with a response. |
+| `prev` | The hash of the previous stamp's `sig`: SHA-256 over `paztport-prev`, a newline and the signature's bytes. Empty at the origin. |
+| `sig` | The signature, by `svc`'s key in that key's suite, over `paztport-stamp` and a newline, the suite's name (`ed25519`) and a newline, then the canonical (JCS) bytes of the stamp's other eleven members, `v` included. |
 
 Why it's built this way:
 
-- Chaining through `prev = sig` makes the chain tamper-evident. Remove, reorder, or
-  insert a stamp and some `prev` stops matching, or some signature stops verifying.
-- Ed25519 rather than an HMAC means verifiers need only *public* keys. No shared
+- Each stamp's signature covers `prev`, the hash of the signature before it. That
+  links each stamp to the one before and makes the chain tamper-evident: remove,
+  reorder, or insert a stamp and some `prev` stops matching, or some signature stops
+  verifying.
+- `prev` is a hash, not the signature itself, so that a chain carries each signature
+  once, whatever a signature's size.
+- A signature rather than an HMAC means verifiers need only *public* keys. No shared
   secret is ever distributed, and a compromised verifier can't forge other
   services' stamps.
 - The receiver binding, `rcv`, makes each stamp good only for the hop it was handed
@@ -332,6 +341,10 @@ Why it's built this way:
 - The request binding ties the chain to the actual payload. The receiver recomputes
   `bind` from the request it got and compares it to the *last* stamp. A chain
   copied from a real request and spliced onto a malicious body no longer matches.
+- `proof` commits the signer to the route proof it sends. The proof travels beside
+  the chain, where whoever carries the request could drop it or swap it for another.
+  A request whose proof is not the one its stamp committed to is refused
+  `PROOF_MISMATCH`, before its route is judged against that proof.
 - Receiver binding, request binding and the peer check stop anyone but the signer
   using a stamp; a **nonce cache** refuses the signer's second sending on the
   replica that saw the first, and remembers a key for as long as the request's
@@ -608,12 +621,16 @@ does not
 
 - Signatures and hashes are relied on for their standard properties: stamps are
   Ed25519 signatures, whose security rests on discrete log on Curve25519, and
-  integrity (binding, replay, the tree) rests on SHA-256's preimage and collision
-  resistance. Against a quantum attacker, Grover gives only a quadratic speedup
-  against preimage search, while Shor breaks Ed25519 outright. The wire format
-  names no other signature algorithm, so replacing Ed25519, with another curve or
-  with a post-quantum scheme, takes a new wire version
-  ([Where this could go](docs/directions.md)); the Merkle tree stays as it is.
+  integrity (binding, the chain's links, replay, the tree) rests on SHA-256's
+  preimage and collision resistance. Against a quantum attacker, Grover gives only
+  a quadratic speedup against preimage search, while Shor breaks Ed25519 outright.
+  The wire format names its signature suite: a key is written with its suite's
+  name, and every signature covers that name. One suite, `ed25519`, exists
+  ([suites](poc-sdks/spec/wire.md#suites)). Another, on another curve or
+  post-quantum, takes a suite definition and its code, and what
+  [Where this could go](docs/directions.md) lists as open: a rule for the new
+  algorithm as strict as this suite's, and a carrier for signatures of a few
+  kilobytes. The Merkle tree stays as it is.
 - Fail closed. Any parse error, missing header, unknown key, or expired stamp is a
   rejection; stripping the header must never become an escape hatch.
 - One byte form, read strictly. Every Paztport object travels as its canonical JSON
@@ -669,9 +686,9 @@ Paztport at a Kubernetes edge, on a local kind cluster. A Go processor, which
 Envoy calls over gRPC for each request through its external processing filter
 (`ext_proc`), and which its own Helm chart installs, stamps each request entering
 the gateway as the origin service `edge`; the Java mesh's `orders` and `payment`
-verify it. The processor is built on the Go SDK and stamps version 4. Its checks pass
-on version 4 (12 passed, 0 failed, on 2026-11-16); the measurements below were made
-while it stamped version 3, before the Go SDK moved. Its
+verify it. The processor is built on the Go SDK and stamps version 5. Its checks
+last passed on version 4 (12 passed, 0 failed, on 2026-11-16) and have not yet been
+run on version 5; the measurements below were made while it stamped version 3. Its
 checks show that a chain a client sends is replaced at the edge, not believed, that a
 request sent around the edge is refused, and that a stamp
 taken from the processor is refused from any connection but Envoy's. Its
@@ -874,7 +891,7 @@ paztport/
 ├── docs/                     limits.md, the known limits in full; directions.md, where this could go; review-path.md, a reviewer's reading path
 ├── run                       front door: java-mesh, envoy-gateway, agents-mcp, test, bench
 ├── poc-sdks/
-│   ├── spec/                 the protocol spec, and vectors/: v4.json, TypeScript's, and Java's and Go's but the MCP profile's sections; http-v4.json, Java's and Go's; events.json, all three's; intent.json, Java's and Go's; json.json, TypeScript's but its http bindings, Java's and Go's but the MCP profile's sections; ed25519.json, all three's
+│   ├── spec/                 the protocol spec, and vectors/: v5.json, TypeScript's, and Java's and Go's but the MCP profile's sections; http-v5.json, Java's and Go's; events.json, all three's; intent.json, Java's and Go's; json.json, TypeScript's but its http bindings, Java's and Go's but the MCP profile's sections; ed25519.json, all three's
 │   ├── scripts/              name check, link check, import check, review path count check, jar check, tests for ./run, THIRD-PARTY.txt regeneration
 │   ├── java/                 core, http, spring (paztport-core, paztport-http, paztport-spring), tools/keygen, tools/policy-tool, tools/bench
 │   ├── typescript/           core, mcp (@paztport/core, @paztport/mcp), policy-tool

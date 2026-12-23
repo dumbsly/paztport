@@ -85,7 +85,7 @@ answers.
 | [`events.json`](#eventsjson) | Responder events | Written and replayed by Java (`paztport-core`), and replayed by TypeScript (`@paztport/core`) and Go (`poc-sdks/go`). |
 | [`intent.json`](#intentjson) | The extension `intent`: reading an item, and checks P1 and P2 ([intent.md](intent.md#the-receivers-part)) | Written and replayed by Java (`paztport-core`), and replayed by Go (`poc-sdks/go`). The TypeScript SDK does not implement `intent` and does not replay it. |
 | [`json.json`](#jsonjson) | Reading and writing JSON ([wire.md](wire.md#json)) | Written by a generator in `@paztport/core`'s tests. Replayed by TypeScript (`@paztport/core`, and `@paztport/mcp` for `toolsCall`), every section but the `http` cases of `bindings`, and by Java (`paztport-core`, and `paztport-http` for `http`) and Go (`poc-sdks/go`) for every section but `jcs` and the MCP profile's `bindings` (`toolsCall`, `result`, `localTool`), which belong to the [MCP profile](#the-mcp-profile); Go replays the `http` bindings in `paztporthttp/wire`. |
-| [`ed25519.json`](#ed25519json) | The [signature rule](wire.md#signatures) | Written by a generator in `@paztport/core`'s tests, and replayed in full by TypeScript (`@paztport/core`), Java (`paztport-core`) and Go (`poc-sdks/go`). |
+| [`ed25519.json`](#ed25519json) | The [signature rule](wire.md#the-ed25519-suite) | Written by a generator in `@paztport/core`'s tests, and replayed in full by TypeScript (`@paztport/core`), Java (`paztport-core`) and Go (`poc-sdks/go`). |
 
 | Part | Java SDK | TypeScript SDK | Go SDK |
 |---|---|---|---|
@@ -594,8 +594,8 @@ that first refuses it.
 
 ### ed25519.json
 
-Cases of the [signature rule](wire.md#signatures), each `{name, publicKey, message, signature, valid}`. `publicKey`
-is the base64url of the bytes handed to the verifier as a public key; some of them are not the Ed25519
+Cases of the [signature rule](wire.md#the-ed25519-suite), each `{name, publicKey, message, signature, valid}`.
+`publicKey` is the base64url of the bytes handed to the verifier as a public key; some of them are not the Ed25519
 SubjectPublicKeyInfo. `message` and `signature` are base64url, and `valid` is the rule's answer. A replay hands the
 three to the implementation's verify and expects `valid`; a key the platform refuses to decode counts as not valid.
 `smallOrderY` lists the five `y` that rule 4 refuses, each as its 32 little-endian bytes in hex, ascending as
