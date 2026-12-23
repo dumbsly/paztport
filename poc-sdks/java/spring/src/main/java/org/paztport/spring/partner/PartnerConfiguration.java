@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.function.LongSupplier;
 import org.paztport.core.crypto.KeyFiles;
 import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.influence.BoundaryInfluence;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.ProofBundle;
@@ -250,8 +251,21 @@ public class PartnerConfiguration {
         } catch (UncheckedIOException e) {
             throw new IllegalStateException("paztport.partner.reply-cert-path could not be read", e);
         }
+        // In the order of paztport.partner.client-policy-key-paths, which is how the registry names a pin it warns
+        // of. A file that holds no key text is refused by its reader, naming the file; one that holds a key text in
+        // a suite the SDK implements whose bytes are not a public key (a private key's file, say) is refused here,
+        // naming the file and never its content. A pin in a suite the SDK does not implement is kept, and the
+        // registry warns of it once.
         Set<String> clientKeys = new LinkedHashSet<>();
-        p.getClientPolicyKeyPaths().forEach(path -> clientKeys.add(KeyFiles.loadPolicyPin(Path.of(path))));
+        for (String path : p.getClientPolicyKeyPaths()) {
+            String clientPin = KeyFiles.loadPolicyPin(Path.of(path));
+            VerifyKey key = VerifyKey.parse(clientPin);
+            if (!key.usable() && key.suite().equals(VerifyKey.ED25519)) {
+                throw new IllegalStateException("paztport.partner.client-policy-key-paths: " + path
+                        + " holds a key text in the suite " + key.suite() + " whose bytes are not a public key of it");
+            }
+            clientKeys.add(clientPin);
+        }
         long runMaxAgeMs = Durations.runMaxAgeMs(props);
         try {
             return PartnerSessions.builder()

@@ -73,9 +73,11 @@ class OverlapPathsTest {
         return k.verifyKey().text();
     }
 
+    /** A keyring naming the pinned policy key. Signed by another key, it is that key's own keyring, renamed. */
     private void keyring(Path file, SigningKey key, long notAfter, SigningKey signer) throws IOException {
-        JSON.writeValue(file.toFile(), KeyringFile.sign(Map.of("gateway", pub(key)), pub(policy), notAfter,
-                signer));
+        KeyringFile signed = KeyringFile.sign(Map.of("gateway", pub(key)), pub(signer), notAfter, signer);
+        JSON.writeValue(file.toFile(), new KeyringFile(signed.services(), pub(policy), signed.sig(),
+                signed.notAfter()));
     }
 
     /** The service's own files: a keyring holding {@code gateway}, the root {@link #own}, and the pin. */
@@ -179,7 +181,8 @@ class OverlapPathsTest {
             assertThat(context.getStartupFailure()).rootCause()
                     .hasMessageContaining("paztport.overlap.keyring-paths[1]")
                     .hasMessageContaining("does not verify under paztport.policy-key-path")
-                    .hasMessageNotContaining(pub(rotated)).hasMessageNotContaining(pub(policy));
+                    .hasMessageNotContaining(pub(rotated).substring("ed25519.".length()))
+                    .hasMessageNotContaining(pub(policy).substring("ed25519.".length()));
         }, "paztport.overlap.keyring-paths=" + dir.resolve("good.json") + "," + dir.resolve("forged.json"));
         runWith(dir, context -> {
             assertThat(context).hasFailed();

@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.paztport.core.RawEd25519;
 import org.paztport.core.crypto.Crypto;
 import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.crypto.VerifyKey;
@@ -185,6 +186,85 @@ class SessionsTest {
         SessionReply unsafe = reply(req, serverRoot, "unsafe");
         assertEquals(ReplyCheck.UNSAFE, check(wire(unsafe), req, serverKey, "pay", NOW));
         assertNotNull(unsafe.sig());
+    }
+
+    /** {@code unsigned} with {@code key}'s signature over its bytes under the suite line {@code line}; null is none. */
+    private static JsonValue.Obj signedOverLine(SessionReply unsigned, SigningKey key, String line) {
+        byte[] bytes = RawEd25519.overLine(Sessions.replySigningBytes(unsigned, "x"), "paztport-session-reply\n", "x",
+                line);
+        return with(wire(unsigned), "sig", new JsonValue.Str(Base64Url.encode(RawEd25519.sign(key, bytes))));
+    }
+
+    /**
+     * wire.md, Suites, on the reply's own signature, with nothing else at fault: the reply is in the policy-key form
+     * with no server root, so the one signature checked is the reply's. Signed with no suite line, as an earlier wire
+     * version signed, it fails under the genuine pin. Under a pin that holds the policy key's own bytes in another
+     * suite, it fails whether it was signed over the line naming that suite, which a verifier trying the bytes as an
+     * Ed25519 key would accept, or over the ed25519 line, which one that dropped the pin's suite name would.
+     */
+    @Test
+    void aReplysOwnSignatureIsCheckedByThePinsSuite() {
+        SessionRequest req = request(clientRoot);
+        String relabelled = "mldsa44" + serverKey.substring("ed25519".length());
+        for (String pin : List.of(serverKey, relabelled)) {
+            String nonce = Sessions.newNonce();
+            String sess = Sessions.deriveSessionId(clientRoot.sig(), null, req.nonce(), nonce, clientKey, clientRing);
+            SessionReply unsigned = new SessionReply(null, pin, Map.of("pay", "mldsa44.AAAB"), null, null, null,
+                    nonce, sess, "unsafe", List.of("send"), List.of(), null);
+            ReplyCheck asEd25519 = check(signedOverLine(unsigned, serverPolicy, "ed25519"), req, pin, "pay", NOW);
+            ReplyCheck asMldsa44 = check(signedOverLine(unsigned, serverPolicy, "mldsa44"), req, pin, "pay", NOW);
+            ReplyCheck noLine = check(signedOverLine(unsigned, serverPolicy, null), req, pin, "pay", NOW);
+            // the control, and the one line that verifies: the genuine pin, the ed25519 line
+            assertEquals(pin.equals(serverKey) ? ReplyCheck.UNSAFE : ReplyCheck.BAD_SIGNATURE, asEd25519, pin);
+            assertEquals(ReplyCheck.BAD_SIGNATURE, asMldsa44, pin);
+            assertEquals(ReplyCheck.BAD_SIGNATURE, noLine, pin);
+        }
+    }
+
+    /**
+     * The same in the entry-key form, where the reply is signed by the key its certificate holds: a certificate and
+     * keyring, each genuinely signed by the policy key, that hold the entry's own bytes under another suite's name.
+     * The reply signed by the entry key fails over either line, and verifies when the certificate holds the key in
+     * its own suite.
+     */
+    @Test
+    void anEntryKeyReplyIsCheckedByTheCertifiedKeysSuite() {
+        SigningKey entry = SigningKey.generate();
+        SessionRequest req = request(clientRoot);
+        for (String entryText : List.of(key(entry), "mldsa44" + key(entry).substring("ed25519".length()))) {
+            Map<String, String> ring = Map.of("pay", entryText);
+            KeyringFile signedRing = KeyringFile.sign(ring, serverKey, NOT_AFTER, serverPolicy);
+            ReplyCert cert = ReplyCert.issue(serverKey, "pay", entryText, NOT_AFTER, serverPolicy);
+            String nonce = Sessions.newNonce();
+            String sess = Sessions.deriveSessionId(clientRoot.sig(), serverRoot.sig(), req.nonce(), nonce, clientKey,
+                    clientRing);
+            SessionReply unsigned = new SessionReply(serverRoot, serverKey, ring, signedRing.sig(), NOT_AFTER, cert,
+                    nonce, sess, "attested", List.of(), List.of(), null);
+            boolean genuine = entryText.equals(key(entry));
+            assertEquals(genuine ? ReplyCheck.ATTESTED : ReplyCheck.BAD_SIGNATURE,
+                    check(signedOverLine(unsigned, entry, "ed25519"), req, serverKey, "pay", NOW), entryText);
+            assertEquals(ReplyCheck.BAD_SIGNATURE,
+                    check(signedOverLine(unsigned, entry, "mldsa44"), req, serverKey, "pay", NOW), entryText);
+            assertEquals(ReplyCheck.BAD_SIGNATURE,
+                    check(signedOverLine(unsigned, entry, null), req, serverKey, "pay", NOW), entryText);
+        }
+    }
+
+    /** A request's and a reply's text forms hold no key text, signature or nonce. */
+    @Test
+    void toStringHoldsNoKeyText() {
+        SessionRequest req = request(clientRoot);
+        assertEquals("SessionRequest[clientRoot=v1, clientKeyring=[session], clientKeyringNotAfter=" + NOT_AFTER + "]",
+                req.toString());
+        assertFalse(RawEd25519.quotes(req.toString(), clientKey));
+        assertFalse(req.toString().contains(req.clientKeyringSig()) || req.toString().contains(req.nonce()));
+        assertEquals("SessionRequest[clientRoot=none, clientKeyring=[session], clientKeyringNotAfter=" + NOT_AFTER
+                + "]", request(null).toString());
+        SessionReply reply = reply(req, serverRoot, "attested");
+        assertEquals("SessionReply[status=attested, sess=" + reply.sess()
+                + ", serverRoot=v1, serverKeyring=[pay], extensions=[]]", reply.toString());
+        assertFalse(RawEd25519.quotes(reply.toString(), serverKey));
+        assertFalse(reply.toString().contains(reply.sig()) || reply.toString().contains(reply.nonce()));
     }
 
     /**

@@ -27,9 +27,9 @@ import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.paztport.core.RawEd25519;
 import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.internal.JsonValue;
-import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.SignedRoot;
 import org.paztport.core.session.ReplyCheck;
 import org.paztport.core.session.Requirement;
@@ -62,8 +62,8 @@ class RecordedSessionTest {
         JsonValue.Obj badClientRoot = inMember(h.request, "clientRoot",
                 r -> with(r, "sig", new JsonValue.Str(otherRootSig)));
         assertFalse(Handshake.recorded(badClientRoot, h.reply, h.pin, ENTRY).attested());
-        String otherRingSig = KeyringFile.sign(Map.of("session", Handshake.key(h.session), "pi", Handshake.key(h.pi)),
-                Handshake.key(h.clientPolicy), FAR, SigningKey.generate()).sig();
+        String otherRingSig = RawEd25519.keyring(Map.of("session", Handshake.key(h.session), "pi",
+                Handshake.key(h.pi)), Handshake.key(h.clientPolicy), FAR, SigningKey.generate()).sig();
         JsonValue.Obj badRing = with(h.request, "clientKeyringSig", new JsonValue.Str(otherRingSig));
         assertFalse(Handshake.recorded(badRing, h.reply, h.pin, ENTRY).attested());
     }
@@ -164,8 +164,8 @@ class RecordedSessionTest {
         SigningKey other = SigningKey.generate();
         Handshake p = Handshake.with(o -> o.policyKeyForm = true);
         String otherRoot = SignedRoot.sign(h.serverTree.root(), "s1", FAR, other).sig();
-        String otherRing = KeyringFile.sign(Map.of(ENTRY, Handshake.key(h.entry), "tools", Handshake.key(h.entry)),
-                h.pin, NOW + 1, other).sig();
+        String otherRing = RawEd25519.keyring(Map.of(ENTRY, Handshake.key(h.entry), "tools",
+                Handshake.key(h.entry)), h.pin, NOW + 1, other).sig();
         List<RecordedSession> none = List.of(
                 Handshake.recorded(h.request, h.resigned(r -> with(r, "serverRoot", new JsonValue.Null())), h.pin,
                         ENTRY),
@@ -200,8 +200,8 @@ class RecordedSessionTest {
     @Test
     void theResponseLimitIsTheServersWhateverTheClientsSide() {
         Handshake h = Handshake.with(o -> o.serverRoot = NOW + 1);
-        String otherRingSig = KeyringFile.sign(Map.of("session", Handshake.key(h.session), "pi", Handshake.key(h.pi)),
-                Handshake.key(h.clientPolicy), FAR, SigningKey.generate()).sig();
+        String otherRingSig = RawEd25519.keyring(Map.of("session", Handshake.key(h.session), "pi",
+                Handshake.key(h.pi)), Handshake.key(h.clientPolicy), FAR, SigningKey.generate()).sig();
         List<RecordedSession> clientSideFails = List.of(
                 Handshake.recorded(with(h.request, "clientKeyringSig", new JsonValue.Str(otherRingSig)), h.reply, h.pin,
                         ENTRY),

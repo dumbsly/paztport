@@ -35,6 +35,7 @@ public final class PolicyOwner {
         if (ring.policy() == null || !ring.verifies(ring.policy())) {
             throw new IllegalArgumentException("keyring is not signed by its policy key");
         }
+        requireOwn(ring, policyKey);
         KeyringFile renewed = ring.renewed(notAfter, policyKey);
         if (!renewed.verifies(ring.policy())) {
             throw new IllegalArgumentException("keyring is not signed by this policy key");
@@ -58,6 +59,7 @@ public final class PolicyOwner {
         if (!current.services().containsKey(svc)) {
             throw new IllegalArgumentException("keyring has no key for service " + svc);
         }
+        requireOwn(current, policyKey);
         Map<String, String> services = new LinkedHashMap<>(current.services());
         services.put(svc, newKey.text());
         KeyringFile rotated = KeyringFile.sign(services, current.policy(), notAfter, policyKey);
@@ -100,11 +102,19 @@ public final class PolicyOwner {
         if (key == null) {
             throw new IllegalArgumentException("keyring has no key for service " + svc);
         }
+        requireOwn(ring, policyKey);
         ReplyCert cert = ReplyCert.issue(ring.policy(), svc, key, notAfter, policyKey);
         if (!cert.verifies(ring.policy())) {
             throw new IllegalArgumentException("keyring is not signed by this policy key");
         }
         return cert;
+    }
+
+    /** Refuses a keyring whose policy key is not {@code policyKey}'s own public key, compared as key text. */
+    private static void requireOwn(KeyringFile ring, SigningKey policyKey) {
+        if (!ring.policy().equals(policyKey.verifyKey().text())) {
+            throw new IllegalArgumentException("keyring is not signed by this policy key");
+        }
     }
 
     /**

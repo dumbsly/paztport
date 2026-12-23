@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import org.paztport.core.crypto.Crypto;
 import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.crypto.VerifyKey;
@@ -73,7 +74,8 @@ public record KeyringFile(Map<String, String> services, String policy, String si
      * Signs the keyring, vouching for {@code services} until {@code notAfter}. The caller must already have
      * checked that each key is that service's current key. Throws {@link IllegalArgumentException} for a service
      * name that {@link Routes#requireValidService} refuses or a key that is not a key text, each of which every
-     * reader refuses, or a {@code notAfter} out of range, before signing. The refusal never quotes a key.
+     * reader refuses, a {@code policyPublicKey} that is not {@code policyKey}'s own public key, under which the
+     * keyring could never verify, or a {@code notAfter} out of range, before signing. The refusal never quotes a key.
      */
     public static KeyringFile sign(Map<String, String> services, String policyPublicKey, long notAfter,
             SigningKey policyKey) {
@@ -81,6 +83,9 @@ public record KeyringFile(Map<String, String> services, String policy, String si
         if (!VerifyKey.isKeyText(policyPublicKey) || !services.values().stream().allMatch(VerifyKey::isKeyText)) {
             throw new IllegalArgumentException("a keyring holds key texts: its policy key or a service's key is not"
                     + " one");
+        }
+        if (!policyPublicKey.equals(policyKey.verifyKey().text())) {
+            throw new IllegalArgumentException("the policy key a keyring names must be the signing key's own");
         }
         byte[] sig = policyKey.sign(DOMAIN, body(policyPublicKey, services, notAfter));
         return new KeyringFile(services, policyPublicKey, Base64Url.encode(sig), notAfter);
@@ -182,6 +187,12 @@ public record KeyringFile(Map<String, String> services, String policy, String si
         }
         o.put("notAfter", new JsonValue.Int(notAfter));
         return new JsonValue.Obj(o);
+    }
+
+    /** The services' names and the window, and no key text or signature: nothing of a key reaches a log this way. */
+    @Override
+    public String toString() {
+        return "KeyringFile[services=" + new TreeSet<>(services.keySet()) + ", notAfter=" + notAfter + "]";
     }
 
     private static JsonValue.Obj servicesJson(Map<String, String> services) {

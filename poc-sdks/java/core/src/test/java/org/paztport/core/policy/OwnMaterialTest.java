@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.paztport.core.RawEd25519;
 import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.OwnMaterial.Kind;
 import org.paztport.core.policy.OwnMaterial.Problem;
@@ -39,7 +40,7 @@ class OwnMaterialTest {
     @Test
     void reportsEachProblemInTheOrderACallerShouldRaiseThem() {
         SigningKey stranger = SigningKey.generate();
-        KeyringFile forged = KeyringFile.sign(SERVICES, PIN, NOW - 1, stranger);
+        KeyringFile forged = RawEd25519.keyring(SERVICES, PIN, NOW - 1, stranger);
         SignedRoot forgedRoot = SignedRoot.sign(new byte[32], "v1", NOW - 2, stranger);
         assertEquals(List.of(
                 new Problem(Subject.KEYRING, Kind.DOES_NOT_VERIFY, null),

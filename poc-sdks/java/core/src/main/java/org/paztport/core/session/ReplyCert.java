@@ -51,6 +51,10 @@ public record ReplyCert(String policy, String svc, String key, long notAfter, St
             throw new IllegalArgumentException("a reply certificate holds key texts: its policy key or its key is"
                     + " not one");
         }
+        if (!policyPublicKey.equals(policyKey.verifyKey().text())) {
+            throw new IllegalArgumentException("the policy key a reply certificate names must be the signing key's"
+                    + " own");
+        }
         byte[] sig = policyKey.sign(DOMAIN, body(policyPublicKey, svc, key, notAfter));
         return new ReplyCert(policyPublicKey, svc, key, notAfter, Base64Url.encode(sig));
     }
@@ -107,6 +111,12 @@ public record ReplyCert(String policy, String svc, String key, long notAfter, St
     /** The certificate as a file: {@link #toJson()}'s object in the spec's file format. */
     public String toFile() {
         return JsonWriter.file(tree());
+    }
+
+    /** The service and the window, and no key text or signature: nothing of a key reaches a log this way. */
+    @Override
+    public String toString() {
+        return "ReplyCert[svc=" + svc + ", notAfter=" + notAfter + "]";
     }
 
     JsonValue.Obj tree() {

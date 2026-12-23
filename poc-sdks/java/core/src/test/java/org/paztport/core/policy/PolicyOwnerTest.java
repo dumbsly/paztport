@@ -4,6 +4,7 @@
 package org.paztport.core.policy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,6 +12,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.paztport.core.RawEd25519;
 import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
@@ -33,7 +35,7 @@ class PolicyOwnerTest {
     }
 
     private KeyringFile ring(SigningKey named, SigningKey signer, long notAfter) {
-        return KeyringFile.sign(services(), pub(named), notAfter, signer);
+        return RawEd25519.keyring(services(), pub(named), notAfter, signer);
     }
 
     @Test
@@ -91,8 +93,20 @@ class PolicyOwnerTest {
         for (String key : Arrays.asList(null, "", "not base64url!", Base64Url.encode(new byte[12]))) {
             IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                     () -> PolicyOwner.renewRoot(root, key, NEW, policy));
-            assertTrue(e.getMessage().startsWith("root "), e.getMessage());
+            assertEquals("root cannot be checked: the policy key is not a key text", e.getMessage());
         }
+        // A key text that reads and is no key the SDK can use: the policy key's own bytes under another suite's
+        // name, and ed25519 over bytes that decode and are not a key.
+        String usable = pub(policy);
+        for (String key : List.of("mldsa44" + usable.substring(7), "ed25519." + Base64Url.encode(new byte[12]),
+                "ed25519." + usable.substring(8, 8 + 56))) {
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                    () -> PolicyOwner.renewRoot(root, key, NEW, policy));
+            assertEquals("root cannot be checked: the policy key is in a signature suite this SDK does not"
+                    + " implement, or is not a key of its suite", e.getMessage());
+            assertFalse(RawEd25519.quotes(e.getMessage(), key));
+        }
+        assertEquals(NEW, PolicyOwner.renewRoot(root, usable, NEW, policy).notAfter(), "the control");
     }
 
     @Test

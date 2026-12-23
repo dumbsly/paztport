@@ -15,7 +15,7 @@ import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.Ed25519Primitive;
 import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.internal.JsonFields;
@@ -64,7 +64,7 @@ class Ed25519ProviderOrderTest {
 
     /** As the core replay: the suite's raw check, the key as the bytes the case gives and the message whole. */
     private static boolean verifies(JsonValue.Obj c) {
-        return Crypto.verifyEd25519(Base64Url.decode(JsonFields.string(c, "publicKey")),
+        return Ed25519Primitive.verify(Base64Url.decode(JsonFields.string(c, "publicKey")),
                 Base64Url.decode(JsonFields.string(c, "message")),
                 Base64Url.decode(JsonFields.string(c, "signature")));
     }

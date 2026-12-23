@@ -93,9 +93,10 @@ public final class Crypto {
      *
      * <p>It is the suite's primitive, not a way to check a Paztport signature: a message's signature is checked by
      * {@link VerifyKey#verify}, which builds the signed bytes. Only that and the replays of {@code ed25519.json},
-     * whose cases give a key's bytes and a message whole, call this.
+     * whose cases give a key's bytes and a message whole, call this; one outside this package reaches it through a
+     * helper in the test jar, so no embedder can check bytes with no suite line.
      */
-    public static boolean verifyEd25519(byte[] spki, byte[] message, byte[] signature) {
+    static boolean verifyEd25519(byte[] spki, byte[] message, byte[] signature) {
         if (message == null || signature == null || !isEd25519Spki(spki)
                 || !Ed25519Strict.encodings(Arrays.copyOfRange(spki, 12, 44), signature)) {
             return false;

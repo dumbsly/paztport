@@ -693,7 +693,7 @@ public final class BoundaryClient implements AutoCloseable {
             return this;
         }
 
-        /** This organisation's policy public key, base64url, under which the root and keyring verify. */
+        /** This organisation's policy public key, a key text, under which the root and keyring verify. */
         public Builder ownPolicyKey(String pin) {
             this.ownPolicyKey = pin;
             return this;
@@ -711,7 +711,7 @@ public final class BoundaryClient implements AutoCloseable {
             return this;
         }
 
-        /** The partner's policy public key, base64url, pinned at onboarding. */
+        /** The partner's policy public key, a key text, pinned at onboarding. */
         public Builder pinnedPartnerKey(String pin) {
             this.pinnedPartnerKey = pin;
             return this;

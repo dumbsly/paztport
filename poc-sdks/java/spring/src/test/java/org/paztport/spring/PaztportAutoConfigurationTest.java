@@ -523,9 +523,42 @@ class PaztportAutoConfigurationTest {
                 assertThat(context.getStartupFailure()).rootCause().hasMessage("paztport.policy-key-path holds a key"
                         + " that cannot be used: it is in a signature suite this SDK does not implement, or its bytes"
                         + " are not a key of its suite");
-                assertThat(stackTrace(context.getStartupFailure())).doesNotContain("MCowBQYDK2VwAyEA");
+                assertThat(quotes(stackTrace(context.getStartupFailure()), unusable)).isFalse();
             });
         }
+    }
+
+    /** The base64url of a key text, without its suite name: what a message that quoted the key would hold. */
+    private static String bare(String keyText) {
+        return keyText.substring(keyText.indexOf('.') + 1);
+    }
+
+    /**
+     * Whether {@code text} quotes {@code keyText}, whole or without its suite name. A value under eight characters
+     * cannot be told from ordinary text, so it is not searched for.
+     */
+    private static boolean quotes(String text, String keyText) {
+        return text.contains(keyText) || (bare(keyText).length() >= 8 && text.contains(bare(keyText)));
+    }
+
+    /**
+     * A service's own private key in a suite this SDK does not implement cannot sign: the start fails, naming the
+     * file and the reason and holding nothing of the key. The same file with the key in its own suite starts.
+     */
+    @Test
+    void aPrivateKeyInAnotherSuiteFailsAtStartupNamingTheFile(@TempDir Path dir) throws Exception {
+        writeWorld(dir);
+        String[] caller = {"paztport.service-name=gateway", "paztport.origin=true",
+            "paztport.key-path=" + dir.resolve("gateway.key")};
+        runner.withPropertyValues(caller).run(context -> assertThat(context).hasNotFailed());
+        Files.writeString(dir.resolve("gateway.key"), "mldsa44." + bare(gateway.text()) + "\n");
+        runner.withPropertyValues(caller).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause().hasMessage(dir.resolve("gateway.key")
+                    + ": the private key is in a signature suite this SDK does not implement");
+            assertThat(stackTrace(context.getStartupFailure())).doesNotContain(bare(gateway.text()))
+                    .doesNotContain("MC4CAQAwBQYDK2VwBCIEI");
+        });
     }
 
     @Test
@@ -548,8 +581,8 @@ class PaztportAutoConfigurationTest {
             for (String word : words) {
                 assertThat(context.getStartupFailure()).rootCause().hasMessageContaining(word);
             }
-            assertThat(stackTrace(context.getStartupFailure())).doesNotContain(pub(policy))
-                    .doesNotContain(policy.text());
+            assertThat(stackTrace(context.getStartupFailure())).doesNotContain(bare(pub(policy)))
+                    .doesNotContain(bare(policy.text()));
         });
     }
 
@@ -583,7 +616,7 @@ class PaztportAutoConfigurationTest {
             runner.withPropertyValues(VERIFIER_PROPS).withPropertyValues(trust(dir)).run(context -> {
                 assertThat(context).hasFailed();
                 assertThat(context.getStartupFailure()).rootCause().hasMessage(message);
-                assertThat(stackTrace(context.getStartupFailure())).doesNotContain(pub(policy));
+                assertThat(stackTrace(context.getStartupFailure())).doesNotContain(bare(pub(policy)));
             });
             writePartner(dir);
             dropNotAfter(dir.resolve(file));
@@ -885,8 +918,8 @@ class PaztportAutoConfigurationTest {
                     assertThat(context).hasFailed().getFailure().hasStackTraceContaining(property);
                     String trace = stackTrace(context.getStartupFailure());
                     for (SigningKey k : List.of(psp, ledger, policy)) {
-                        assertThat(trace).doesNotContain(pub(k))
-                                .doesNotContain(k.text());
+                        assertThat(trace).doesNotContain(bare(pub(k)))
+                                .doesNotContain(bare(k.text()));
                     }
                 });
     }
@@ -895,6 +928,122 @@ class PaztportAutoConfigurationTest {
         java.io.StringWriter out = new java.io.StringWriter();
         t.printStackTrace(new java.io.PrintWriter(out));
         return out.toString();
+    }
+
+    private static final String UNUSABLE = " holds a key that cannot be used: it is in a signature suite this SDK does"
+            + " not implement, or its bytes are not a key of its suite";
+
+    /** A partner whose own pin is a key text it cannot use does not start, and the refusal names the property. */
+    @Test
+    void partnerRefusesAnOwnPinItCannotUse(@TempDir Path dir) throws Exception {
+        writePartner(dir);
+        for (String unusable : List.of("mldsa44." + bare(pub(policy)), "ed25519.AAAA", policy.text())) {
+            Files.writeString(dir.resolve("policy.pub"), unusable + "\n");
+            runner.withPropertyValues(partner(dir)).run(context -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause().hasMessage("paztport.policy-key-path" + UNUSABLE);
+                assertThat(quotes(stackTrace(context.getStartupFailure()), unusable)).isFalse();
+            });
+        }
+    }
+
+    /**
+     * The files of {@code paztport.partner.client-policy-key-paths}. One that holds no key text is refused, naming
+     * the file. One that holds a key text in a suite this SDK implements whose bytes are not a public key of it is
+     * refused, naming the property and the file: a private key's file is such a file, and nothing of the key is in
+     * the failure or in a log. One in a suite this SDK does not implement is kept, and the registry warns once,
+     * naming its place in the list and its suite and never its text.
+     */
+    @Test
+    void partnerClientPinsAreRefusedKeptOrWarnedOfByWhatTheyHold(@TempDir Path dir) throws Exception {
+        writePartner(dir);
+        String shop = Files.readString(dir.resolve("shop-policy.pub")).trim();
+        Path second = dir.resolve("second.pub");
+        String[] two = {"paztport.partner.client-policy-key-paths[1]=" + second};
+        ListAppender<ILoggingEvent> logged = new ListAppender<>();
+        Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+        Level before = root.getLevel();
+        logged.start();
+        root.addAppender(logged);
+        root.setLevel(Level.WARN);
+        try {
+            Files.writeString(second, bare(shop) + "\n");
+            runner.withPropertyValues(partner(dir)).withPropertyValues(two).run(context -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause().hasMessage(second
+                        + ": not a key text (<suite>.<base64url>): a key that names no signature suite was written"
+                        + " for an earlier wire version, so make new keys");
+                assertThat(stackTrace(context.getStartupFailure())).doesNotContain(bare(shop));
+            });
+            for (String notAKey : List.of("ed25519.AAAA", "ed25519." + bare(shop).substring(0, 56))) {
+                Files.writeString(second, notAKey + "\n");
+                runner.withPropertyValues(partner(dir)).withPropertyValues(two).run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure()).rootCause().hasMessage(
+                            "paztport.partner.client-policy-key-paths: " + second + " holds a key text in the suite"
+                                    + " ed25519 whose bytes are not a public key of it");
+                });
+            }
+            // A private key's own file, given as a pin by mistake.
+            runner.withPropertyValues(partner(dir)).withPropertyValues(
+                    "paztport.partner.client-policy-key-paths[1]=" + dir.resolve("ledger.key")).run(context -> {
+                        assertThat(context).hasFailed();
+                        assertThat(context.getStartupFailure()).rootCause().hasMessage(
+                                "paztport.partner.client-policy-key-paths: " + dir.resolve("ledger.key") + " holds a"
+                                        + " key text in the suite ed25519 whose bytes are not a public key of it");
+                        assertThat(stackTrace(context.getStartupFailure())).doesNotContain(bare(ledger.text()))
+                                .doesNotContain("MC4CAQAwBQYDK2VwBCIEI");
+                    });
+            assertThat(logged.list).extracting(ILoggingEvent::getFormattedMessage)
+                    .noneMatch(line -> line.contains(bare(ledger.text())) || line.contains("MC4CAQAwBQYDK2VwBCIEI")
+                            || line.contains(bare(shop)));
+            logged.list.clear();
+
+            Files.writeString(second, "mldsa44." + bare(shop) + "\n");
+            runner.withPropertyValues(partner(dir)).withPropertyValues(two).run(context -> {
+                assertThat(context).hasNotFailed().hasSingleBean(PartnerSessions.class);
+                assertThat(logged.list).filteredOn(e -> e.getLoggerName().equals(PartnerSessions.class.getName()))
+                        .extracting(ILoggingEvent::getFormattedMessage).containsExactly("pinned client policy key 2"
+                                + " of 2 is in the signature suite mldsa44, which this SDK does not implement:"
+                                + " nothing verifies under it, so every session under it opens unsafe");
+            });
+            assertThat(logged.list).extracting(ILoggingEvent::getFormattedMessage)
+                    .noneMatch(line -> line.contains(bare(shop)));
+        } finally {
+            root.detachAppender(logged);
+            root.setLevel(before);
+        }
+    }
+
+    /**
+     * An egress whose own pin, or whose partner's pin, is a key text it cannot use does not start, and the refusal
+     * names the property that holds the pin and nothing of the pin. A private key's text is one such pin. With
+     * both pins usable the same egress starts.
+     */
+    @Test
+    void anEgressRefusesAPinItCannotUseNamingItsProperty(@TempDir Path dir) throws Exception {
+        writeWorld(dir);
+        String[] props = egress(dir);
+        withSsl.withPropertyValues(props).run(context ->
+                assertThat(context).hasNotFailed().hasSingleBean(BoundaryClient.class));
+        String partnerPin = Files.readString(dir.resolve("partner-policy.pub")).trim();
+        SigningKey stray = SigningKey.generate();
+        for (String unusable : List.of("mldsa44." + bare(partnerPin), "ed25519.AAAA", stray.text())) {
+            Files.writeString(dir.resolve("partner-policy.pub"), unusable + "\n");
+            withSsl.withPropertyValues(props).run(context -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause().hasMessage(
+                        "paztport.boundary.partner-policy-key-path" + UNUSABLE);
+                assertThat(quotes(stackTrace(context.getStartupFailure()), unusable)).isFalse();
+            });
+        }
+        Files.writeString(dir.resolve("partner-policy.pub"), partnerPin + "\n");
+        Files.writeString(dir.resolve("policy.pub"), "mldsa44." + bare(pub(policy)) + "\n");
+        withSsl.withPropertyValues(props).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause().hasMessage("paztport.policy-key-path" + UNUSABLE);
+            assertThat(stackTrace(context.getStartupFailure())).doesNotContain(bare(pub(policy)));
+        });
     }
 
     // The policy private key stays offline: replies are signed by the entry service's own key.
@@ -977,17 +1126,17 @@ class PaztportAutoConfigurationTest {
                     assertThat(context).hasFailed().getFailure()
                             .hasStackTraceContaining("paztport.partner.reply-cert-path is malformed");
                     assertThat(stackTrace(context.getStartupFailure())).doesNotContain("MC4CAQAwBQYDK2VwBCIEI")
-                            .doesNotContain(psp.text());
+                            .doesNotContain(bare(psp.text()));
                 });
     }
 
-    // Forged: a certificate signed by another policy key, though it names this one.
+    // Forged: a certificate another policy key issued, made to name this one.
     @Test
     void partnerCertificateMustVerifyUnderThePin(@TempDir Path dir) throws Exception {
         writePartner(dir);
-        ReplyCert forged = ReplyCert.issue(pub(policy), "psp", pub(psp), System.currentTimeMillis() + DAY_MS,
-                SigningKey.generate());
-        writeCert(dir, forged);
+        SigningKey other = SigningKey.generate();
+        ReplyCert theirs = ReplyCert.issue(pub(other), "psp", pub(psp), System.currentTimeMillis() + DAY_MS, other);
+        writeCert(dir, new ReplyCert(pub(policy), theirs.svc(), theirs.key(), theirs.notAfter(), theirs.sig()));
         partnerFails(dir, "paztport.partner.reply-cert-path does not verify under paztport.policy-key-path");
     }
 

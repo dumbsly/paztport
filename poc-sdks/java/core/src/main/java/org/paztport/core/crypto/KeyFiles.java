@@ -63,17 +63,21 @@ public final class KeyFiles {
      *
      * @throws IllegalArgumentException when the value is not key text, names a suite this SDK does not implement or
      *     holds bytes that are not a private key of its suite; the message names the file and never quotes the value
+     * @throws IllegalStateException when the JDK cannot make the key, or does not derive its public key; the message
+     *     names the file too
      * @throws UncheckedIOException when the file cannot be read
      */
     public static SigningKey loadPrivateKey(Path file) {
         String text = text(file);
         if (!VerifyKey.isKeyText(text)) {
-            throw new IllegalArgumentException(file + NOT_KEY_TEXT);
+            throw new MalformedKeyTextException(file + NOT_KEY_TEXT);
         }
         try {
             return SigningKey.parse(text);
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException(file + ": " + e.getMessage());
+        } catch (IllegalStateException e) {
+            throw new IllegalStateException(file + ": " + e.getMessage(), e);
         }
     }
 
@@ -82,14 +86,17 @@ public final class KeyFiles {
      * comes from its own file, never from the keyring it vouches for. A pin in a suite this SDK does not implement
      * reads, and nothing verifies under it.
      *
-     * @throws IllegalArgumentException when the value is not key text; the message names the file and never quotes
+     * <p>It checks the grammar alone, so it does not tell a public key from any other key text: a caller that pins
+     * the key decides what it does with one it cannot use ({@link VerifyKey#usable}).
+     *
+     * @throws MalformedKeyTextException when the value is not key text; the message names the file and never quotes
      *     the value
      * @throws UncheckedIOException when the file cannot be read
      */
     public static String loadPolicyPin(Path file) {
         String text = text(file);
         if (!VerifyKey.isKeyText(text)) {
-            throw new IllegalArgumentException(file + NOT_KEY_TEXT);
+            throw new MalformedKeyTextException(file + NOT_KEY_TEXT);
         }
         return text;
     }

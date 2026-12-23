@@ -34,11 +34,22 @@ public record MerkleProof(String leafSalt, List<String> siblings, String dirs, S
     private static final int HASH_BYTES = 32;
     private static final Set<String> MEMBERS = Set.of("leafSalt", "siblings", "dirs", "rootId");
 
+    /**
+     * A proof holds what step 1 of the proof checks reads, whether it is read or built: no null member, and
+     * {@code dirs} one {@code L} or {@code R} per sibling. So no proof a stamper commits to and sends is one its
+     * receiver cannot read.
+     *
+     * @throws NullPointerException a null member or sibling
+     * @throws IllegalArgumentException a {@code dirs} that is not one L or R per sibling
+     */
     public MerkleProof {
         Objects.requireNonNull(leafSalt, "leafSalt");
         Objects.requireNonNull(dirs, "dirs");
         Objects.requireNonNull(rootId, "rootId");
         siblings = List.copyOf(siblings);
+        if (!dirs.matches("[LR]*") || dirs.length() != siblings.size()) {
+            throw new IllegalArgumentException("member dirs is not one L or R per sibling");
+        }
     }
 
     /**
@@ -51,9 +62,6 @@ public record MerkleProof(String leafSalt, List<String> siblings, String dirs, S
      * malformed field returns {@code false}, never throws.
      */
     public boolean verify(String path, byte[] root) {
-        if (siblings.size() != dirs.length() || !dirs.matches("[LR]*")) {
-            return false;
-        }
         byte[] salt;
         try {
             salt = Base64Url.decode(leafSalt);
@@ -144,12 +152,9 @@ public record MerkleProof(String leafSalt, List<String> siblings, String dirs, S
             }
             siblings.add(sibling.value());
         }
-        String salt = JsonFields.string(o, "leafSalt");
-        String dirs = JsonFields.string(o, "dirs");
-        if (!dirs.matches("[LR]*") || dirs.length() != siblings.size()) {
-            throw new IllegalArgumentException("member dirs is not one L or R per sibling");
-        }
-        return new MerkleProof(salt, siblings, dirs, JsonFields.string(o, "rootId"));
+        // The constructor holds dirs to one L or R per sibling.
+        return new MerkleProof(JsonFields.string(o, "leafSalt"), siblings, JsonFields.string(o, "dirs"),
+                JsonFields.string(o, "rootId"));
     }
 
     /**

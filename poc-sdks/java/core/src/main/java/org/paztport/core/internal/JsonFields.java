@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import org.paztport.core.crypto.MalformedKeyTextException;
 import org.paztport.core.crypto.VerifyKey;
 
 /**
@@ -119,7 +120,7 @@ public final class JsonFields {
     public static String keyText(JsonValue.Obj o, String name) {
         String text = string(o, name);
         if (!VerifyKey.isKeyText(text)) {
-            throw new IllegalArgumentException("member " + name + " is not a key text");
+            throw new MalformedKeyTextException("member " + name + " is not a key text");
         }
         return text;
     }
@@ -131,7 +132,7 @@ public final class JsonFields {
     public static Map<String, String> keyTextMap(JsonValue.Obj o, String name) {
         Map<String, String> map = stringMap(o, name);
         if (!map.values().stream().allMatch(VerifyKey::isKeyText)) {
-            throw new IllegalArgumentException("member " + name + " holds a value that is not a key text");
+            throw new MalformedKeyTextException("member " + name + " holds a value that is not a key text");
         }
         return map;
     }

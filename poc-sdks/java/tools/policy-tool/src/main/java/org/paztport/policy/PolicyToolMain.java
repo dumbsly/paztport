@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 import org.paztport.core.crypto.KeyFiles;
+import org.paztport.core.crypto.MalformedKeyTextException;
 import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.OperationTable;
@@ -348,12 +349,12 @@ public final class PolicyToolMain {
             return KeyringFile.load(keyringFile);
         } catch (UncheckedIOException e) {
             throw new IllegalArgumentException(keyringFile + " is missing or not a keyring", e);
+        } catch (MalformedKeyTextException e) {
+            throw new IllegalArgumentException(keyringFile + " is missing or not a keyring: " + e.getMessage()
+                    + ": a key that names no signature suite was written for an earlier wire version, so make new"
+                    + " keys", e);
         } catch (IllegalArgumentException e) {
-            String hint = e.getMessage() != null && e.getMessage().endsWith("not a key text")
-                    ? ": a key that names no signature suite was written for an earlier wire version, so make new keys"
-                    : "";
-            throw new IllegalArgumentException(keyringFile + " is missing or not a keyring: " + e.getMessage() + hint,
-                    e);
+            throw new IllegalArgumentException(keyringFile + " is missing or not a keyring: " + e.getMessage(), e);
         }
     }
 

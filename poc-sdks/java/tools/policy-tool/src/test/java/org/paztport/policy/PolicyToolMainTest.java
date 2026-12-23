@@ -259,11 +259,15 @@ class PolicyToolMainTest {
         return k.verifyKey().text();
     }
 
-    /** Writes keys/keyring.json naming orders' key, signed by {@code signer} and naming {@code policy}. */
+    /**
+     * Writes keys/keyring.json naming orders' key: {@code signer}'s own keyring, made to name {@code policy} when
+     * that is another key, which no signing call would write.
+     */
     private static String writeKeyring(Path keys, SigningKey policy, SigningKey signer) throws Exception {
         String orders = pub(SigningKey.generate());
-        KeyringFile ring = KeyringFile.sign(Map.of("gateway", pub(SigningKey.generate()), "orders", orders),
-                pub(policy), KEYRING_NOT_AFTER, signer);
+        KeyringFile signed = KeyringFile.sign(Map.of("gateway", pub(SigningKey.generate()), "orders", orders),
+                pub(signer), KEYRING_NOT_AFTER, signer);
+        KeyringFile ring = new KeyringFile(signed.services(), pub(policy), signed.sig(), signed.notAfter());
         JSON.writeValue(keys.resolve("keyring.json").toFile(), ring);
         return orders;
     }
@@ -463,7 +467,7 @@ class PolicyToolMainTest {
         assertEquals(before, snapshot(keys));
         assertFalse(Files.exists(out));
 
-        // Signed by this policy key, but naming another: it does not verify under the key it names.
+        // This policy key's own keyring, made to name another: it does not verify under the key it names.
         SigningKey policy = SigningKey.generate();
         Files.writeString(keys.resolve("policy.key"), policy.text());
         writeKeyring(keys, other, policy);

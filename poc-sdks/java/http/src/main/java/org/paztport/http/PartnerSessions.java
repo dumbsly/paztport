@@ -6,6 +6,7 @@ package org.paztport.http;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -13,6 +14,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
+import org.paztport.core.crypto.MalformedKeyTextException;
 import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.policy.KeyringFile;
@@ -442,7 +444,7 @@ public final class PartnerSessions {
             return this;
         }
 
-        /** This side's pinned policy key, base64url: the keyring, the root and the certificate verify under it. */
+        /** This side's pinned policy key, a key text: the keyring, the root and the certificate verify under it. */
         public Builder ownPolicyKey(String pin) {
             this.ownPolicyKey = pin;
             return this;
@@ -466,9 +468,12 @@ public final class PartnerSessions {
             return this;
         }
 
-        /** The policy keys, base64url, of each organisation whose sessions may be attested. */
+        /**
+         * The policy keys, each a key text, of each organisation whose sessions may be attested, in the set's own
+         * order, by which {@link #build} names one it refuses or warns of.
+         */
         public Builder pinnedClientKeys(Set<String> keys) {
-            this.pinnedClientKeys = Set.copyOf(keys);
+            this.pinnedClientKeys = new LinkedHashSet<>(keys);
             return this;
         }
 
@@ -543,8 +548,9 @@ public final class PartnerSessions {
          * either expires, the registry opens only unsafe sessions.
          *
          * @throws NullPointerException if any of this side's material is missing
-         * @throws IllegalArgumentException if no client key is pinned, no client origin allowed, or the session
-         *     cap or idle period is not positive
+         * @throws IllegalArgumentException if no client key is pinned, a pinned client key is not a key text or is
+         *     in a suite this SDK implements with bytes that are not a public key of it, no client origin is
+         *     allowed, or the session cap or idle period is not positive
          */
         public PartnerSessions build() {
             Objects.requireNonNull(ownRoot, "ownRoot");
@@ -557,6 +563,7 @@ public final class PartnerSessions {
             if (pinnedClientKeys.isEmpty()) {
                 throw new IllegalArgumentException("no client policy key is pinned, so no session could be attested");
             }
+            requireClientPins(pinnedClientKeys);
             if (clientOrigins.isEmpty()) {
                 throw new IllegalArgumentException("no client origin is allowed, so no call could verify");
             }
@@ -592,6 +599,34 @@ public final class PartnerSessions {
             return new PartnerSessions(ownRoot, ownKeyring, ownPolicyKey, ownService, ownServiceKey, ownReplyCert,
                     pinnedClientKeys, clientOrigins, unsafeDisabled, cache, clock, callMaxAgeMs,
                     run, maxSessionsPerPeer, sessionIdleMs, extensions);
+        }
+
+        /**
+         * Judges each pinned client policy key, naming it by its place among them and never by its text. One that is
+         * not a key text, or that is in a suite this SDK implements with bytes that are not a public key of it (a
+         * private key's text, say), is a mistake no session could be attested under, and is refused. One in a suite
+         * this SDK does not implement is kept, since a partner may pin a client's newer key while a suite is rolled
+         * out: nothing verifies under it, so sessions under it open unsafe, and one warning says so here.
+         */
+        private static void requireClientPins(Set<String> pins) {
+            int place = 0;
+            for (String pin : pins) {
+                place++;
+                String name = "pinned client policy key " + place + " of " + pins.size();
+                if (!VerifyKey.isKeyText(pin)) {
+                    throw new MalformedKeyTextException(name + " is not a key text (<suite>.<base64url>)");
+                }
+                VerifyKey key = VerifyKey.parse(pin);
+                if (key.usable()) {
+                    continue;
+                }
+                if (key.suite().equals(VerifyKey.ED25519)) {
+                    throw new IllegalArgumentException(name + " is in the suite " + key.suite()
+                            + " and its bytes are not a public key of it");
+                }
+                LOG.warn("{} is in the signature suite {}, which this SDK does not implement: nothing verifies under"
+                        + " it, so every session under it opens unsafe", name, key.suite());
+            }
         }
 
         /**

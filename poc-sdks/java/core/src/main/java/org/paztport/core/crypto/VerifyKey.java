@@ -48,13 +48,13 @@ public final class VerifyKey {
     /**
      * The key {@code keyText} writes.
      *
-     * @throws IllegalArgumentException when the text is malformed, null included; never for a suite this SDK does not
-     *     implement or for bytes that are not a key of their suite. The message does not quote the text
+     * @throws MalformedKeyTextException when the text is malformed, null included; never for a suite this SDK does
+     *     not implement or for bytes that are not a key of their suite. The message does not quote the text
      */
     public static VerifyKey parse(String keyText) {
         byte[] bytes = keyText == null ? null : bytesOf(keyText);
         if (bytes == null) {
-            throw new IllegalArgumentException("not a key text (<suite>.<base64url>)");
+            throw new MalformedKeyTextException("not a key text (<suite>.<base64url>)");
         }
         return new VerifyKey(keyText, keyText.substring(0, keyText.indexOf('.')), bytes);
     }

@@ -1381,6 +1381,23 @@ expired, so reissue it (the policy tool's `PAZTPORT_REPLY_CERT_SVC`) and restart
 service before then. Setting `paztport.key-path` also gives the service a stamper
 and the stamping customizer, which a partner's entry does not use.
 
+Each file of `paztport.partner.client-policy-key-paths` is checked at startup, and
+`PartnerSessions.Builder.pinnedClientKeys` holds the keys it is given to the same
+rule:
+
+- A pin that is not a [key text](../spec/wire.md#suites) is refused. A key written
+  for an earlier wire version, which names no suite, is one.
+- A pin in a suite the SDK implements whose bytes are not a public key of that
+  suite is refused. A private key's text is such a pin, so pointing the property
+  at a `.key` file stops the service starting.
+- A pin in a suite the SDK does not implement is kept, since a partner may pin a
+  client's newer key while a suite is being rolled out. Nothing verifies under it,
+  so every session opened under it is unsafe, and one warning at startup says so.
+
+A refusal names the file, or the key's place in the list where the builder is
+used directly, and the warning names the key's place in the list and its suite.
+Neither holds any of the key's text.
+
 Sessions are kept by id, each with the issuer and common name of the client
 certificate that opened it. A handshake adds a session and replaces none, so
 replicas sharing a certificate each keep their own up to the cap, beyond which

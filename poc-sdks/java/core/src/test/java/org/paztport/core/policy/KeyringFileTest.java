@@ -134,7 +134,9 @@ class KeyringFileTest {
             Map<String, String> services = Map.of("pi", good, "next", malformed);
             IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
                     () -> KeyringFile.sign(services, pub(POLICY), NOT_AFTER, POLICY), malformed);
-            assertFalse(refused.getMessage().contains("MCow"));
+            // neither the malformed value nor the good key beside it
+            assertFalse(RawEd25519.quotes(refused.getMessage(), malformed), refused.getMessage());
+            assertFalse(RawEd25519.quotes(refused.getMessage(), good), refused.getMessage());
             // signed by the policy key all the same, as another signer could: the reader refuses it
             String sig = Base64Url.encode(RawEd25519.sign(POLICY,
                     KeyringFile.signingBytes(pub(POLICY), services, NOT_AFTER)));
@@ -151,17 +153,37 @@ class KeyringFileTest {
         assertThrows(IllegalArgumentException.class, () -> KeyringFile.sign(SERVICES, bare, NOT_AFTER, POLICY));
     }
 
+    /**
+     * A signer names the policy key and signs with it: a keyring naming any key but the signing key's own could
+     * never verify, the suite its bytes name and the suite it is signed by being two things then, so it is refused.
+     */
+    @Test
+    void signRefusesAPolicyKeyThatIsNotTheSigningKeysOwn() {
+        String message = "the policy key a keyring names must be the signing key's own";
+        assertEquals(message, assertThrows(IllegalArgumentException.class,
+                () -> KeyringFile.sign(SERVICES, pub(OTHER), NOT_AFTER, POLICY)).getMessage());
+        String relabelled = "mldsa44" + pub(POLICY).substring(7);
+        assertEquals(message, assertThrows(IllegalArgumentException.class,
+                () -> KeyringFile.sign(SERVICES, relabelled, NOT_AFTER, POLICY)).getMessage());
+        assertTrue(KeyringFile.sign(SERVICES, pub(POLICY), NOT_AFTER, POLICY).verifies(pub(POLICY)));
+    }
+
+    /** A keyring's text form holds its services' names and window, and no key text or signature. */
+    @Test
+    void toStringHoldsNoKeyText() {
+        KeyringFile f = KeyringFile.sign(SERVICES, pub(POLICY), NOT_AFTER, POLICY);
+        assertEquals("KeyringFile[services=[pi], notAfter=" + NOT_AFTER + "]", f.toString());
+        assertFalse(RawEd25519.quotes(f.toString(), SERVICES.get("pi")));
+        assertFalse(RawEd25519.quotes(f.toString(), pub(POLICY)));
+        assertFalse(f.toString().contains(f.sig()));
+    }
+
     /** Nothing verifies under a pin this SDK cannot use, whichever suite line the signature was made over. */
     @Test
     void nothingVerifiesUnderAPinInAnotherSuite() {
         String pin = "mldsa44" + pub(POLICY).substring(7);
-        String overItsOwn = Base64Url.encode(RawEd25519.sign(POLICY,
-                KeyringFile.signingBytes(pin, SERVICES, NOT_AFTER)));
-        assertFalse(new KeyringFile(SERVICES, pin, overItsOwn, NOT_AFTER).verifies(pin));
-        String asEd25519 = Base64Url.encode(POLICY.sign("paztport-keyring\n", new String(
-                KeyringFile.signingBytes(pin, SERVICES, NOT_AFTER), StandardCharsets.UTF_8)
-                .substring("paztport-keyring\nmldsa44\n".length()).getBytes(StandardCharsets.UTF_8)));
-        assertFalse(new KeyringFile(SERVICES, pin, asEd25519, NOT_AFTER).verifies(pin));
+        assertFalse(RawEd25519.keyringOverLine(SERVICES, pin, NOT_AFTER, POLICY, "mldsa44").verifies(pin));
+        assertFalse(RawEd25519.keyringOverLine(SERVICES, pin, NOT_AFTER, POLICY, "ed25519").verifies(pin));
         // the control: the same services under the genuine key, signed as ed25519, verify
         assertTrue(KeyringFile.sign(SERVICES, pub(POLICY), NOT_AFTER, POLICY).verifies(pub(POLICY)));
     }

@@ -3,7 +3,6 @@
 
 package org.paztport.core.crypto;
 
-import java.security.KeyPair;
 import java.security.PrivateKey;
 import org.paztport.core.encoding.Base64Url;
 
@@ -27,24 +26,26 @@ public final class SigningKey {
         this.verifyKey = verifyKey;
     }
 
-    /** A fresh key in the suite {@code ed25519}. Each key is made for one suite, and its bytes never serve another. */
+    /**
+     * A fresh key in the suite {@code ed25519}. Each key is made for one suite, and its bytes never serve another.
+     * The new key is read back from its own text by {@link #parse}, so a key this returns is one a key file holding
+     * it reads again, with the same public key.
+     */
     public static SigningKey generate() {
-        KeyPair pair = Crypto.generateEd25519KeyPair();
-        return new SigningKey(textOf(pair.getPrivate().getEncoded()), pair.getPrivate(),
-                VerifyKey.parse(textOf(pair.getPublic().getEncoded())));
+        return parse(textOf(Crypto.generateEd25519KeyPair().getPrivate().getEncoded()));
     }
 
     /**
      * The key {@code keyText} writes.
      *
-     * @throws IllegalArgumentException when the text is malformed, null included, names a suite this SDK does not
-     *     implement, or holds bytes that are not a private key of its suite. The message says which, and never quotes
-     *     the text
+     * @throws IllegalArgumentException when the text is malformed, null included (a
+     *     {@link MalformedKeyTextException}), names a suite this SDK does not implement, or holds bytes that are not
+     *     a private key of its suite. The message says which, and never quotes the text
      */
     public static SigningKey parse(String keyText) {
         byte[] bytes = keyText == null ? null : VerifyKey.bytesOf(keyText);
         if (bytes == null) {
-            throw new IllegalArgumentException("the private key is not a key text (<suite>.<base64url>)");
+            throw new MalformedKeyTextException("the private key is not a key text (<suite>.<base64url>)");
         }
         if (!keyText.startsWith(VerifyKey.ED25519 + ".")) {
             throw new IllegalArgumentException("the private key is in a signature suite this SDK does not implement");

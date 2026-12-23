@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import org.paztport.core.encoding.MalformedJsonException;
 import org.paztport.core.internal.JsonFields;
 import org.paztport.core.internal.JsonReader;
@@ -126,6 +127,14 @@ public record SessionReply(SignedRoot serverRoot, String serverPolicyKey, Map<St
      */
     public String toJson() {
         return JsonWriter.text(tree());
+    }
+
+    /** The status, the session id, the keyring's names and the extensions, and no key text, signature or nonce. */
+    @Override
+    public String toString() {
+        return "SessionReply[status=" + status + ", sess=" + sess + ", serverRoot="
+                + (serverRoot == null ? "none" : serverRoot.rootId()) + ", serverKeyring="
+                + new TreeSet<>(serverKeyring.keySet()) + ", extensions=" + extensions + "]";
     }
 
     JsonValue.Obj tree() {

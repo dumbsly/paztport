@@ -160,9 +160,13 @@ class MerkleTreeTest {
         MerkleTree tree = MerkleTree.build(saltedLeaves(), DEPTH, "v1");
         MerkleProof proof = tree.proofFor("gateway/search"); // index 2: dirs start "R"
         String dirs = "X" + proof.dirs().substring(1);
-        MerkleProof bad = new MerkleProof(proof.leafSalt(), proof.siblings(), dirs, proof.rootId());
 
-        assertFalse(bad.verify("gateway/search", tree.root()));
+        // Such a proof cannot be built, so none is committed to and sent, and its text does not read.
+        assertEquals("member dirs is not one L or R per sibling", assertThrows(IllegalArgumentException.class,
+                () -> new MerkleProof(proof.leafSalt(), proof.siblings(), dirs, proof.rootId())).getMessage());
+        assertThrows(IllegalArgumentException.class,
+                () -> MerkleProof.parse(proof.toJson().replace("\"dirs\":\"" + proof.dirs(), "\"dirs\":\"" + dirs)));
+        assertTrue(proof.verify("gateway/search", tree.root()), "the control");
     }
 
     @Test
@@ -213,12 +217,9 @@ class MerkleTreeTest {
         MerkleTree tree = MerkleTree.build(saltedLeaves(), DEPTH, "v1");
         MerkleProof proof = tree.proofFor("gateway/orders/payment");
         List<String> rest = proof.siblings().subList(1, proof.siblings().size());
-        assertRefused("member dirs is not one L or R per sibling",
-                new MerkleProof(proof.leafSalt(), proof.siblings(), proof.dirs().substring(1), proof.rootId()));
-        assertRefused("member dirs is not one L or R per sibling",
-                new MerkleProof(proof.leafSalt(), rest, proof.dirs(), proof.rootId()));
-        assertRefused("member dirs is not one L or R per sibling",
-                new MerkleProof(proof.leafSalt(), proof.siblings(), "X" + proof.dirs().substring(1), proof.rootId()));
+        assertRefused(proof.leafSalt(), proof.siblings(), proof.dirs().substring(1), proof.rootId());
+        assertRefused(proof.leafSalt(), rest, proof.dirs(), proof.rootId());
+        assertRefused(proof.leafSalt(), proof.siblings(), "X" + proof.dirs().substring(1), proof.rootId());
         assertReadsAndProvesNothing("member leafSalt is not 16 bytes of base64url", tree, new MerkleProof(
                 Base64Url.encode(Crypto.randomBytes(15)), proof.siblings(), proof.dirs(), proof.rootId()));
         assertReadsAndProvesNothing("member leafSalt is not 16 bytes of base64url", tree,
@@ -267,12 +268,19 @@ class MerkleTreeTest {
                 new MerkleProof(proof.leafSalt(), proof.siblings(), proof.dirs(), "v2"))));
     }
 
-    /** {@code proof}'s JCS text and its token are both refused, with {@code message}. */
-    private static void assertRefused(String message, MerkleProof proof) {
+    /**
+     * A proof of these members fails step 1 for its {@code dirs}: it cannot be built, and its JCS text and its token,
+     * written here by hand, are both refused.
+     */
+    private static void assertRefused(String leafSalt, List<String> siblings, String dirs, String rootId) {
+        String message = "member dirs is not one L or R per sibling";
         assertEquals(message, assertThrows(IllegalArgumentException.class,
-                () -> MerkleProof.parse(proof.toJson())).getMessage());
+                () -> new MerkleProof(leafSalt, siblings, dirs, rootId)).getMessage());
+        String json = "{\"dirs\":\"" + dirs + "\",\"leafSalt\":\"" + leafSalt + "\",\"rootId\":\"" + rootId
+                + "\",\"siblings\":[\"" + String.join("\",\"", siblings) + "\"]}";
+        assertEquals(message, assertThrows(IllegalArgumentException.class, () -> MerkleProof.parse(json)).getMessage());
         assertEquals(message, assertThrows(IllegalArgumentException.class,
-                () -> MerkleProof.decode(proof.encode())).getMessage());
+                () -> MerkleProof.decode(Base64Url.encode(json.getBytes(StandardCharsets.UTF_8)))).getMessage());
     }
 
     @Test

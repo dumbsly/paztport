@@ -4,22 +4,30 @@
 package org.paztport.http;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.paztport.core.RawEd25519;
 import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.PolicyBuilder;
 import org.paztport.core.policy.SignedRoot;
 import org.paztport.core.session.ReplyCert;
-import org.paztport.core.session.SessionReply;
 import org.paztport.core.session.SessionRequest;
 import org.paztport.core.session.Sessions;
+import org.slf4j.LoggerFactory;
 
 /**
  * The partner's startup checks on its own material, as the builder makes them for any framework: each fault it
@@ -44,7 +52,7 @@ class PartnerSessionsBuilderTest {
     }
 
     private ReplyCert cert(String service, SigningKey certified, long notAfter, SigningKey signer) {
-        return ReplyCert.issue(pub(policy), service, pub(certified), notAfter, signer);
+        return RawEd25519.cert(pub(policy), service, pub(certified), notAfter, signer);
     }
 
     /** Everything a partner needs, all of it sound. */
@@ -82,19 +90,82 @@ class PartnerSessionsBuilderTest {
         }
     }
 
-    /** A pinned client policy key the partner cannot use is no refusal: that client's sessions open unsafe. */
+    /**
+     * A pinned client policy key in a suite this SDK does not implement is kept, since a partner may pin a client's
+     * newer key while a suite is rolled out, and one warning at construction names its place and its suite, never
+     * its text. Nothing verifies under it: the client's sessions open unsafe whether its root and keyring are
+     * signed over the line naming that suite or over the ed25519 line, by the very key whose bytes the pin holds.
+     * The same client under its key in its own suite is attested, so only the pin's suite is at fault.
+     */
     @Test
-    void aPinnedClientKeyThatCannotBeUsedOpensThatClientsSessionsUnsafe() {
+    void aPinnedClientKeyInAnotherSuiteIsKeptWarnedOfAndAttestsNothing() {
         SigningKey client = SigningKey.generate();
         String relabelled = "mldsa44" + pub(client).substring("ed25519".length());
-        KeyringFile ring = KeyringFile.sign(Map.of("payment", pub(SigningKey.generate())), relabelled, NOT_AFTER,
-                client);
-        SignedRoot clientRoot = PolicyBuilder.build(List.of(List.of("payment", "psp")), 4, NOT_AFTER, client)
-                .signedRoot();
-        PartnerSessions sessions = sound().pinnedClientKeys(Set.of(relabelled)).build();
-        SessionReply reply = sessions.open(SessionRequest.of(clientRoot, relabelled, ring, Sessions.newNonce()),
-                "CN=shop CA", "payment");
-        assertEquals("unsafe", reply.status());
+        Map<String, String> services = Map.of("payment", pub(SigningKey.generate()));
+        String rootText = Base64Url.encode(new byte[32]);
+        ListAppender<ILoggingEvent> warnings = new ListAppender<>();
+        Logger log = (Logger) LoggerFactory.getLogger(PartnerSessions.class);
+        warnings.start();
+        log.addAppender(warnings);
+        log.setLevel(Level.WARN);
+        PartnerSessions sessions;
+        try {
+            sessions = sound().pinnedClientKeys(new LinkedHashSet<>(List.of(pub(client), relabelled))).build();
+        } finally {
+            log.detachAppender(warnings);
+        }
+        assertEquals(List.of("pinned client policy key 2 of 2 is in the signature suite mldsa44, which this SDK does"
+                + " not implement: nothing verifies under it, so every session under it opens unsafe"),
+                warnings.list.stream().map(ILoggingEvent::getFormattedMessage).toList());
+        assertEquals(Level.WARN, warnings.list.get(0).getLevel());
+        assertFalse(RawEd25519.quotes(warnings.list.get(0).getFormattedMessage(), relabelled));
+        for (String line : List.of("ed25519", "mldsa44")) {
+            SessionRequest request = SessionRequest.of(
+                    RawEd25519.rootOverLine("c1", rootText, NOT_AFTER, client, line), relabelled,
+                    RawEd25519.keyringOverLine(services, relabelled, NOT_AFTER, client, line), Sessions.newNonce());
+            assertEquals("unsafe", sessions.open(request, "CN=shop CA", "payment").status(), line);
+        }
+        // the control: the same key in its own suite, pinned beside it, attests
+        SessionRequest genuine = SessionRequest.of(RawEd25519.rootOverLine("c1", rootText, NOT_AFTER, client,
+                "ed25519"), pub(client), KeyringFile.sign(services, pub(client), NOT_AFTER, client),
+                Sessions.newNonce());
+        assertEquals("attested", sessions.open(genuine, "CN=shop CA", "payment").status());
+    }
+
+    /**
+     * A pinned client key that is not a key text, or that is in a suite this SDK implements with bytes that are not
+     * a public key of it, is a mistake no session could be attested under: it is refused at construction, named by
+     * its place and never quoted. A private key's text is such a pin, and nothing of it reaches the message or a log.
+     */
+    @Test
+    void aPinnedClientKeyThatIsNoPublicKeyIsRefusedByItsPlaceAndNeverQuoted() {
+        SigningKey client = SigningKey.generate();
+        String good = pub(SigningKey.generate());
+        String bare = pub(client).substring("ed25519.".length());
+        assertTrue(bare.startsWith("MCow") && client.text().startsWith("ed25519.MC4CAQAw"));
+        ListAppender<ILoggingEvent> logged = new ListAppender<>();
+        Logger log = (Logger) LoggerFactory.getLogger(PartnerSessions.class);
+        logged.start();
+        log.addAppender(logged);
+        log.setLevel(Level.TRACE);
+        try {
+            for (String malformed : List.of(bare, "", "ed25519.", "not a key")) {
+                IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                        () -> sound().pinnedClientKeys(new LinkedHashSet<>(List.of(good, malformed))).build());
+                assertEquals("pinned client policy key 2 of 2 is not a key text (<suite>.<base64url>)",
+                        e.getMessage());
+            }
+            for (String notAKey : List.of(client.text(), "ed25519.AAAA", "ed25519." + bare.substring(0, 56))) {
+                IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                        () -> sound().pinnedClientKeys(new LinkedHashSet<>(List.of(notAKey, good))).build());
+                assertEquals("pinned client policy key 1 of 2 is in the suite ed25519 and its bytes are not a public"
+                        + " key of it", e.getMessage());
+                assertFalse(e.getMessage().contains("MC4CAQAw"));
+            }
+        } finally {
+            log.detachAppender(logged);
+        }
+        assertEquals(List.of(), logged.list, "a refusal logs nothing, so nothing of the private key is logged");
     }
 
     @Test

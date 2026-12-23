@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import org.paztport.core.encoding.MalformedJsonException;
 import org.paztport.core.internal.JsonFields;
 import org.paztport.core.internal.JsonReader;
@@ -100,6 +101,13 @@ public record SessionRequest(SignedRoot clientRoot, String clientPolicyKey, Map<
     /** The wire form: the object's JCS text. */
     public String toJson() {
         return JsonWriter.text(tree());
+    }
+
+    /** The keyring's names and window and the root's id, and no key text, signature or nonce. */
+    @Override
+    public String toString() {
+        return "SessionRequest[clientRoot=" + (clientRoot == null ? "none" : clientRoot.rootId()) + ", clientKeyring="
+                + new TreeSet<>(clientKeyring.keySet()) + ", clientKeyringNotAfter=" + clientKeyringNotAfter + "]";
     }
 
     /** The request as a JSON value. */

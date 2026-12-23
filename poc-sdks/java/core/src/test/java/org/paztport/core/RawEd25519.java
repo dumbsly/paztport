@@ -9,11 +9,16 @@ import java.security.KeyFactory;
 import java.security.Signature;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
+import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.Map;
 import org.paztport.core.crypto.Crypto;
 import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.policy.KeyringFile;
+import org.paztport.core.policy.SignedRoot;
+import org.paztport.core.session.ReplyCert;
 
 /**
  * Ed25519 with nothing around it, for tests and vector exporters alone: a signature over bytes the SDK's signer never
@@ -56,6 +61,66 @@ public final class RawEd25519 {
         } catch (GeneralSecurityException e) {
             return false;
         }
+    }
+
+    /**
+     * {@code signedBytes}, a message's signed bytes under {@code domain} and the suite {@code from}, with the suite
+     * line naming {@code to} in its place; null leaves the line out, as an earlier wire version signed.
+     */
+    public static byte[] overLine(byte[] signedBytes, String domain, String from, String to) {
+        int prefix = (domain + from + "\n").getBytes(StandardCharsets.UTF_8).length;
+        byte[] head = (to == null ? domain : domain + to + "\n").getBytes(StandardCharsets.UTF_8);
+        byte[] out = Arrays.copyOf(head, head.length + signedBytes.length - prefix);
+        System.arraycopy(signedBytes, prefix, out, head.length, signedBytes.length - prefix);
+        return out;
+    }
+
+    /**
+     * A keyring naming the policy key {@code policy}, signed by {@code signer}, whoever that is, over the keyring's
+     * own signed bytes: what a signer other than the SDK's can make, which {@code KeyringFile.sign} refuses to.
+     */
+    public static KeyringFile keyring(Map<String, String> services, String policy, long notAfter, SigningKey signer) {
+        return new KeyringFile(services, policy,
+                Base64Url.encode(sign(signer, KeyringFile.signingBytes(policy, services, notAfter))), notAfter);
+    }
+
+    /** As {@link #keyring}, signed over the bytes whose suite line names {@code suite}, or has none when null. */
+    public static KeyringFile keyringOverLine(Map<String, String> services, String policy, long notAfter,
+            SigningKey signer, String suite) {
+        byte[] bytes = overLine(KeyringFile.signingBytes(policy, services, notAfter), "paztport-keyring\n",
+                VerifyKey.parse(policy).suite(), suite);
+        return new KeyringFile(services, policy, Base64Url.encode(sign(signer, bytes)), notAfter);
+    }
+
+    /** A reply certificate naming {@code policy}, signed by {@code signer} over the certificate's own signed bytes. */
+    public static ReplyCert cert(String policy, String svc, String key, long notAfter, SigningKey signer) {
+        return new ReplyCert(policy, svc, key, notAfter,
+                Base64Url.encode(sign(signer, ReplyCert.signingBytes(policy, svc, key, notAfter))));
+    }
+
+    /** As {@link #cert}, signed over the bytes whose suite line names {@code suite}, or has none when null. */
+    public static ReplyCert certOverLine(String policy, String svc, String key, long notAfter, SigningKey signer,
+            String suite) {
+        byte[] bytes = overLine(ReplyCert.signingBytes(policy, svc, key, notAfter), "paztport-reply-cert\n",
+                VerifyKey.parse(policy).suite(), suite);
+        return new ReplyCert(policy, svc, key, notAfter, Base64Url.encode(sign(signer, bytes)));
+    }
+
+    /** A root signed by {@code signer} over the bytes whose suite line names {@code suite}, or has none when null. */
+    public static SignedRoot rootOverLine(String rootId, String root, long notAfter, SigningKey signer,
+            String suite) {
+        byte[] bytes = overLine(SignedRoot.signingBytes("x", rootId, root, notAfter), "paztport-root\n", "x", suite);
+        return new SignedRoot(rootId, root, Base64Url.encode(sign(signer, bytes)), notAfter);
+    }
+
+    /**
+     * Whether {@code message} quotes {@code value}, a key text or what stands in for one: the whole value, or the
+     * part after its suite name, the bytes an earlier wire version wrote bare. A value too short to tell from
+     * ordinary words (under eight characters) cannot be searched for, and is never quoted by that measure.
+     */
+    public static boolean quotes(String message, String value) {
+        String bytes = value.substring(value.indexOf('.') + 1);
+        return (value.length() >= 8 && message.contains(value)) || (bytes.length() >= 8 && message.contains(bytes));
     }
 
     /** The bytes a key text holds: what follows its suite name and the dot, decoded. */
