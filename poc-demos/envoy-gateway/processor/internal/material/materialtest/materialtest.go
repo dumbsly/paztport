@@ -8,7 +8,8 @@
 package materialtest
 
 import (
-	"crypto/ed25519"
+	"bytes"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,10 +39,10 @@ type Material struct {
 	// Dir is the directory the files are in.
 	Dir string
 	// PolicyKey signs the keyring and the root, and Pin is its public key as policy.pub holds it.
-	PolicyKey ed25519.PrivateKey
+	PolicyKey keys.Private
 	Pin       string
 	// EdgeKey is the edge's private key; OrdersKey and PaymentKey the receivers'.
-	EdgeKey, OrdersKey, PaymentKey ed25519.PrivateKey
+	EdgeKey, OrdersKey, PaymentKey keys.Private
 	// Keyring and Root are the files written, each current until Now + Lifetime.
 	Keyring policy.KeyringFile
 	Root    policy.Root
@@ -54,12 +55,9 @@ type Material struct {
 func New(t testing.TB) *Material {
 	t.Helper()
 	m := &Material{Dir: t.TempDir()}
-	var policyPub ed25519.PublicKey
-	policyPub, m.PolicyKey = genKey(t)
-	m.Pin = keys.EncodePublic(policyPub)
-	_, m.EdgeKey = genKey(t)
-	_, m.OrdersKey = genKey(t)
-	_, m.PaymentKey = genKey(t)
+	m.PolicyKey = GenKey(t)
+	m.Pin = m.PolicyKey.Public().Text()
+	m.EdgeKey, m.OrdersKey, m.PaymentKey = GenKey(t), GenKey(t), GenKey(t)
 
 	m.Config = material.Config{
 		KeyPath:      filepath.Join(m.Dir, "edge.key"),
@@ -69,7 +67,7 @@ func New(t testing.TB) *Material {
 		BundlePath:   filepath.Join(m.Dir, "proofs-edge.json"),
 		Routes:       m.WriteRoutes(t, "shop/orders=orders\n"),
 	}
-	m.WriteFile(t, m.Config.KeyPath, keys.EncodePrivate(m.EdgeKey)+"\n")
+	m.WriteFile(t, m.Config.KeyPath, m.EdgeKey.Text()+"\n")
 	m.WriteFile(t, m.Config.PinPath, m.Pin+"\n")
 	m.Keyring = m.WriteKeyring(t, m.Services(), Now+Lifetime, m.PolicyKey)
 
@@ -85,8 +83,8 @@ func New(t testing.TB) *Material {
 		leaves[i] = leaf
 	}
 	m.Proofs = map[string]policy.Proof{
-		routeNames[0]: {LeafSalt: salts[0], Siblings: [][]byte{leaves[1]}, Dirs: "L", RootID: RootID},
-		routeNames[1]: {LeafSalt: salts[1], Siblings: [][]byte{leaves[0]}, Dirs: "R", RootID: RootID},
+		routeNames[0]: {LeafSalt: b64(salts[0]), Siblings: []string{b64(leaves[1])}, Dirs: "L", RootID: RootID},
+		routeNames[1]: {LeafSalt: b64(salts[1]), Siblings: []string{b64(leaves[0])}, Dirs: "R", RootID: RootID},
 	}
 	m.Root = m.WriteRoot(t, policy.NodeHash(leaves[0], leaves[1]), RootID, Now+Lifetime, m.PolicyKey)
 	m.WriteBundle(t, "edge", RootID, map[string]policy.Proof{routeNames[0]: m.Proofs[routeNames[0]]})
@@ -97,29 +95,50 @@ func New(t testing.TB) *Material {
 // the caller's to change.
 func (m *Material) Services() map[string]string {
 	return map[string]string{
-		"edge":    keys.EncodePublic(m.EdgeKey.Public().(ed25519.PublicKey)),
-		"orders":  keys.EncodePublic(m.OrdersKey.Public().(ed25519.PublicKey)),
-		"payment": keys.EncodePublic(m.PaymentKey.Public().(ed25519.PublicKey)),
+		"edge":    m.EdgeKey.Public().Text(),
+		"orders":  m.OrdersKey.Public().Text(),
+		"payment": m.PaymentKey.Public().Text(),
 	}
 }
 
 // WriteKeyring signs a keyring of services with key, naming the pin, and writes it over the first keyring
 // file.
 func (m *Material) WriteKeyring(
-	t testing.TB, services map[string]string, notAfter int64, key ed25519.PrivateKey,
+	t testing.TB, services map[string]string, notAfter int64, key keys.Private,
 ) policy.KeyringFile {
 	t.Helper()
 	return m.writeKeyring(t, 0, services, notAfter, key)
 }
 
-// writeKeyring signs a keyring and writes it over the i'th keyring file.
+// writeKeyring signs a keyring and writes it over the i'th keyring file. The keyring names the pin as its
+// policy key whatever key signs it. The SDK's signer makes no keyring that names one key and is signed by
+// another, since none verifies, so with another key than the pin's the keyring's own signed bytes are signed
+// here: the SDK gives them whole, and its signer takes the body that follows the prefix and the suite line.
 func (m *Material) writeKeyring(
-	t testing.TB, i int, services map[string]string, notAfter int64, key ed25519.PrivateKey,
+	t testing.TB, i int, services map[string]string, notAfter int64, key keys.Private,
 ) policy.KeyringFile {
 	t.Helper()
-	kf, err := policy.SignKeyring(services, m.Pin, notAfter, key)
-	if err != nil {
-		t.Fatal(err)
+	var kf policy.KeyringFile
+	if key.Public().Text() == m.Pin {
+		var err error
+		if kf, err = policy.SignKeyring(services, m.Pin, notAfter, key); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		const domain = "paztport-keyring\n"
+		msg, err := policy.KeyringSigningBytes(m.Pin, services, notAfter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		head := []byte(domain + keys.Ed25519 + "\n")
+		if !bytes.HasPrefix(msg, head) {
+			t.Fatalf("a keyring's signed bytes do not open with %q", head)
+		}
+		sig, err := keys.Sign(key, domain, msg[len(head):])
+		if err != nil {
+			t.Fatal(err)
+		}
+		kf = policy.KeyringFile{Services: services, Policy: m.Pin, Sig: b64(sig), NotAfter: notAfter}
 	}
 	b, err := kf.File()
 	if err != nil {
@@ -132,7 +151,7 @@ func (m *Material) writeKeyring(
 // AddKeyring signs another keyring of services with key, naming the pin, writes it to a new file and
 // adds that file to Config.KeyringPaths, as a rollover pins an old and a new keyring together.
 func (m *Material) AddKeyring(
-	t testing.TB, services map[string]string, notAfter int64, key ed25519.PrivateKey,
+	t testing.TB, services map[string]string, notAfter int64, key keys.Private,
 ) policy.KeyringFile {
 	t.Helper()
 	m.Config.KeyringPaths = append(m.Config.KeyringPaths,
@@ -142,7 +161,7 @@ func (m *Material) AddKeyring(
 
 // AddRoot signs another root with key, writes it to a new file and adds that file to Config.RootPaths.
 func (m *Material) AddRoot(
-	t testing.TB, root []byte, rootID string, notAfter int64, key ed25519.PrivateKey,
+	t testing.TB, root []byte, rootID string, notAfter int64, key keys.Private,
 ) policy.Root {
 	t.Helper()
 	m.Config.RootPaths = append(m.Config.RootPaths,
@@ -152,7 +171,7 @@ func (m *Material) AddRoot(
 
 // WriteRoot signs a root with key and writes it over the first root file.
 func (m *Material) WriteRoot(
-	t testing.TB, root []byte, rootID string, notAfter int64, key ed25519.PrivateKey,
+	t testing.TB, root []byte, rootID string, notAfter int64, key keys.Private,
 ) policy.Root {
 	t.Helper()
 	return m.writeRoot(t, 0, root, rootID, notAfter, key)
@@ -160,7 +179,7 @@ func (m *Material) WriteRoot(
 
 // writeRoot signs a root and writes it over the i'th root file.
 func (m *Material) writeRoot(
-	t testing.TB, i int, root []byte, rootID string, notAfter int64, key ed25519.PrivateKey,
+	t testing.TB, i int, root []byte, rootID string, notAfter int64, key keys.Private,
 ) policy.Root {
 	t.Helper()
 	r, err := policy.SignRoot(root, rootID, notAfter, key)
@@ -231,14 +250,19 @@ func RouteMetadata(ns, name string) string {
 		`fields { key: "namespace" value { string_value: "` + ns + `" } } } } } } } } } `
 }
 
-// genKey returns a new Ed25519 key pair.
-func genKey(t testing.TB) (ed25519.PublicKey, ed25519.PrivateKey) {
+// GenKey returns a new private key, in the suite the SDK builds.
+func GenKey(t testing.TB) keys.Private {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(nil)
+	key, err := keys.Generate()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return pub, priv
+	return key
+}
+
+// b64 returns the unpadded base64url of b, as the protocol writes binary values.
+func b64(b []byte) string {
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 // fill returns n bytes of b.

@@ -4,11 +4,10 @@
 package material_test
 
 import (
-	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,13 +43,9 @@ func loadFails(t *testing.T, m *materialtest.Material, want error) {
 }
 
 // otherKey returns a new Ed25519 private key.
-func otherKey(t *testing.T) ed25519.PrivateKey {
+func otherKey(t *testing.T) keys.Private {
 	t.Helper()
-	_, k, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return k
+	return materialtest.GenKey(t)
 }
 
 // TestLoadAcceptsCompleteMaterial loads current material whose every check holds, and gives back the
@@ -58,7 +53,7 @@ func otherKey(t *testing.T) ed25519.PrivateKey {
 func TestLoadAcceptsCompleteMaterial(t *testing.T) {
 	m := materialtest.New(t)
 	s := m.Load(t)
-	if !bytes.Equal(s.Key(), m.EdgeKey) {
+	if s.Key() != m.EdgeKey {
 		t.Error("Key is not the edge's key")
 	}
 	if b := s.Bundle(); b.Service != "edge" || b.RootID != materialtest.RootID || len(b.Proofs) != 1 {
@@ -126,6 +121,107 @@ func TestLoadRefusesAPinThatDoesNotLoad(t *testing.T) {
 	loadFails(t, m, material.ErrPin)
 }
 
+// bare returns the base64url of key text s, the part after its suite name: what a key file of an earlier wire
+// version held, and what a refusal that dropped only the suite name would still quote.
+func bare(t *testing.T, s string) string {
+	t.Helper()
+	_, encoded, ok := strings.Cut(s, ".")
+	if !ok || encoded == "" {
+		t.Fatal("the text has no suite name to cut")
+	}
+	return encoded
+}
+
+// TestLoadRefusesKeyFilesOfAnEarlierWireVersion stops the start over a key file or a pin whose key names no
+// signature suite, as an earlier wire version wrote it. Each case is the complete material with that one file
+// rewritten, and the refusal names the file, says the keys are to be made again, and quotes nothing of it.
+func TestLoadRefusesKeyFilesOfAnEarlierWireVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path func(*materialtest.Material) string
+		text func(*materialtest.Material) string
+		want error
+	}{
+		{"edge.key", func(m *materialtest.Material) string { return m.Config.KeyPath },
+			func(m *materialtest.Material) string { return bare(t, m.EdgeKey.Text()) }, material.ErrKey},
+		{"policy.pub", func(m *materialtest.Material) string { return m.Config.PinPath },
+			func(m *materialtest.Material) string { return bare(t, m.Pin) }, material.ErrPin},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := materialtest.New(t)
+			if _, err := material.Load(m.Config, func() int64 { return materialtest.Now }); err != nil {
+				t.Fatalf("the material the case edits does not load: %v", err)
+			}
+			m.WriteFile(t, tc.path(m), tc.text(m)+"\n")
+			_, err := material.Load(m.Config, func() int64 { return materialtest.Now })
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("Load = %v, want %v", err, tc.want)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, tc.path(m)) || !strings.Contains(msg, "earlier wire version") ||
+				!strings.Contains(msg, "make new keys") {
+				t.Errorf("the refusal %q does not name the file and say to make new keys", msg)
+			}
+			for _, secret := range []string{bare(t, m.EdgeKey.Text()), bare(t, m.Pin), "MC4CAQAw", "MCow"} {
+				if strings.Contains(msg, secret) {
+					t.Errorf("the refusal quotes the file: %q", msg)
+				}
+			}
+		})
+	}
+}
+
+// TestLoadRefusesKeysItCannotUse stops the start over an edge key or a pin that is a key text the SDK cannot
+// use: in a suite it does not implement, or holding bytes that are not a key of its suite. The refusal names
+// the file and quotes nothing of it.
+func TestLoadRefusesKeysItCannotUse(t *testing.T) {
+	relabel := func(s string) string { return "mldsa44." + bare(t, s) }
+	for _, tc := range []struct {
+		name string
+		path func(*materialtest.Material) string
+		text func(*materialtest.Material) string
+		want error
+	}{
+		{"an edge key in a suite not implemented", func(m *materialtest.Material) string { return m.Config.KeyPath },
+			func(m *materialtest.Material) string { return relabel(m.EdgeKey.Text()) }, material.ErrKey},
+		{"a pin in a suite not implemented", func(m *materialtest.Material) string { return m.Config.PinPath },
+			func(m *materialtest.Material) string { return relabel(m.Pin) }, material.ErrPinUnusable},
+		{"a pin whose bytes are not a key", func(m *materialtest.Material) string { return m.Config.PinPath },
+			func(m *materialtest.Material) string { return m.Pin[:len(m.Pin)-2] + "g" }, material.ErrPinUnusable},
+		{"a private key where the pin belongs", func(m *materialtest.Material) string { return m.Config.PinPath },
+			func(m *materialtest.Material) string { return m.PolicyKey.Text() }, material.ErrPinUnusable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := materialtest.New(t)
+			m.WriteFile(t, tc.path(m), tc.text(m)+"\n")
+			_, err := material.Load(m.Config, func() int64 { return materialtest.Now })
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("Load = %v, want %v", err, tc.want)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, tc.path(m)) {
+				t.Errorf("the refusal %q does not name the file", msg)
+			}
+			for _, secret := range []string{bare(t, m.EdgeKey.Text()), bare(t, m.Pin), bare(t, m.PolicyKey.Text()),
+				"MC4CAQAw", "MCow"} {
+				if strings.Contains(msg, secret) {
+					t.Errorf("the refusal quotes the file: %q", msg)
+				}
+			}
+		})
+	}
+}
+
+// TestTheEdgesOwnKeyIsComparedAsKeyText refuses a keyring that holds the edge key's bytes under another suite's
+// name: the same bytes under two suites are two keys, so the keyring does not hold the edge's key.
+func TestTheEdgesOwnKeyIsComparedAsKeyText(t *testing.T) {
+	m := materialtest.New(t)
+	services := m.Services()
+	services["edge"] = "mldsa44." + bare(t, services["edge"])
+	m.WriteKeyring(t, services, materialtest.Now+materialtest.Lifetime, m.PolicyKey)
+	loadFails(t, m, material.ErrEdgeKey)
+}
+
 // TestLoadRefusesAKeyringThatDoesNotLoad refuses a keyring file that is malformed or missing, and no
 // keyring file at all.
 func TestLoadRefusesAKeyringThatDoesNotLoad(t *testing.T) {
@@ -191,7 +287,7 @@ func TestLoadRefusesAnExpiredRoot(t *testing.T) {
 func TestLoadRefusesAKeyringWithAnotherEdgeKey(t *testing.T) {
 	m := materialtest.New(t)
 	services := m.Services()
-	services["edge"] = keys.EncodePublic(otherKey(t).Public().(ed25519.PublicKey))
+	services["edge"] = otherKey(t).Public().Text()
 	m.WriteKeyring(t, services, materialtest.Now+materialtest.Lifetime, m.PolicyKey)
 	loadFails(t, m, material.ErrEdgeKey)
 	delete(services, "edge")
@@ -205,7 +301,7 @@ func TestLoadAcceptsTwoKeyringsOneHoldingTheKey(t *testing.T) {
 	for _, holderFirst := range []bool{true, false} {
 		m := materialtest.New(t)
 		other := m.Services()
-		other["edge"] = keys.EncodePublic(otherKey(t).Public().(ed25519.PublicKey))
+		other["edge"] = otherKey(t).Public().Text()
 		if holderFirst {
 			m.AddKeyring(t, other, materialtest.Now+materialtest.Lifetime, m.PolicyKey)
 		} else {
@@ -222,7 +318,7 @@ func TestLoadAcceptsTwoKeyringsOneHoldingTheKey(t *testing.T) {
 func TestLoadRefusesTwoKeyringsNeitherHoldingTheKey(t *testing.T) {
 	m := materialtest.New(t)
 	other := m.Services()
-	other["edge"] = keys.EncodePublic(otherKey(t).Public().(ed25519.PublicKey))
+	other["edge"] = otherKey(t).Public().Text()
 	m.WriteKeyring(t, other, materialtest.Now+materialtest.Lifetime, m.PolicyKey)
 	delete(other, "edge")
 	m.AddKeyring(t, other, materialtest.Now+materialtest.Lifetime, m.PolicyKey)
@@ -247,7 +343,7 @@ func TestReadyFollowsTheKeyringThatHoldsTheKey(t *testing.T) {
 	const hour = materialtest.Lifetime
 	m := materialtest.New(t)
 	old := m.Services()
-	old["edge"] = keys.EncodePublic(otherKey(t).Public().(ed25519.PublicKey))
+	old["edge"] = otherKey(t).Public().Text()
 	m.WriteKeyring(t, old, materialtest.Now+hour, m.PolicyKey)
 	m.AddKeyring(t, m.Services(), materialtest.Now+3*hour, m.PolicyKey)
 	root, err := m.Root.Bytes()
@@ -284,7 +380,7 @@ func TestReadyEndsWithTheOnlyKeyringThatHoldsTheKey(t *testing.T) {
 	const hour = materialtest.Lifetime
 	m := materialtest.New(t)
 	other := m.Services()
-	other["edge"] = keys.EncodePublic(otherKey(t).Public().(ed25519.PublicKey))
+	other["edge"] = otherKey(t).Public().Text()
 	m.AddKeyring(t, other, materialtest.Now+3*hour, m.PolicyKey)
 	s := m.Load(t)
 	if err := s.Ready(materialtest.Now + hour + 1); !errors.Is(err, material.ErrExpired) {

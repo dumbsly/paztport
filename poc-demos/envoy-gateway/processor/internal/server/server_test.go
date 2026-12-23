@@ -37,8 +37,6 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/dumbsly/paztport/poc-sdks/go/keys"
-
 	"github.com/dumbsly/paztport/poc-demos/envoy-gateway/processor/internal/material/materialtest"
 	"github.com/dumbsly/paztport/poc-demos/envoy-gateway/processor/internal/server"
 )
@@ -631,7 +629,8 @@ func TestLogsEachRequestWithoutWhatItCarries(t *testing.T) {
 			t.Errorf("the log holds %q, which the client sent:\n%s", p, logs)
 		}
 	}
-	if k := keys.EncodePrivate(h.m.EdgeKey); strings.Contains(logs, k) {
+	// The key's base64url, with and without its suite name: a log that dropped only the suite would hold it still.
+	if _, k, _ := strings.Cut(h.m.EdgeKey.Text(), "."); k == "" || strings.Contains(logs, k) {
 		t.Errorf("the log holds the edge's private key:\n%s", logs)
 	}
 	var stamped, refused bool

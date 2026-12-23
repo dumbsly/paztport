@@ -5,6 +5,8 @@ package edge_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"io"
 	"regexp"
@@ -412,8 +414,27 @@ func TestStampsAHeadersOnlyRequestAtItsHeaders(t *testing.T) {
 		s.Sess != "" || s.Prev != "" {
 		t.Fatalf("the chain is %+v, want one origin stamp by edge for orders", c)
 	}
+	// The edge is an origin, so its stamp commits to the proof it sends: the stamp's proof is the hash of the
+	// bytes the X-Path-Proof header decodes to, computed here and not by the SDK.
+	proofs := values(sent, wire.Proof)
+	if len(proofs) != 1 {
+		t.Fatalf("the request carries %d proof headers", len(proofs))
+	}
+	proofBytes, err := base64.RawURLEncoding.DecodeString(proofs[0])
+	if err != nil {
+		t.Fatalf("the proof header is not base64url: %v", err)
+	}
+	if h := sha256.Sum256(proofBytes); s.Proof != base64.RawURLEncoding.EncodeToString(h[:]) {
+		t.Fatalf("the stamp's proof is %q, not the commitment to the proof sent", s.Proof)
+	}
 	if ok, code := acceptedByOrders(t, f.m, sent, ""); !ok {
 		t.Fatalf("orders refuses the stamped request: %s", code)
+	}
+	// With the proof dropped on the way, orders refuses the request as one whose proof is not the one its
+	// stamp signed for.
+	dropped := slices.DeleteFunc(slices.Clone(sent), func(h header) bool { return strings.EqualFold(h.name, wire.Proof) })
+	if ok, code := acceptedByOrders(t, f.m, dropped, ""); ok || code != reason.ProofMismatch {
+		t.Fatalf("with its proof dropped, orders answers %v, %s; want PROOF_MISMATCH", ok, code)
 	}
 	o := f.observed(t, edge.Stamped)
 	if o.BodyBytes != 0 || o.StampDuration <= 0 {

@@ -4,8 +4,6 @@
 package material
 
 import (
-	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"math"
@@ -25,6 +23,7 @@ const Service = "edge"
 var (
 	ErrKey            = errors.New("material: the edge's private key does not load")
 	ErrPin            = errors.New("material: the pinned policy key does not load")
+	ErrPinUnusable    = errors.New("material: the pinned policy key cannot be used")
 	ErrKeyring        = errors.New("material: a keyring does not load")
 	ErrKeyringPin     = errors.New("material: a keyring does not verify under the pinned policy key")
 	ErrKeyringExpired = errors.New("material: a keyring is past its notAfter")
@@ -62,7 +61,7 @@ type Config struct {
 // stamps for, and how long the material vouches for its stamps. A Set never changes once loaded, so it is
 // safe for concurrent use.
 type Set struct {
-	key      ed25519.PrivateKey
+	key      keys.Private
 	bundle   policy.ProofBundle
 	routes   routes.Map
 	notAfter int64 // the last moment a receiver pinning this material accepts the edge's stamps
@@ -71,12 +70,16 @@ type Set struct {
 // Load loads the material cfg names and checks it at the time now gives, in milliseconds since the Unix
 // epoch, so that the edge never starts on material that would not stamp what its routes promise:
 //
-//   - the private key loads ([ErrKey]), and so does the pin ([ErrPin]);
+//   - the private key loads ([ErrKey]), and so does the pin ([ErrPin]): each file holds a key text, the name of
+//     a signature suite, '.', then base64url, so a file written for an earlier wire version, whose key names no
+//     suite, stops the start with a refusal that names the file and never quotes it;
+//   - the pin is a key the SDK can use ([ErrPinUnusable]): nothing verifies under one in a suite it does not
+//     implement, or whose bytes are not a public key, so no keyring or root could be accepted;
 //   - there is at least one keyring, and each loads ([ErrKeyring]), verifies under the pin
 //     ([ErrKeyringPin]) and is current ([ErrKeyringExpired]);
 //   - there is at least one root, and each loads ([ErrRoot]), verifies under the pin ([ErrRootPin]) and
 //     is current ([ErrRootExpired]);
-//   - at least one keyring's edge key is the private key's public half ([ErrEdgeKey]);
+//   - at least one keyring's edge key is the private key's public key, compared as key text ([ErrEdgeKey]);
 //   - the proof bundle loads ([ErrBundle]), is the edge's ([ErrBundleService]) and names the rootId of a
 //     loaded root ([ErrBundleRoot]);
 //   - the routes map at least one route ([ErrRoutes]), and for each receiver they map to, the bundle
@@ -95,10 +98,15 @@ func Load(cfg Config, now func() int64) (*Set, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPin, err)
 	}
+	// LoadPin has checked the pin's grammar, so it reads; what is left is whether the SDK can use it.
+	if pinKey, err := keys.ParsePublic(pin); err != nil || !pinKey.Usable() {
+		return nil, fmt.Errorf("%w: %s holds a key in a signature suite this SDK does not implement, or bytes "+
+			"that are not a public key of its suite", ErrPinUnusable, cfg.PinPath)
+	}
 	if len(cfg.KeyringPaths) == 0 {
 		return nil, fmt.Errorf("%w: no keyring file is named", ErrKeyring)
 	}
-	pub := key.Public().(ed25519.PublicKey)
+	pub := key.Public()
 	keyNotAfter := int64(math.MinInt64) // the latest notAfter of a keyring holding the key
 	for i, path := range cfg.KeyringPaths {
 		kf, err := policy.LoadKeyringFile(path)
@@ -115,7 +123,8 @@ func Load(cfg Config, now func() int64) (*Set, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%w: keyrings[%d]: %w", ErrKeyring, i, err)
 		}
-		if bytes.Equal(kr[Service], pub) {
+		// Keys are compared as key text: the same bytes under another suite's name are another key.
+		if kr[Service] == pub {
 			keyNotAfter = max(keyNotAfter, kf.NotAfter)
 		}
 	}
@@ -238,8 +247,8 @@ func (s *Set) TimeLeft(now int64) time.Duration {
 	}
 }
 
-// Key returns the edge's private key. The caller must not change it.
-func (s *Set) Key() ed25519.PrivateKey {
+// Key returns the edge's private key.
+func (s *Set) Key() keys.Private {
 	return s.key
 }
 
