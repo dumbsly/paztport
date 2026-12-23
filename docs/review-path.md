@@ -57,7 +57,7 @@ an add-on uses, its row says so.
 | [encoding/jcs.ts](../poc-sdks/typescript/core/src/encoding/jcs.ts) | The canonical bytes a stamp signs, and the writer that refuses what a reader refuses. | 163 |
 | [encoding/b64url.ts](../poc-sdks/typescript/core/src/encoding/b64url.ts) | The one canonical decoding, so one value has one token. | 24 |
 | [internal/fields.ts](../poc-sdks/typescript/core/src/internal/fields.ts) | The schema step every reader shares: exactly an object's members, each of its type, a key text by its grammar among them. | 117 |
-| [stamp/stamp.ts](../poc-sdks/typescript/core/src/stamp/stamp.ts) | A stamp's schema (check 1), the bytes its signature covers and the link `prevOf` (check 3), and signing. | 181 |
+| [stamp/stamp.ts](../poc-sdks/typescript/core/src/stamp/stamp.ts) | A stamp's schema (check 1), the bytes its signature covers, the check of one stamp's signature `verifyStamp` and the link `prevOf` (check 3), and signing. | 193 |
 | [stamp/names.ts](../poc-sdks/typescript/core/src/stamp/names.ts) | The signer's refusal to stamp a name no route can hold. | 25 |
 | [crypto/crypto.ts](../poc-sdks/typescript/core/src/crypto/crypto.ts) | Key texts and the suite dispatch, the one place signed bytes are built, and `sign` and `verify` by a key's suite (check 3). | 174 |
 | [crypto/ed25519-strict.ts](../poc-sdks/typescript/core/src/crypto/ed25519-strict.ts) | The `ed25519` suite's rule over a message as given: rules 1 to 4 on the bytes, then the library's equation. | 84 |
@@ -74,7 +74,7 @@ an add-on uses, its row says so.
 | [policy/validity.ts](../poc-sdks/typescript/core/src/policy/validity.ts) | A valid `notAfter`, and `policyNotAfter` from several keyrings and roots (check 0). | 34 |
 | [policy/policy.ts](../poc-sdks/typescript/core/src/policy/policy.ts) | How the owner builds a tree: random slots, a fresh `rootId`, and each service's proof bundle. | 110 |
 | [verify/reason.ts](../poc-sdks/typescript/core/src/verify/reason.ts) | The codes as types; only the live order's belong to this sitting. | 137 |
-| **Total** | | 3,896 |
+| **Total** | | 3,908 |
 
 ## Influence and the owner-aware rule
 
@@ -143,10 +143,10 @@ handshake's MCP form is in the sessions sitting's spec row.
 | [mcp/src/verify-call.ts](../poc-sdks/typescript/mcp/src/verify-call.ts) | `verifyCall`: the server's check of a call, with the receiver and nonce key it derives itself; `verifyRecordedCall` belongs to offline verification. | 145 |
 | [mcp/src/response.ts](../poc-sdks/typescript/mcp/src/response.ts) | `verifyMcpResponse`: a result's attestation handed to the core's response check. | 64 |
 | [mcp/src/verdict.ts](../poc-sdks/typescript/mcp/src/verdict.ts) | A server's verdict on a call, read as server data. | 26 |
-| [mcp/src/client.ts](../poc-sdks/typescript/mcp/src/client.ts) | Opening a session and replacing one, stamping a call, and reading a result and what it adds to influence. | 401 |
+| [mcp/src/client.ts](../poc-sdks/typescript/mcp/src/client.ts) | Opening a session and replacing one, stamping a call, and reading a result and what it adds to influence. | 402 |
 | [mcp/src/server.ts](../poc-sdks/typescript/mcp/src/server.ts) | The server's checks of its own policy, the handshake, `McpServerSession.checkCall` and its response stamps, and `handleToolCall`. | 522 |
 | [policy/own-material.ts](../poc-sdks/typescript/core/src/policy/own-material.ts) | `checkOwnMaterial`, the server's checks of its own keyring and root, signature then window, before it serves; and the warnings when one nears expiry. | 87 |
-| **Total** | | 1,399 |
+| **Total** | | 1,400 |
 
 ## Response attestation
 

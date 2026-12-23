@@ -236,6 +236,7 @@ export type ToolCallStamp = {
  * The blocks travel also when both are empty, so this SDK sends one form. Throws if a stamp cannot be signed or a
  * token written, if `svc` or the receiver (`mcp:<server>.<tool>`) is not a route node, if `originBlock` is not the
  * block the origin's `ext` commits to, or if `block.requires` lacks a name the session `requires`.
+ * `proof` is never absent: a call on a route the client holds no proof for is refused locally and never stamped.
  */
 export function stampToolCall(call: { name: string; args: unknown; callId: string }, s: ToolCallStamp): Record<string, string> {
   const rcv = mcpReceiver(s.serverId, call.name);

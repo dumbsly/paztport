@@ -8,6 +8,7 @@ const JSON_WHITESPACE = new Set([" ", "\t", "\n", "\r"]);
 /**
  * The text of a key file without its surrounding space, tab, line feed and carriage return, the whitespace of
  * RFC 8259. Any other character, a byte order mark or a no-break space included, stays in the text.
+ * Internal: it checks nothing, so index.ts exports only keyTextOf, the reader of a key file.
  */
 export function keyFileText(text: string): string {
   let from = 0;

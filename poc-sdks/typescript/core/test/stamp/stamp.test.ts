@@ -9,7 +9,8 @@ import { generateKeyPair, utf8 } from "../../src/crypto/crypto.ts";
 import { verifyStrict } from "../../src/crypto/ed25519-strict.ts";
 import { canonicalize, writeToken } from "../../src/encoding/jcs.ts";
 import { MalformedJson } from "../../src/encoding/json-rules.ts";
-import { prevOf, readChain, signStamp, signingBytes } from "../../src/stamp/stamp.ts";
+import { prevOf, readChain, signStamp, signingBytes, verifyStamp } from "../../src/stamp/stamp.ts";
+import { rawSign } from "../helpers/raw-sign.ts";
 
 const { privateKey: key, publicKey } = generateKeyPair();
 const F = { svc: "pi", inst: "pi-1", rid: "rid-1", ts: 1767225600000, sess: "sess-1", rcv: "mcp:github.create_pull_request", bind: "bind-1", ext: "ext-1", proof: "proof-1", prev: "prev-1" };
@@ -170,5 +171,87 @@ describe("signStamp without a field", () => {
     const { proof: _proof, ...version4 } = F;
     expect(() => signStamp(version4 as typeof F, key)).toThrow(new Error("stamp field proof must be a string"));
     expect(() => signStamp({ ...F, prev: 7 } as unknown as typeof F, key)).toThrow(new Error("stamp field prev must be a string"));
+  });
+});
+
+// One signature under one key (wire.md, Fields and signed bytes): what check 3 asks of each stamp, and no more.
+describe("verifyStamp", () => {
+  const other = generateKeyPair();
+  const bare = publicKey.slice("ed25519.".length);
+
+  it("is true for a stamp under the key that signed it, whatever else a chain would refuse", () => {
+    expect(verifyStamp(stamp, publicKey)).toBe(true);
+    expect(verifyStamp(signStamp({ ...F, rid: "a|b", ts: 0, sess: "", proof: "", prev: "" }, key), publicKey)).toBe(true);
+    // a `prev` that links to nothing and a receiver no route holds are a chain's to refuse, not this check's
+    expect(verifyStamp(signStamp({ ...F, prev: "no-such-link", rcv: "nowhere" }, key), publicKey)).toBe(true);
+  });
+
+  it("is false under another key", () => {
+    expect(verifyStamp(stamp, other.publicKey)).toBe(false);
+    expect(verifyStamp(signStamp(F, other.privateKey), publicKey)).toBe(false);
+  });
+
+  it("is false once any signed member has changed", () => {
+    for (const f of ["svc", "inst", "rid", "sess", "rcv", "bind", "ext", "proof", "prev"] as const) {
+      expect(verifyStamp({ ...stamp, [f]: `${stamp[f]}x` }, publicKey), f).toBe(false);
+      expect(verifyStamp({ ...stamp, [f]: "" }, publicKey), f).toBe(false);
+    }
+    expect(verifyStamp({ ...stamp, ts: stamp.ts + 1 }, publicKey)).toBe(false);
+    expect(verifyStamp({ ...stamp, sig: signStamp({ ...F, ts: F.ts + 1 }, key).sig }, publicKey)).toBe(false);
+  });
+
+  it("is false for the key's bytes under another suite's name, and for a key that is not one", () => {
+    expect(verifyStamp(stamp, `mldsa44.${bare}`)).toBe(false);
+    expect(verifyStamp(stamp, `ed25519-x.${bare}`)).toBe(false);
+    for (const k of [bare, "", "ed25519.", `Ed25519.${bare}`, `ed25519.${bare}=`, `ed25519.${bare.slice(0, -4)}`, "ed25519.AAAA", key, null, undefined, 7, {}]) {
+      expect(verifyStamp(stamp, k as string), String(k).slice(0, 12)).toBe(false);
+    }
+  });
+
+  it("is false for a signature over the bytes without the suite line, or under another suite's or domain's", () => {
+    const body = canonicalize({ v: 5, ...F });
+    const signedOver = (text: string) => ({ ...stamp, sig: encode(rawSign(key, utf8(text))) });
+    expect(verifyStamp(signedOver(`paztport-stamp\ned25519\n${body}`), publicKey)).toBe(true);
+    expect(verifyStamp(signedOver(`paztport-stamp\n${body}`), publicKey)).toBe(false);
+    expect(verifyStamp(signedOver(`paztport-stamp\nmldsa44\n${body}`), publicKey)).toBe(false);
+    expect(verifyStamp(signedOver(`paztport-root\ned25519\n${body}`), publicKey)).toBe(false);
+    expect(verifyStamp(signedOver(body), publicKey)).toBe(false);
+  });
+
+  it("is false for a sig that is not canonical base64url, or not a signature's length", () => {
+    for (const sig of [`${stamp.sig}=`, `${stamp.sig}\n`, ` ${stamp.sig}`, stamp.sig.replace(/.$/, "*"), stamp.sig.slice(0, -1), stamp.sig.slice(0, -4), `${stamp.sig}AAAA`, ""]) {
+      expect(verifyStamp({ ...stamp, sig }, publicKey), sig).toBe(false);
+    }
+  });
+
+  it("is false, and does not throw, for what is not a stamp", () => {
+    for (const value of [undefined, null, 0, 1, true, "", "stamp", writeToken([stamp]), [], [stamp], () => stamp, Symbol("s"), 5n]) {
+      expect(verifyStamp(value, publicKey), String(value).slice(0, 12)).toBe(false);
+    }
+    for (const m of ["v", "svc", "inst", "rid", "ts", "sess", "rcv", "bind", "ext", "proof", "prev", "sig"] as const) {
+      const { [m]: _gone, ...without } = stamp;
+      expect(verifyStamp(without, publicKey), `without ${m}`).toBe(false);
+      for (const wrong of [null, undefined, 7, true, {}, ["x"]]) {
+        if (m === "ts" && wrong === 7) continue;
+        expect(verifyStamp({ ...stamp, [m]: wrong }, publicKey), `${m} ${JSON.stringify(wrong)}`).toBe(false);
+      }
+    }
+    expect(verifyStamp({ ...stamp, sig: decode(stamp.sig) }, publicKey)).toBe(false);
+    expect(verifyStamp({ ...stamp, inst: "\uD800" }, publicKey)).toBe(false);
+    expect(verifyStamp({ ...stamp, more: "" }, publicKey)).toBe(false);
+    // a member the prototype holds is not the object's own
+    const { proof, ...noProof } = stamp;
+    expect(verifyStamp(Object.assign(Object.create({ proof }), noProof), publicKey)).toBe(false);
+  });
+
+  it("is false for a stamp signed as another version, or with a ts no stamp holds", () => {
+    const as = (members: Record<string, unknown>) => {
+      const all = { v: 5, ...F, ...members };
+      return { ...all, sig: encode(rawSign(key, utf8(`paztport-stamp\ned25519\n${canonicalize(all)}`))) };
+    };
+    expect(verifyStamp(as({}), publicKey)).toBe(true);
+    for (const members of [{ v: 4 }, { v: 6 }, { v: "5" }, { ts: -1 }, { ts: 1.5 }, { ts: "1767225600000" }, { ts: 2 ** 53 }]) {
+      expect(verifyStamp(as(members), publicKey), JSON.stringify(members)).toBe(false);
+    }
   });
 });

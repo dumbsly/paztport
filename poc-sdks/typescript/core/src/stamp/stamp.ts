@@ -89,12 +89,26 @@ export function signingBytes(s: Omit<Stamp, "sig">, suite: string): Uint8Array {
   return signedBytes(STAMP_DOMAIN, suite, stampBody(s));
 }
 
+const MEMBERS = ["v", "svc", "inst", "rid", "ts", "sess", "rcv", "bind", "ext", "proof", "prev", "sig"];
+
 /**
- * Whether the stamp's signature verifies under `publicKey`, by that key's suite. False (never throws) for a key that
- * cannot be used, and for a stamp whose fields no signer signs. Internal: index.ts does not export it.
+ * Whether `stamp`'s `sig` is the signature of its signed bytes (`signingBytes`) under `publicKey`, a key text, by
+ * that key's suite. False (never throws) for anything else: a value that is not an object of exactly a stamp's
+ * twelve members, each of its type and `v` the STAMP_VERSION; a `sig` that is not canonical base64url; a key text
+ * that is malformed, in a suite this SDK does not implement, or not a public key of its suite.
+ *
+ * It checks one signature and nothing more: not that `publicKey` is the key a signed keyring gives `svc`, nor the
+ * chain's links, receivers, times, binding, blocks, proof or route. It is not a verification of a request, which is
+ * `verifyChain`'s; it is for the holder of a stamp and the key that should have signed it, as a client that mints an
+ * origin is. The chain verifiers' check 3 calls it for each stamp.
  */
-export function stampVerifies(s: Stamp, publicKey: string): boolean {
+export function verifyStamp(stamp: unknown, publicKey: string): boolean {
   try {
+    if (typeof stamp !== "object" || stamp === null || Array.isArray(stamp)) return false;
+    const s = stamp as Stamp;
+    const names = Object.keys(s);
+    if (names.length !== MEMBERS.length || !MEMBERS.every((m) => Object.hasOwn(s, m))) return false;
+    if (s.v !== STAMP_VERSION || !Number.isSafeInteger(s.ts) || s.ts < 0 || typeof s.sig !== "string") return false;
     return verify(publicKey, STAMP_DOMAIN, stampBody(s), decode(s.sig));
   } catch {
     return false;
@@ -126,8 +140,6 @@ export function signStamp(fields: Omit<Stamp, "sig" | "v">, privateKey: string):
   };
   return { ...base, sig: encode(sign(privateKey, STAMP_DOMAIN, stampBody(base))) };
 }
-
-const MEMBERS = ["v", "svc", "inst", "rid", "ts", "sess", "rcv", "bind", "ext", "proof", "prev", "sig"];
 
 /** One stamp by the stamp's schema; throws naming the member it refuses. */
 function stampOf(item: JsonValue): Stamp {

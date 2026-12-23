@@ -12,7 +12,7 @@ import type { ReasonCode, VerifyResult } from "../verify/reason.ts";
 import type { ChainVerification, PinnedKeyring, PinnedRoot } from "../verify/verify-chain.ts";
 import { addressedTo, routeOf } from "../policy/routes.ts";
 import { blocksOf, commitBlock, EMPTY_BLOCK, itemsUnder, type Block } from "../stamp/block.ts";
-import { chainOf, prevOf, stampVerifies, type Stamp } from "../stamp/stamp.ts";
+import { chainOf, prevOf, verifyStamp, type Stamp } from "../stamp/stamp.ts";
 
 /**
  * A refusal that names no one. Only OK and a call's unproven route name a suspect (`checkRoute`): by then every check
@@ -117,7 +117,7 @@ export function checkStamps(
   // 3. Signatures and links.
   for (let i = 0; i < stamps.length; i++) {
     const s = stamps[i]!;
-    const signed = keysFor(cfg.keyrings, s.svc).some((key) => stampVerifies(s, key));
+    const signed = keysFor(cfg.keyrings, s.svc).some((key) => verifyStamp(s, key));
     if (!signed || (signers !== undefined && (s.svc !== signers.svcs[i] || s.inst !== signers.inst))) {
       return "BAD_SIGNATURE";
     }
