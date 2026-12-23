@@ -16,7 +16,7 @@ import { EventLog } from "../src/events.ts";
 import { EVIDENCE_VERSION, EvidenceLog, type EvidenceRecord } from "../src/evidence.ts";
 import paztport from "../src/index.ts";
 import { InfluenceStore } from "../src/influence.ts";
-import { loadClientMaterial, type ClientMaterial } from "../src/keys.ts";
+import { loadClientMaterial, readPin, type ClientMaterial } from "../src/keys.ts";
 import { ORIGIN_BLOCK, RunState } from "../src/runs.ts";
 import { CANARY, DOCS, githubArgs, records, setupDemo, STUB } from "./helpers/demo.ts";
 
@@ -219,6 +219,44 @@ describe("evidence file", { timeout: 30_000 }, () => {
     expect(sessions[1]!.status).toBe("unsafe");
     expect(sessions[1]!.reason).toBe("PIN_MISMATCH");
     expect(ofType(rs, "call")).toEqual([]);
+  });
+
+  it("aPrivateKeyInThePinFileNeverReachesTheEvidenceFile", async () => {
+    // a session record holds the pin's text, so a pin file that holds anything but a usable public key is refused
+    // before a handshake: the connection fails to start, with no session record and the key in neither log
+    const privateKey = generateKeyPair().privateKey;
+    const pin = join(tmp, `private-as-pin-${n++}.pub`);
+    writeFileSync(pin, privateKey + "\n");
+    const c = ctx();
+    let message = "";
+    await github(c, "enforce", { pin }).catch((e: Error) => { message = e.message; });
+    expect(message).toBe(`MCP server "github" failed to start: pin file ${pin} is not a public key this client can use: regenerate the demo keys with npm run setup-demo -- --force`);
+    const secret = privateKey.slice("ed25519.".length);
+    expect(message).not.toContain(secret);
+    expect(readFileSync(c.evidencePath, "utf8")).toBe("");
+    const eventsText = readFileSync(c.eventsPath, "utf8");
+    expect(eventsText).not.toContain(secret);
+    expect(records(c.eventsPath)).toEqual([expect.objectContaining({ type: "error", server: "github", code: "CONNECT_FAILED" })]);
+  });
+
+  it("aPinFileReplacedAfterStartUpIsReadAgainAtTheHandshake", async () => {
+    // the start-up check and the handshake use one reader, and the handshake reads the file itself: a pin that was
+    // sound when the extension started and holds a version 4 key, or nothing a key can be, by the time the server
+    // connects fails the connection, where it used to leave a quiet unsafe session (PIN_MISSING)
+    const pin = join(tmp, `replaced-pin-${n++}.pub`);
+    const good = readFileSync(join(demo, "client/server-policy.pub"), "utf8");
+    writeFileSync(pin, good);
+    expect(readPin(pin)).toBe(good.trim()); // as prepare() reads it at session start
+    writeFileSync(pin, good.trim().slice("ed25519.".length) + "\n");
+    const c = ctx();
+    await expect(github(c, "enforce", { pin })).rejects.toThrow(
+      `MCP server "github" failed to start: pin file ${pin} is not a key text (<suite>.<base64url>): a key that names no signature suite was written for an earlier wire version, so make new keys: regenerate the demo keys with npm run setup-demo -- --force`,
+    );
+    expect(ofType(evidence(c), "session")).toEqual([]);
+    // the file put back, the same spec connects attested
+    writeFileSync(pin, good);
+    const again = ctx();
+    expect((await github(again, "enforce", { pin })).status()).toBe("attested");
   });
 
   it("noRootSessionRecordsNullRoot", async () => {

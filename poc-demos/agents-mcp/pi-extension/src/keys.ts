@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   decode,
   describeNotAfter,
+  isUsablePublicKey,
   keyPairMatches,
   keyTextOf,
   privateKeyProblem,
@@ -104,43 +105,38 @@ function readAs<T>(dir: string, name: string, read: (bytes: Uint8Array) => T): T
 }
 
 /**
- * The key text a pin file holds (the server policy public key), without its surrounding JSON whitespace. Throws for
- * a file that cannot be read or holds no key text, as an empty one does and one written for an earlier wire version.
+ * The pin a pin file holds, the server policy public key as key text without its surrounding JSON whitespace, or null
+ * when the file is missing or holds nothing: no attested session opens without a pin (PIN_MISSING), and that is not an
+ * error. Throws, naming the file and the fix and never quoting what it holds, when the file holds text that is no key
+ * text, as a pin an earlier wire version wrote does, or a key text that is not a public key this SDK can use: a suite
+ * it does not implement, bytes that are no key, a private key put there by mistake. Nothing verifies under such a
+ * pin, so it is refused where it is read, at start-up and again at each handshake, never left to an unsafe session;
+ * and its text, which the session's evidence record would hold, goes nowhere.
  */
-export function readPin(path: string): string {
+export function readPin(path: string): string | null {
   let text: string;
   try {
     text = readFileSync(path, "utf8");
   } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      return null;
+    }
     throw new Error(`cannot read pin file ${path}: ${(e as Error).message}`);
   }
-  try {
-    return keyTextOf(text);
-  } catch (e) {
-    throw new Error(`pin file ${path} is ${(e as Error).message}`);
-  }
-}
-
-/**
- * Throws when the pin file at `path` holds text that is not a key text, naming the file and the fix: a pin an earlier
- * wire version wrote is a start-up error, not an unsafe session. A file that is missing or holds nothing is left to
- * the handshake, which opens no attested session without a pin (PIN_MISSING).
- */
-export function checkPinFile(path: string): void {
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch {
-    return;
-  }
   if (/^[ \t\n\r]*$/.test(text)) {
-    return;
+    return null;
   }
+  let key: string;
   try {
-    keyTextOf(text);
+    key = keyTextOf(text);
   } catch (e) {
     throw new Error(`pin file ${path} is ${(e as Error).message}: ${REGENERATE}`);
   }
+  if (!isUsablePublicKey(key)) {
+    throw new Error(`pin file ${path} is not a public key this client can use: ${REGENERATE}`);
+  }
+  return key;
 }
 
 /**

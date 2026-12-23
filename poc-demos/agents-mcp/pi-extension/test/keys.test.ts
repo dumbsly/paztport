@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { canonicalize, encode, generateKeyPair, sign, signKeyring, signRoot, utf8, verifyKeyring, verifyProof, decode, WARN_WITHIN_MS } from "@paztport/core";
-import { checkPinFile, loadClientMaterial, readPin } from "../src/keys.ts";
+import { loadClientMaterial, readPin } from "../src/keys.ts";
 
 const SETUP = join(import.meta.dirname, "../../scripts/setup-demo.ts");
 const REGENERATE = "regenerate the demo keys with npm run setup-demo -- --force";
@@ -294,7 +294,14 @@ describe("loadClientMaterial", () => {
     const ring = json(join(dir, "keyring.json"));
     ring.services.pi = version4(ring.services.pi);
     writeFileSync(join(dir, "keyring.json"), JSON.stringify(ring));
-    expect(() => loadClientMaterial(dir)).toThrow(new RegExp(`^malformed keyring\\.json in ${dir}: .*: ${REGENERATE}$`));
+    let message = "";
+    try {
+      loadClientMaterial(dir);
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    // the SDK's keyring reader's own refusal, whole
+    expect(message).toBe(`malformed keyring.json in ${dir}: member services holds a value that is not a key text: ${REGENERATE}`);
   });
 
   it("tamperedRootRejected", () => {
@@ -329,70 +336,67 @@ describe("loadClientMaterial", () => {
 });
 
 describe("readPin", () => {
+  /** What readPin throws for the file at `p`, or "" when it does not throw. */
+  const refusal = (p: string): string => {
+    try {
+      readPin(p);
+      return "";
+    } catch (e) {
+      return (e as Error).message;
+    }
+  };
   it("pinRead", () => {
     const pin = readPin(join(client, "server-policy.pub"));
     expect(pin).toBe(json(join(tmp, "demo/server/keyring.json")).policy);
     const p = join(tmp, "pin.pub");
     writeFileSync(p, `  ${pin}\n\n`);
     expect(readPin(p)).toBe(pin);
-    // a key text in a suite this SDK does not implement is a pin still: nothing verifies under it
-    writeFileSync(p, "mldsa44.AAAA\n");
-    expect(readPin(p)).toBe("mldsa44.AAAA");
   });
   it("trims exactly the space, tab, line feed and carriage return", () => {
-    const pin = readPin(join(client, "server-policy.pub"));
+    const pin = readPin(join(client, "server-policy.pub"))!;
     const p = join(tmp, "pin-ws.pub");
     writeFileSync(p, ` \t\r\n${pin}\n\r\t `);
     expect(readPin(p)).toBe(pin);
     // any other character stays in the text, which is then no key text
     for (const c of ["\u00a0", "\u000b", "\u000c", "\u0085", "\ufeff", "\u3000"]) {
       writeFileSync(p, `${c}${pin}${c}`);
-      expect(() => readPin(p), c.codePointAt(0)!.toString(16)).toThrow(`pin file ${p} is ${NOT_KEY_TEXT}`);
+      expect(refusal(p), c.codePointAt(0)!.toString(16)).toBe(`pin file ${p} is ${NOT_KEY_TEXT}: ${REGENERATE}`);
     }
   });
-  it("aPinThatHoldsNoKeyTextIsRefusedWithoutQuotingIt", () => {
-    const pin = readPin(join(client, "server-policy.pub"));
-    const p = join(tmp, "pin-old.pub");
-    // empty, not a key at all, and the pin as protocol version 4 wrote it: the base64url alone, naming no suite
-    for (const text of ["", "\n", "abc", version4(pin)]) {
-      writeFileSync(p, text + "\n");
-      let message = "";
-      try {
-        readPin(p);
-      } catch (e) {
-        message = (e as Error).message;
-      }
-      expect(message, JSON.stringify(text)).toBe(`pin file ${p} is ${NOT_KEY_TEXT}`);
-      if (text.length > 3) expect(message).not.toContain(text);
-    }
-    expect(() => readPin(join(tmp, "no-such-pin.pub"))).toThrow(/^cannot read pin file /);
-  });
-});
-
-describe("checkPinFile", () => {
-  it("aPinFromAnEarlierWireVersionStopsTheStartNamingTheFileAndTheFix", () => {
-    const pin = readPin(join(client, "server-policy.pub"));
-    const p = join(tmp, "pin-start.pub");
-    for (const text of [version4(pin), "abc", `\u00a0${pin}`]) {
-      writeFileSync(p, text + "\n");
-      expect(() => checkPinFile(p), JSON.stringify(text.slice(0, 6))).toThrow(`pin file ${p} is ${NOT_KEY_TEXT}: ${REGENERATE}`);
-    }
-  });
-  it("aMissingOrEmptyPinIsLeftToTheHandshake", () => {
+  it("aMissingOrEmptyPinIsNoPinAndNoError", () => {
     // no attested session opens without a pin (PIN_MISSING); that is not a start-up error
     const p = join(tmp, "pin-empty.pub");
-    for (const text of ["", " \t\r\n"]) {
+    for (const text of ["", "\n", " \t\r\n"]) {
       writeFileSync(p, text);
-      expect(() => checkPinFile(p)).not.toThrow();
+      expect(readPin(p), JSON.stringify(text)).toBeNull();
     }
-    expect(() => checkPinFile(join(tmp, "no-such-pin.pub"))).not.toThrow();
+    expect(readPin(join(tmp, "no-such-pin.pub"))).toBeNull();
+    expect(readPin(join(tmp, "no-such-dir", "pin.pub"))).toBeNull();
+    // a pin path that cannot be read for another reason is not a missing pin
+    expect(refusal(tmp)).toMatch(/^cannot read pin file /);
   });
-  it("aPinThatReadsIsNotJudgedHere", () => {
-    // a key text, usable or not: the handshake's reply does not verify under one the SDK cannot use
-    const p = join(tmp, "pin-ok.pub");
-    for (const text of [readPin(join(client, "server-policy.pub")), "mldsa44.AAAA"]) {
+  it("aPinThatHoldsNoKeyTextIsRefusedNamingTheFileAndTheFixWithoutQuotingIt", () => {
+    const pin = readPin(join(client, "server-policy.pub"))!;
+    const p = join(tmp, "pin-old.pub");
+    // not a key at all, and the pin as protocol version 4 wrote it: the base64url alone, naming no suite
+    for (const text of ["abc", version4(pin)]) {
       writeFileSync(p, text + "\n");
-      expect(() => checkPinFile(p)).not.toThrow();
+      const message = refusal(p);
+      expect(message, JSON.stringify(text.slice(0, 6))).toBe(`pin file ${p} is ${NOT_KEY_TEXT}: ${REGENERATE}`);
+      if (text.length > 3) expect(message).not.toContain(text);
+    }
+  });
+  it("aPinTheSdkCannotUseIsRefusedNamingTheFileAndTheFixWithoutQuotingIt", () => {
+    // each is a key text, so the file reads; none is a public key of a suite this SDK implements, so nothing would
+    // verify under it. A private key put in the pin file by mistake is one of them.
+    const pin = readPin(join(client, "server-policy.pub"))!;
+    const p = join(tmp, "pin-unusable.pub");
+    const privateKey = generateKeyPair().privateKey;
+    for (const text of ["mldsa44.AAAA", `mldsa44.${version4(pin)}`, "ed25519.AAAA", privateKey, readFileSync(join(client, "pi.key"), "utf8").trim()]) {
+      writeFileSync(p, text + "\n");
+      const message = refusal(p);
+      expect(message, text.slice(0, 12)).toBe(`pin file ${p} is not a public key this client can use: ${REGENERATE}`);
+      expect(message).not.toContain(text.slice(text.indexOf(".") + 1));
     }
   });
 });

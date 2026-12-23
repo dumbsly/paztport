@@ -487,6 +487,29 @@ describe("ServerConnection", { timeout: 30_000 }, () => {
     for (const e of responses) expect(e.classes).toEqual({ "third-party": 0, private: 0, public: 0, "local-untrusted": 0 });
   });
 
+  it("aHandshakeTheMockServerOpensNoSessionForSendsTheClientToItsReplacement", async () => {
+    // end to end over stdio: a client root whose sig is not canonical base64url reads at the server and opens no
+    // session, which the mock server answers with its error -32000; the client takes that as a failed handshake and
+    // sends the replacement request, without a client root, which the server opens unsafe
+    const c = ctx("enforce", { ...material, signedRoot: { ...material.signedRoot, sig: "A" } });
+    const evidencePath = join(tmp, `evidence-${n++}.jsonl`);
+    const { conn, log } = await github(c, "enforce", {}, { evidence: new EvidenceLog(evidencePath) });
+    expect(conn.status()).toBe("unsafe");
+    expect(events(c)).toContainEqual(expect.objectContaining({ type: "session", server: "github", status: "unsafe", reason: "HANDSHAKE_ERROR" }));
+    const sessions = records(evidencePath).filter((r) => r.type === "session");
+    // the first exchange got an error, so it holds no reply; the replacement names no client root and was answered
+    expect(sessions.map((x) => [x.status, x.reason, x.reply === null])).toEqual([["unsafe", "HANDSHAKE_ERROR", true], ["unsafe", "HANDSHAKE_ERROR", false]]);
+    expect(sessions.map((x) => readSessionRequest(x.request as string).clientRoot === null)).toEqual([false, true]);
+    expect(readSessionReply(sessions[1]!.reply as string).status).toBe("unsafe");
+    // the server kept working: a read runs in the unsafe session, a write is refused in it
+    const read = await call(conn, "list_issues", { owner: "acme", repo: "website" });
+    expect(read.isError).toBe(false);
+    expect(read.details.sessionReason).toBe("HANDSHAKE_ERROR");
+    const write = await call(conn, "create_branch", { owner: "acme", repo: "website", branch: "x" });
+    expect(write.details.verdict).toBe("UNSAFE_SESSION");
+    expect(records(log).map((r) => r.verdict)).toEqual(["ALLOWED", "UNSAFE_SESSION"]);
+  });
+
   it("missingPinIsUnsafeWithoutHandshake", async () => {
     const c = ctx();
     const { conn, log } = await github(c, "enforce", { pin: join(tmp, "no-such.pub") });

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { bindPrompt, commitBlock, decode, generateKeyPair, signStamp } from "@paztport/core";
+import { bindPrompt, commitBlock, decode, generateKeyPair, NO_EXTENSIONS, NonceCache, NONCE_TTL_MS, signStamp, verifyChain, writeBlocks, writeToken } from "@paztport/core";
 import { ORIGIN_BLOCK, RunState } from "../src/runs.ts";
 
 const key = generateKeyPair();
@@ -84,6 +84,27 @@ describe("RunState", () => {
     expect(rest).toEqual({ v: 5, ...fields });
     // the signature is the SDK's over those fields: Ed25519 is deterministic, so signing them again gives the same stamp
     expect(o).toEqual(signStamp(fields, key.privateKey));
+    // and it verifies under the public key, by the SDK's chain verifier over the origin alone. The route session/pi
+    // has no proof here, so a chain whose signature holds ends at check 12 (PATH_NOT_ALLOWED), and one judged under
+    // another key, or with a field changed after signing, stops at the signature.
+    const judged = (stamp: typeof o, publicKey: string) =>
+      verifyChain(
+        { chain: writeToken([stamp]), expectedBind: bindPrompt("the prompt"), blocks: writeBlocks([ORIGIN_BLOCK]), proof: null, receiver: "pi", receiverInRoute: true },
+        {
+          keyrings: [{ keys: { session: publicKey }, notAfter: 10_000 }],
+          roots: [{ root: new Uint8Array(32), rootId: "v1", notAfter: 10_000 }],
+          allowedOrigins: ["session"],
+          sess: "S9",
+          nonces: new NonceCache(NONCE_TTL_MS),
+          nonceKey: "k",
+          now: 4242,
+          policyNotAfter: 10_000,
+          extensions: NO_EXTENSIONS,
+        },
+      ).reason;
+    expect(judged(o, key.publicKey)).toBe("PATH_NOT_ALLOWED");
+    expect(judged(o, generateKeyPair().publicKey)).toBe("BAD_SIGNATURE");
+    expect(judged({ ...o, inst: "other-inst" }, key.publicKey)).toBe("BAD_SIGNATURE");
   });
 
   it("theOriginCommitsToTheBlockThatNamesInfluenceWithNothing", () => {

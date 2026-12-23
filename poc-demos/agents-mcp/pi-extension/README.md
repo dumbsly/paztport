@@ -66,8 +66,11 @@ then classify the run from the outcome log as the
   key from `keyring.json`. A `keyring.json` with no `sig` is refused with a message naming
   `npm run setup-demo -- --force`. So is a private key file that holds no key text
   (`<suite>.<base64url>`), as one made before keys named their suite does, or that holds a key the SDK cannot sign
-  with, and a pin file that holds text which is no key text: each stops the extension at startup with a message
-  naming the file. An empty or missing pin file does not: it leaves that server's session unsafe. The keyring and the root (from `clientPolicyDir`: the client root,
+  with, and a pin file that holds text which is no key text or is not a public key the SDK can use (a suite it does
+  not implement, bytes that are no key, a private key): each stops the extension at startup with a message naming
+  the file and quoting none of it. The pin is read again at each handshake, and a file that has come to hold such
+  text by then fails that server's connection. An empty or missing pin file does neither: it leaves that server's
+  session unsafe. The keyring and the root (from `clientPolicyDir`: the client root,
   or the local-tools root that also binds the folder rules) must each have a `notAfter` its
   signature covers, and not be past it. One without a `notAfter`, or expired, stops the extension
   at startup with a message naming the file (and, when expired, its `notAfter`) and the same fix. One with 42

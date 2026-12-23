@@ -19,7 +19,7 @@ import { ServerConnection, type CallOutcome } from "./connection.ts";
 import { EventLog } from "./events.ts";
 import { clientRecord, EVIDENCE_VERSION, EvidenceLog } from "./evidence.ts";
 import { contentHash, InfluenceStore } from "./influence.ts";
-import { checkPinFile, loadClientMaterial, type ClientMaterial } from "./keys.ts";
+import { loadClientMaterial, readPin, type ClientMaterial } from "./keys.ts";
 import { LocalGate } from "./local/gate.ts";
 import { canonical } from "./local/paths.ts";
 import { createGatedBash } from "./local/shell.ts";
@@ -385,9 +385,10 @@ export default function paztport(pi: ExtensionAPI): void {
       const warn = (message: string) => (ctx.hasUI ? ctx.ui.notify(message, "warning") : console.error(message));
       const material = loadClientMaterial(config.clientDir, config.clientPolicyDir, Date.now(), warn);
       for (const spec of config.servers) {
-        // a pin that holds text which is no key text, as one from an earlier wire version does, stops the start
+        // A pin that holds text which is no usable public key stops the start; a missing or empty one does not. The
+        // code stays CLIENT_MATERIAL: a pin is a file in the client's folder, like its keys, though it names a server.
         if (spec.attested && spec.pin !== undefined) {
-          checkPinFile(spec.pin);
+          readPin(spec.pin);
         }
       }
       return { config, events, evidence: evidenceLog, material };

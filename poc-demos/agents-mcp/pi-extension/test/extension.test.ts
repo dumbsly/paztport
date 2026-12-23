@@ -259,6 +259,28 @@ describe("paztport pi extension", { timeout: 30_000 }, () => {
     expect(records(pinned.eventsPath)).toEqual([expect.objectContaining({ type: "refused_start", code: "CLIENT_MATERIAL" })]);
   });
 
+  it("refusesAPinThatIsNoUsablePublicKey", async () => {
+    // a key text nothing verifies under: a suite the SDK does not implement, and a private key put in the pin file
+    const fix = "npm run setup-demo -- --force";
+    for (const text of ["mldsa44.AAAA", readFileSync(join(demo, "client/pi.key"), "utf8").trim()]) {
+      const pin = join(tmp, `unusable-pin-${n++}.pub`);
+      writeFileSync(pin, text + "\n");
+      const s = setup([{ ...github(), pin }]);
+      let message = "";
+      await s.pi.emit("session_start", { reason: "startup" }).catch((e: Error) => { message = e.message; });
+      expect(message).toBe(`Paztport refused to start: pin file ${pin} is not a public key this client can use: regenerate the demo keys with ${fix}`);
+      expect(message).not.toContain(text.slice(text.indexOf(".") + 1));
+      expect(s.pi.registrations).toEqual([]);
+      expect(records(s.eventsPath)).toEqual([expect.objectContaining({ type: "refused_start", code: "CLIENT_MATERIAL" })]);
+    }
+    // an empty pin file is no pin: the extension starts, and that server's session is unsafe
+    const empty = join(tmp, `empty-pin-${n++}.pub`);
+    writeFileSync(empty, "\n");
+    const ok = setup([{ ...github(), pin: empty }]);
+    await ok.pi.emit("session_start", { reason: "startup" });
+    expect(records(ok.eventsPath)).toContainEqual(expect.objectContaining({ type: "session", server: "github", status: "unsafe", reason: "PIN_MISSING" }));
+  });
+
   it("refusesWhenConfigOrPinInsideWorkspace", async () => {
     // a config the agent can edit is refused, and its eventsLog is not trusted either
     const cfg = setup([github()], { configDir: workspace });

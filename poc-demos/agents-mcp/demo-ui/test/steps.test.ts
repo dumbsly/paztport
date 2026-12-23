@@ -75,7 +75,7 @@ function attested() {
   ];
   const evidence = [
     { v: 3, type: "call", server: "github", tool: "list_issues", callId: "c1", rid: "r1" },
-    { v: 2, type: "response", server: "github", tool: "list_issues", callId: "c1", rid: "r1" },
+    { v: 3, type: "response", server: "github", tool: "list_issues", callId: "c1", rid: "r1" },
     { v: 3, type: "call", server: "github", tool: "create_branch", callId: "c3", rid: "r3" },
   ];
   return { transcript, events, outcome, evidence };

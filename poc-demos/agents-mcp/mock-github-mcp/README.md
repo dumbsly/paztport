@@ -169,7 +169,7 @@ content.
 - One session per connection: a new `paztport/session` handshake replaces the old session, and calls
   signed for the old one are refused. The set of classes the server has served starts empty again.
   A handshake whose request does not read is answered Invalid params (`-32602`), and one that reads and opens no
-  session (a nonce that is not 16 bytes, a client root whose `sig` is not base64url) with the server error
+  session (a nonce that is not 16 bytes, a client root whose `sig` is not canonical base64url) with the server error
   `-32000`; either leaves the session the connection had in place.
 - The influence rule uses the client's verified influence plus every class the server served in the
   session, so a harness that under-reports cannot loosen it. Custom `SessionRules` can leave write

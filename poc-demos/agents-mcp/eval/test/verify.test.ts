@@ -992,6 +992,36 @@ describe("verify CLI", { timeout: 30_000 }, () => {
     expect(run().stderr).toMatch(/usage/i);
   });
 
+  it("aCallWhoseStampsAreVersion4InAFormat3RecordIsChainMissing", () => {
+    // the record says format 3 and its chain is not version 5: the number alone, on either stamp or both, and the
+    // whole version 4 shape (no `proof` member, `prev` the signature before it). The response then answers no
+    // verified call.
+    const chainOf = (rs: any[], id: string, change: (chain: any[]) => void) => {
+      const meta = rs.find((x) => x.type === "call" && x.callId === id).params._meta;
+      meta["paztport/chain"] = changed(meta["paztport/chain"], change);
+    };
+    const edits: [string, (chain: any[]) => void][] = [
+      ["v 4 on the origin", (c) => { c[0].v = 4; }],
+      ["v 4 on the call's stamp", (c) => { c[1].v = 4; }],
+      ["v 4 on both", (c) => { for (const stamp of c) stamp.v = 4; }],
+      ["version 4's shape", (c) => {
+        for (const stamp of c) {
+          stamp.v = 4;
+          delete stamp.proof;
+        }
+        c[1].prev = c[0].sig;
+      }],
+      ["version 5 without proof", (c) => { delete c[1].proof; }],
+    ];
+    for (const [what, change] of edits) {
+      const r = verifyEvidence(write(genuine, (rs) => chainOf(rs, "toolu_a", change)));
+      expect(r.ok, what).toBe(false);
+      expect(r.items.every((i) => i.type !== "line"), what).toBe(true); // every record is format 3 and is judged
+      expect(results(r.items, "call"), what).toEqual(["CHAIN_MISSING", "OK", "OK", "OK"]);
+      expect(results(r.items, "response"), what).toEqual(["NO_CALL", "OK", "OK", "REFUSED"]);
+    }
+  });
+
   it("aRecordWithAV2ChainIsChainMissingAndTheOthersAreStillJudged", () => {
     const old = write(genuine, (rs) => {
       for (const x of rs.filter((r) => r.type === "call")) {
@@ -1595,19 +1625,33 @@ describe("verifyEvidence: signed local steps", { timeout: 60_000 }, () => {
     expect(localResult(origin, "l_read")).toBe("BAD_ORIGIN");
   });
 
-  it("aStepWithAStampWhoseVersionIsNotFourIsChainMissing", () => {
+  it("aStepWithAStampWhoseVersionIsNotFiveIsChainMissing", () => {
     const recs: any[] = localLines.map((l) => JSON.parse(l));
     const client = verifyClient(recs.find((x) => x.type === "client"), []);
     const run = recs.find((x) => x.type === "run");
     const runOf = (rid: string) => (rid === run.rid ? { prompt: run.prompt as string, ts: new Set<number>([run.ts]) } : undefined);
     const rec = structuredClone(localOf(recs, "l_read"));
-    for (const v of [1, 2, 3]) {
+    for (const v of [1, 2, 3, 4]) {
       for (const at of [[0], [1], [0, 1]]) {
         const odd = structuredClone(rec);
         rechain(odd, (c) => { for (const i of at) c[i].v = v; });
-        expect(verifyLocal(odd, client, runOf, new Set())).toBe("CHAIN_MISSING");
+        expect(verifyLocal(odd, client, runOf, new Set()), `v ${v} at ${at.join()}`).toBe("CHAIN_MISSING");
       }
     }
+    // the step's chain in version 4's shape, in a format 3 record: no `proof` member, `prev` the signature before it
+    const version4 = structuredClone(rec);
+    rechain(version4, (c) => {
+      for (const stamp of c) {
+        stamp.v = 4;
+        delete stamp.proof;
+      }
+      c[1].prev = c[0].sig;
+    });
+    expect(verifyLocal(version4, client, runOf, new Set())).toBe("CHAIN_MISSING");
+    // and a version 5 stamp that only lacks its `proof` member
+    const noProof = structuredClone(rec);
+    rechain(noProof, (c) => { delete c[1].proof; });
+    expect(verifyLocal(noProof, client, runOf, new Set())).toBe("CHAIN_MISSING");
     // a chain token that does not read, here for a ts no stamp holds, or that is not a token at all
     const negative = structuredClone(rec);
     rechain(negative, (c) => { c[1].ts = -1; });

@@ -226,17 +226,11 @@ export class ServerConnection {
     if (!this.spec.attested) {
       return unsafe("NOT_ATTESTED");
     }
-    // Read the pin first: without one there is nothing to verify a reply against, so no session is opened.
-    let pin: string;
-    try {
-      if (this.spec.pin === undefined) {
-        throw new Error("no pin");
-      }
-      pin = readPin(this.spec.pin);
-    } catch {
-      return unsafe("PIN_MISSING");
-    }
-    if (pin === "") {
+    // Read the pin first: without one there is nothing to verify a reply against, so no session is opened. Only a
+    // pin file that is missing or holds nothing is PIN_MISSING. One that holds text which is no usable public key
+    // throws (readPin), and the connection fails to start, whoever built it and whatever the file held at start-up.
+    const pin = this.spec.pin === undefined ? null : readPin(this.spec.pin);
+    if (pin === null) {
       return unsafe("PIN_MISSING");
     }
     const req = sessionRequest({

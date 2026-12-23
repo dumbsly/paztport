@@ -261,6 +261,9 @@ describe("the documents follow the code", () => {
     const recorded = flat(EVAL_README.slice(from, EVAL_README.indexOf("\n## ", from + 1)));
     expect(recorded).toContain("Both were made on protocol version 4, and their evidence is format 2.");
     expect(recorded).toContain("check out tag `measurements-2026-11-19` (commit 981a052a)");
+    // the install at that tag needs the SDK first, and nothing claims a verify result for the superseded folder
+    expect(recorded).toContain("the SDK first, with `npm ci` in `poc-sdks/typescript/`");
+    expect(recorded).not.toMatch(/superseded run's included/);
     expect(recorded).not.toMatch(/`npm run verify` on the results folder exits 0/);
     expect(recorded.match(/`npm run verify` at commit 981a052a, the release's tag, exits 0 on the results folder/g)).toHaveLength(2);
   });
