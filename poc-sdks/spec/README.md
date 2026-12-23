@@ -249,7 +249,9 @@ cd poc-sdks/typescript && node mcp/test/vectors-v4-export.ts --write
   another operation, a receiver naming none, an inner `rcv` naming another service's operation, an empty operation, an
   inner operation holding a `/`, a `#` or a `|`, each `BINDING_MISMATCH`, and a proof for another operation's route);
   malformed `rcv` fields; a stamp whose `v` is 3 and one with `infl` in place of `ext`; a bad signature found before a
-  bad receiver; the peer and attribution; replay; an origin not allowed, a stamp linked to another origin, a stamp with
+  bad receiver; the peer and attribution, an unproven route with no peer, with no proof at all and with a peer among
+  them; replay; a nonce cache 1 ms short of the run's lifetime and the call window together, with and without a peer,
+  and one of twice the call window, each `REPLAY`; an origin not allowed, a stamp linked to another origin, a stamp with
   another `rid` and one from another session; the pinned policy's window: at it, past it, out of range, and past it
   before a bad signature or a malformed chain; a stamp `ts` of −2^63, written exactly; several pinned keyrings and
   roots: a proof under the second root, a `rootId` pinned nowhere, a rotated key only in the second keyring, a chain

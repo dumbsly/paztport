@@ -81,7 +81,8 @@ replace github.com/dumbsly/paztport/poc-sdks/go => ../path/to/poc-sdks/go
   extension checks 9a to 9c and the peer before the nonce; `Extensions`, which says
   what a verifier acts on and allows (the zero value acts on nothing); the `HandOver`
   of verified, or unverified, items per stamp; `ServedUnverified` for a request served
-  without verifying; `NonceKey`; and the nonce cache.
+  without verifying; `NonceKey`; and the nonce cache, with `NonceTTLFor`, how long
+  it must remember a key for a verifier's call and run windows.
 - `session`: the handshake's request and reply, the reply's `extensions`, the
   server's status and the client's check of a reply (`ExtensionRequired`), the
   client's `Requirement` and `CallsAfter`, and the session id.

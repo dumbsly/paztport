@@ -46,7 +46,8 @@ public enum ReasonCode {
      */
     BINDING_MISMATCH,
     /**
-     * Check 11: the nonce key was seen before, or the nonce cache forgets keys sooner than twice the call window.
+     * Check 11: the nonce key was seen before, or the nonce cache forgets keys sooner than the run window and the
+     * call window together.
      * 403.
      */
     REPLAY,

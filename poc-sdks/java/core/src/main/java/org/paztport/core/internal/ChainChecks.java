@@ -274,15 +274,15 @@ public final class ChainChecks {
     /**
      * Check 12 and the result: the route {@link Chains#route} gives, the first service then each {@code rcv}, the
      * last left off unless {@code receiverInRoute}, proven against one of {@code roots}, the current ones, that has the
-     * proof's {@code rootId} (PATH_NOT_ALLOWED). Both outcomes name the last stamp; the caller decides whether that
-     * name is kept. On OK the result holds the hand-over, verified: for each name the settings act on, one entry per
-     * stamp of its block's items under it.
+     * proof's {@code rootId} (PATH_NOT_ALLOWED). OK names the last stamp, and a live verifier with a peer names the
+     * peer instead; an unproven route names no one, since no stamp covers the proof. On OK the result holds the
+     * hand-over, verified: for each name the settings act on, one entry per stamp of its block's items under it.
      */
     public static VerifyResult checkRoute(List<Stamp> stamps, boolean receiverInRoute, String proof,
             List<PinnedRoot> roots, List<Block> blocks, ExtensionSettings settings) {
         Stamp last = stamps.get(stamps.size() - 1);
         if (!provesPath(proof, Chains.route(stamps, receiverInRoute), roots)) {
-            return new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, last.svc(), last.inst(), null);
+            return new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, "", "", null);
         }
         return new VerifyResult(ReasonCode.OK, last.svc(), last.inst(), new HandOver(true, stamps, blocks, settings));
     }

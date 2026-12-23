@@ -15,10 +15,19 @@ export const CALL_MAX_AGE_MS = 5000;
 /** The default run lifetime: how long before now the origin's ts may be (check 7). */
 export const RUN_MAX_AGE_MS = 1_800_000;
 /**
- * The least time a nonce cache remembers a key, whatever the call window; the verifier also refuses a cache that
- * remembers keys for less than twice the window.
+ * How long a nonce cache remembers a key under the default windows: the run's lifetime and the call window together,
+ * since a key must be remembered for as long as its origin can still be presented.
  */
-export const NONCE_TTL_MS = 15_000;
+export const NONCE_TTL_MS = RUN_MAX_AGE_MS + CALL_MAX_AGE_MS;
+
+/**
+ * How long a nonce cache must remember keys for a verifier with these windows: the run's lifetime and the call window
+ * together. An origin's stamp is accepted from the call window before its ts to the run's lifetime after it, so a key
+ * forgotten sooner could be spent a second time by a last signer that stamps again under the same origin (check 11).
+ */
+export function nonceTtlFor(callMaxAgeMs: number = CALL_MAX_AGE_MS, runMaxAgeMs: number = RUN_MAX_AGE_MS): number {
+  return runMaxAgeMs + callMaxAgeMs;
+}
 
 /** The authenticated transport peer, supplied by the transport (e.g. from mTLS): its service name and its address. */
 export type Peer = { svc: string; inst: string };
@@ -156,8 +165,9 @@ function check(input: VerifyRead, cfg: VerifierConfig): ChainVerification {
     return reject("PEER_MISMATCH");
   }
 
-  // 11. Replay. A cache that forgets sooner than 2x the call window fails closed, before spending the nonce.
-  if (!(cfg.nonces.ttlMs >= 2 * callMax) || cfg.nonces.seenBefore(cfg.nonceKey, cfg.now)) {
+  // 11. Replay. A cache that forgets sooner than the run's lifetime and the call window together could forget a key
+  // while its origin is still accepted, so it fails closed, before spending the nonce.
+  if (!(cfg.nonces.ttlMs >= nonceTtlFor(callMax, runMax)) || cfg.nonces.seenBefore(cfg.nonceKey, cfg.now)) {
     return reject("REPLAY");
   }
 
@@ -189,11 +199,12 @@ function check(input: VerifyRead, cfg: VerifierConfig): ChainVerification {
  *    (EXTENSION_REQUIRED);
  * 10. with a peer, `peer.svc` is the last stamp's svc (PEER_MISMATCH), so a request sent again by another peer spends
  *    no nonce key;
- * 11. its nonce key is new to the cache, which remembers keys for at least twice the call window (REPLAY);
+ * 11. its nonce key is new to the cache, which remembers keys for at least the run's lifetime and the call window
+ *    together (REPLAY);
  * 12. the route, the first service then each rcv (the last only when `receiverInRoute`), is proven by the
  *     proof its token holds against a current root with the proof's rootId (PATH_NOT_ALLOWED).
- * With a peer, every result of checks 1 to 12 names it as the suspect; without one, only OK and PATH_NOT_ALLOWED name
- * the last stamp. On OK the result holds the hand-over: for each name the service acts on, one entry per stamp in
+ * With a peer, every result of checks 1 to 12 names it as the suspect; without one, only OK names the last stamp. On
+ * OK the result holds the hand-over: for each name the service acts on, one entry per stamp in
  * chain order, the stamp's svc and the items its block holds under the name, or null when it does not name it.
  * Never throws for anything in its input, the tokens and the peer included. Its config is the caller's own, and
  * `cfg.extensions` comes only from `extensionSettings` or `recordExtensionSettings`.

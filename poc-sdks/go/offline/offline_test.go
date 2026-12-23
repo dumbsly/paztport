@@ -201,11 +201,10 @@ func bare(t *testing.T, r verify.Result) verify.Result {
 	return r
 }
 
-// named returns the result the spec names for code: the last stamp for OK and PATH_NOT_ALLOWED, and no
-// one otherwise.
+// named returns the result the spec names for code: the last stamp for OK, and no one otherwise.
 func named(code reason.Code) verify.Result {
 	r := verify.Result{Reason: code}
-	if code == reason.OK || code == reason.PathNotAllowed {
+	if code == reason.OK {
 		r.SuspectSvc, r.SuspectInst = "orders", "ord-1"
 	}
 	return r

@@ -50,7 +50,9 @@
 # The six services a support ticket passes through (gateway, tickets,
 # assistant, orders, payment, mailer) allow a request tree 30 s from the
 # gateway's stamp (PAZTPORT_RUN_MAX_AGE_MS): five hops started cold can take
-# longer than 5 s. Each stamp is still refused once it is 5 s old.
+# longer than 5 s. Each stamp is still refused once it is 5 s old, and each
+# verifier remembers a nonce key for the two together, 35 s, so a caller cannot
+# stamp a call again under the same gateway stamp once the key is forgotten.
 #
 # Orders and payment name their operations, so a route can name one
 # (orders#getOrder). Each mounts its own operation table, which the policy tool

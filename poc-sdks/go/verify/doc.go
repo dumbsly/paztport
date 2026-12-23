@@ -27,9 +27,9 @@
 // comes first, before the chain is read, and it names no one and spends no nonce key. Check 9a matches each
 // block to its stamp's ext before 9b and 9c read any name in it. The peer is checked before the nonce, so a
 // request another peer sends spends nothing, and the nonce cache is consulted only after checks 1 to 10 have
-// held; a cache that forgets sooner than twice the call window refuses every key before recording any, since it
-// could forget a key while a replay of it is still fresh. A context passed to Verify reaches only the nonce
-// cache, which may block on a store.
+// held; a cache that forgets sooner than the run window and the call window together refuses every key before
+// recording any, since it could forget a key while its origin is still accepted ([NonceTTLFor]). A context passed
+// to Verify reaches only the nonce cache, which may block on a store.
 //
 // The live verifier always runs check 9c, which holds the caller's last block's requires to the extensions the
 // service acts on; the offline verifier never does, since a record does not hold the settings it was checked
@@ -37,9 +37,10 @@
 //
 // A Result names a suspect, the party a responder may act against, for the verifier's own logs and
 // events, never for the caller. With a [Peer], the sender the transport authenticated, every result but
-// POLICY_EXPIRED names the peer. Without one, only OK and PATH_NOT_ALLOWED name the last stamp's svc and
-// inst: by then its signature, receiver, times, binding, blocks and nonce key have held, so its key really
-// signed this request for this receiver. Any earlier name would be unsigned, or belong to another request.
+// POLICY_EXPIRED names the peer. Without one, only OK names the last stamp's svc and inst: by then every
+// check has held, so its key really signed this request for this receiver. Any earlier name would be
+// unsigned, or belong to another request, and PATH_NOT_ALLOWED names no one because no stamp covers the
+// proof: whoever carried the request could have dropped or altered it.
 //
 // Times and windows are int64 milliseconds since the Unix epoch, and every difference between them is
 // computed exactly: a clock or a window at either end of int64 never passes a check by wrapping.

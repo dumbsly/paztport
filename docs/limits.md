@@ -78,8 +78,9 @@ What it costs, beyond the mutual TLS and the allowlist:
   replica or after a restart, and the receiving application handles that duplicate
   delivery (see "Duplicate delivery is the application's" below). Over HTTP a service
   calls a given receiver, or a given operation of it, at most once per request tree,
-  once per item for a keyed operation, so an application's retry of a call that was
-  delivered is refused `REPLAY` on the replica that saw it
+  once per item for a keyed operation, for as long as the tree's origin is accepted,
+  so an application's retry of a call that was delivered is refused `REPLAY` on the
+  replica that saw it
   ([nonce keys](../poc-sdks/spec/verification.md#freshness-and-replay); an attempt
   number is sketched in [where this could go](directions.md)).
 
@@ -131,6 +132,25 @@ What Paztport needs from a deployment, and what it deliberately doesn't cover ye
   service-account token in pods that don't call the API, encryption at rest, and
   admission control over what may run. What a stolen key can and cannot do is in "A
   service is whoever holds its keys" below.
+- **A binding covers the method, the target and the body, and no header.** Over
+  HTTP a stamp's `bind` is the hash of the method, the path with its query, and the
+  body. A handler that decides from anything else the request carries, such as
+  `Content-Type`, a caller's identity header, a cookie or an idempotency key, acts
+  on a value no stamp attests. With a peer only the signer can send the request, so
+  the headers are its own; without one, whoever sends a captured request again can
+  send it with other headers, and a recorded chain says nothing about the headers
+  it arrived with. A value a handler relies on belongs in the body or the path, or
+  among the facts the origin states
+  ([bindings](../poc-sdks/spec/wire.md#bindings)).
+- **Without a peer, an unproven route names no one.** A request's proof travels
+  beside its chain, and no stamp covers it, so whoever carries a request can drop
+  or alter the proof and have it refused `PATH_NOT_ALLOWED`. Without a peer that
+  result therefore names no suspect, and a responder cannot act on it: a
+  deployment without in-process mutual TLS still refuses a call on a route the
+  policy does not list, but does not quarantine for one. With a peer the result
+  names the sender the transport authenticated
+  ([attribution](../poc-sdks/spec/verification.md#receivers-the-peer-and-attribution);
+  a stamp that commits to its proof is in [where this could go](directions.md)).
 - **Without a peer, a captured request can be sent again.** A stamp is good only for
   its receiver and its request. Where the transport supplies a peer, as the Java mesh
   does with mutual TLS, it is good only on the last signer's own connections: a
@@ -342,11 +362,14 @@ Engineering shortcuts of this repository, not of the design.
   `keyring.json` as mounted, without verifying the keyring against the policy pin
   or checking its `notAfter`, both of which the mesh services do. Anyone who could
   replace that file could name their own event signer.
-- **The nonce cache is in memory, per replica,** and forgets a key after the nonce
-  TTL (15 s by default, never under twice the call window). It has no size cap, so
-  a flood within that time grows it. A shared, expiring store is optional hardening
-  against a compromised caller; duplicate delivery is the receiving application's to
-  handle (see "Duplicate delivery is the application's" above).
+- **The nonce cache is in memory, per replica,** and forgets a key once the
+  request's origin can no longer be presented: after the run window and the call
+  window together (10 s under the Spring starter's defaults, 30 min 5 s where the
+  run window is the spec's default). It has no size cap, so a flood within that
+  time grows it, and a long run window holds each key longer. A shared, expiring
+  store is optional hardening against a compromised caller; duplicate delivery is
+  the receiving application's to handle (see "Duplicate delivery is the
+  application's" above).
 - **The Spring starter's mode switch is guarded by a token alone.** On a service
   that verifies requests, the starter registers `/admin/mode`, which switches the
   verifier between `audit` and `enforce` or turns Paztport off on the hop, only where

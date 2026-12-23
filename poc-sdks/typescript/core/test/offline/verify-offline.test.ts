@@ -12,7 +12,7 @@ import { extensionSettings, NO_EXTENSIONS } from "../../src/verify/extensions.ts
 import { NonceCache } from "../../src/verify/nonce.ts";
 import { signStamp, type Stamp } from "../../src/stamp/stamp.ts";
 import { verifyChainOffline, type OfflineConfig, type OfflineInput } from "../../src/offline/verify-offline.ts";
-import { verifyChain } from "../../src/verify/verify-chain.ts";
+import { NONCE_TTL_MS, verifyChain } from "../../src/verify/verify-chain.ts";
 
 // Recorded long ago: offline there is no clock to be fresh against.
 const RUN_TS = 1_000;
@@ -113,7 +113,7 @@ describe("verifyChainOffline", () => {
       expect([check, r.reason, r.suspectSvc, r.suspectInst, r.handOver]).toEqual([check, reason, "", "", null]);
     }
     const denied = verifyChainOffline(w.input(w.chain({ rcv: "local:bash" }), { receiver: "local:bash" }), w.cfg());
-    expect(denied).toEqual({ ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "pi", suspectInst: "pi-1", handOver: null });
+    expect(denied).toEqual({ ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "", suspectInst: "", handOver: null });
   });
 
   it("theFirstFailureInTheLiveOrderIsReported", () => {
@@ -270,7 +270,7 @@ describe("verifyChainOffline", () => {
       const { chain, expectedBind, blocks, proof, receiver, receiverInRoute } = w.input(stamps, over);
       return verifyChain(
         { chain, expectedBind, blocks, proof, receiver, receiverInRoute },
-        { keyrings: w.cfg().keyrings, roots: w.cfg().roots, allowedOrigins: ["session"], sess: "", nonces: new NonceCache(60_000), nonceKey: "k", now: STEP_TS, policyNotAfter: LIVE_NOT_AFTER, extensions: NO_EXTENSIONS },
+        { keyrings: w.cfg().keyrings, roots: w.cfg().roots, allowedOrigins: ["session"], sess: "", nonces: new NonceCache(NONCE_TTL_MS), nonceKey: "k", now: STEP_TS, policyNotAfter: LIVE_NOT_AFTER, extensions: NO_EXTENSIONS },
       ).reason;
     };
     const offline = (stamps: unknown, over: Over = {}) => verifyChainOffline(w.input(stamps, over), w.cfg()).reason;
@@ -312,7 +312,7 @@ describe("verifyChainOffline", () => {
         expect(
           verifyChain(
             { chain, expectedBind, blocks, proof, receiver, receiverInRoute },
-            { keyrings: w.cfg().keyrings, roots: w.cfg().roots, allowedOrigins: ["session"], sess: "", nonces: new NonceCache(60_000), nonceKey: "k", now: STEP_TS, policyNotAfter: LIVE_NOT_AFTER, extensions: NO_EXTENSIONS },
+            { keyrings: w.cfg().keyrings, roots: w.cfg().roots, allowedOrigins: ["session"], sess: "", nonces: new NonceCache(NONCE_TTL_MS), nonceKey: "k", now: STEP_TS, policyNotAfter: LIVE_NOT_AFTER, extensions: NO_EXTENSIONS },
           ).reason,
         ).toBe("CHAIN_MISSING");
       }

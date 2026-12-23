@@ -334,8 +334,8 @@ Why it's built this way:
   copied from a real request and spliced onto a malicious body no longer matches.
 - Receiver binding, request binding and the peer check stop anyone but the signer
   using a stamp; a **nonce cache** refuses the signer's second sending on the
-  replica that saw the first, and forgets a key after the nonce TTL (15 s by
-  default, and never under twice the call window).
+  replica that saw the first, and remembers a key for as long as the request's
+  origin is accepted: the run window and the call window together.
 
 A service may send a signed event to its responder for each request that fails
 verification ([events](poc-sdks/spec/wire.md#events)). An `enforce` event that names

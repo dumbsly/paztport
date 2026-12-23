@@ -1271,8 +1271,8 @@ class HttpReceiverTest {
                 + "classes=-"), traceLines());
     }
 
-    // A refusal is for the caller: the body is the reason alone. The suspect, with whatever inst it
-    // signed, goes to the event; the trace line, with no peer here, names no suspect.
+    // A refusal is for the caller: the body is the reason alone. With no peer an unproven route names no one,
+    // since no stamp covers the proof, so the inst the signer chose reaches neither the event nor the trace line.
     @Test
     void theRefusalBodyIsTheReasonAloneWhateverTheSuspectSigned() {
         String inst = "ord\"1\\";
@@ -1282,7 +1282,7 @@ class HttpReceiverTest {
                 .next(gw.chain(), "payment", RequestBinding.compute("POST", "/pay", TO_PAYMENT), Block.EMPTY,
                         policy.bundles().get("orders"));
 
-        // No proof, so the route is unproven and the last signer, with its chosen inst, is the suspect.
+        // No proof, so the route is unproven; with no peer, no one is the suspect.
         Accepted accepted = verifying(null).accept(
                 paymentRequest(new Headers(HttpWire.encodeChain(ord.chain()), null, null), TO_PAYMENT), null,
                 VerificationMode.ENFORCE);
@@ -1290,8 +1290,8 @@ class HttpReceiverTest {
         assertEquals(403, accepted.refusal().status());
         assertEquals("{\"reason\":\"PATH_NOT_ALLOWED\"}", text(accepted.refusal()));
         assertEquals(1, events.all.size());
-        assertEquals("orders", events.all.get(0).suspectSvc());
-        assertEquals(inst, events.all.get(0).suspectInst());
+        assertEquals("", events.all.get(0).suspectSvc());
+        assertEquals("", events.all.get(0).suspectInst());
         assertEquals(1, traceLines().size());
         assertTrue(traceLines().get(0).contains(" reason=PATH_NOT_ALLOWED receiver=payment ✗ peer=none "),
                 traceLines().get(0));

@@ -13,7 +13,7 @@ import { canonicalize, writeToken } from "../../src/encoding/jcs.ts";
 import { signStamp } from "../../src/stamp/stamp.ts";
 import type { JsonValue } from "../../src/encoding/json.ts";
 import { extensionSettings, recordExtensionSettings } from "../../src/verify/extensions.ts";
-import type { VerifierConfig } from "../../src/verify/verify-chain.ts";
+import { NONCE_TTL_MS, type VerifierConfig } from "../../src/verify/verify-chain.ts";
 
 const tok = (value: unknown): string => writeToken(value as JsonValue);
 
@@ -39,7 +39,7 @@ function world() {
     roots: [{ root: tree.root, rootId: tree.rootId, notAfter: 4_102_444_800_000 }],
     allowedOrigins: ["mcp-entry"],
     sess: SESS,
-    nonces: new NonceCache(60_000),
+    nonces: new NonceCache(NONCE_TTL_MS),
     now: NOW,
     policyNotAfter: 4_102_444_800_000,
     extensions: extensionSettings(["example"]),

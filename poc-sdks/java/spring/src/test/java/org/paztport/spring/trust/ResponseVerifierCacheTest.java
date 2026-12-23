@@ -49,6 +49,6 @@ class ResponseVerifierCacheTest {
 
         ResponseVerifier responses = new TrustConfiguration().paztportResponseVerifier(props, ExtensionSettings.NONE);
 
-        assertThat(responses.material().nonces().ttlMs()).isEqualTo(VerifierConfig.nonceTtlFor(20_000));
+        assertThat(responses.material().nonces().ttlMs()).isEqualTo(VerifierConfig.nonceTtlFor(20_000, 20_000));
     }
 }

@@ -123,8 +123,8 @@ export type OfflineReasonCode =
  * peer, the suspect is that authenticated sender, at every check, OK included: `suspectSvc` is its service and
  * `suspectInst` its address. Without one, `suspectSvc` names the last service that provably sent the request,
  * proven by its key, and `suspectInst` the instance that service reported in its own stamp; they are set only
- * for `OK` and `PATH_NOT_ALLOWED`, and every other rejection leaves them empty, because the name would be
- * unsigned or the genuine stamp would belong to another request. A stamp binds its receiver, so a chain
+ * for `OK`, and every rejection leaves them empty, because the name would be unsigned, the genuine stamp would
+ * belong to another request, or, for `PATH_NOT_ALLOWED`, no stamp covers the proof. A stamp binds its receiver, so a chain
  * forwarded unchanged to another receiver is BINDING_MISMATCH, and names no one without a peer. POLICY_EXPIRED
  * names no one even with a peer: it is the verifier's own policy running out, not the sender's doing.
  */

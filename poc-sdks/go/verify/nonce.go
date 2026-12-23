@@ -21,7 +21,8 @@ type NonceCache interface {
 	// and audit or no mode serves it unverified and unattested; neither treats it as a replay.
 	SeenBefore(ctx context.Context, key string, now int64) (bool, error)
 	// TTL returns how long, in milliseconds, the cache remembers a key. A verifier refuses every key when
-	// it is less than twice its call window, since a replay could outlive its record.
+	// it is less than its run window and its call window together ([NonceTTLFor]), since a key's origin
+	// could outlive its record.
 	TTL() int64
 }
 

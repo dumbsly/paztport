@@ -142,8 +142,8 @@ func (v *Verifier) Extensions() Extensions {
 //     ext; then 9b, EXTENSION_NOT_ALLOWED, if a block holds a name the Config's settings do not carry; then
 //     9c, EXTENSION_REQUIRED, if the last block requires an extension the settings do not act on;
 //  10. PEER_MISMATCH, if there is a peer and it is not the last signer;
-//  11. REPLAY, unless there is a nonce key, the cache remembers keys for at least twice the call window,
-//     and the key is new to it; only then is the key recorded;
+//  11. REPLAY, unless there is a nonce key, the cache remembers keys for at least the run window and the
+//     call window together, and the key is new to it; only then is the key recorded;
 //  12. PATH_NOT_ALLOWED, unless the proof proves the route against a current root with its rootId.
 //
 // On OK the Result's HandOver holds, for each extension the settings act on, one entry per stamp, verified.
@@ -152,8 +152,9 @@ func (v *Verifier) Extensions() Extensions {
 // are current once for each request. Check 0 is the Config's PolicyNotAfter alone, which Pinned sets to the
 // last moment some keyring and some root are current.
 //
-// POLICY_EXPIRED names no one. With a peer, every other result names the peer; without one, OK and
-// PATH_NOT_ALLOWED name the last stamp's svc and inst, and every other result names no one.
+// POLICY_EXPIRED names no one. With a peer, every other result names the peer; without one, OK names the
+// last stamp's svc and inst, and every other result names no one: PATH_NOT_ALLOWED among them, since no
+// stamp covers the proof, and whoever carried the request could have dropped or altered it.
 //
 // Verify never panics on any input, and a malformed input is a result, never an error. ctx reaches only
 // the nonce cache. The error is the cache's, when it could not answer, ctx's cancellation or deadline
@@ -173,7 +174,7 @@ func (v *Verifier) Verify(ctx context.Context, in Input) (Result, error) {
 	switch {
 	case in.Peer != nil:
 		r.SuspectSvc, r.SuspectInst = in.Peer.Svc, in.Peer.Inst
-	case code == reason.OK || code == reason.PathNotAllowed:
+	case code == reason.OK:
 		r.SuspectSvc, r.SuspectInst = last.Svc, last.Inst
 	}
 	return r, nil
@@ -221,10 +222,12 @@ func (v *Verifier) check(ctx context.Context, in Input, now int64) (reason.Code,
 		return reason.PeerMismatch, last, nil, nil
 	}
 
-	// 11. Replay. A cache that forgets sooner than twice the call window could forget a key while a replay
-	// of it is still fresh, so it fails closed before the key is spent.
+	// 11. Replay. A cache that forgets sooner than the run window and the call window together could forget
+	// a key while its origin is still accepted, and the last signer could then stamp again under that origin
+	// and spend the key a second time, so it fails closed before the key is spent. Check 7 has held, so the
+	// call window is not negative, and the comparison is exact: run + call <= ttl.
 	ttl := v.cfg.Nonces.TTL()
-	if in.NonceKey == nil || ttl < 0 || ttl/2 < v.cfg.CallMaxAgeMs {
+	if in.NonceKey == nil || ttl < 0 || !exact.AtMost(v.cfg.RunMaxAgeMs, ttl, -v.cfg.CallMaxAgeMs) {
 		return reason.Replay, last, nil, nil
 	}
 	seen, err := v.cfg.Nonces.SeenBefore(ctx, *in.NonceKey, now)

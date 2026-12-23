@@ -69,7 +69,7 @@ gives, cases that fail two checks at once among them.
 | 9b | When `allowedExtensions` is set, every name in any block's `items` or `requires` is in it. | `EXTENSION_NOT_ALLOWED` |
 | 9c | Every name in the last block's `requires` is in `actsOn`. | `EXTENSION_REQUIRED` |
 | 10 | With a `peer`, `peer.svc` equals the last stamp's `svc`. | `PEER_MISMATCH` |
-| 11 | The nonce cache remembers keys for at least 2 × `CALL_MAX_AGE_MS`, and `nonceKey` is new to it. A new key is recorded. | `REPLAY` |
+| 11 | The nonce cache remembers keys for at least `RUN_MAX_AGE_MS` + `CALL_MAX_AGE_MS`, and `nonceKey` is new to it. A new key is recorded. | `REPLAY` |
 | 12 | The route, the origin's `svc` then each stamp's `rcv`, the last left off unless `receiverInRoute` ([wire.md](wire.md#routes)), is proven against a current pinned root, the one the proof's `rootId` names ([proof checks](wire.md#proof-object)). | `PATH_NOT_ALLOWED` |
 
 Otherwise the result is `OK`.
@@ -121,11 +121,12 @@ Why this order:
   chain is reported as forged, whatever connection it came on, as with the receivers above; with a peer, every
   result names that peer either way.
 - **The peer before the nonce, and the route after it.** A nonce key is recorded only once the sender is known to
-  be the signer, and before any check that can blame the signer. A request from any other peer that passes checks
+  be the signer, and before the route is judged. A request from any other peer that passes checks
   1 to 9c is `PEER_MISMATCH` before the nonce is touched, so a captured request sent again by someone else spends
   nothing and blames no signer; only the right peer's request reaches checks 11 and 12.
-- **The cache is checked before it is spent.** A cache that forgets sooner than twice the call window could
-  forget a key while a replay of it is still fresh, so it fails closed before recording anything.
+- **The cache is checked before it is spent.** A cache that forgets sooner than the run window and the call window
+  together could forget a key while its origin is still accepted, so it fails closed before recording anything
+  ([Freshness and replay](#freshness-and-replay) says why it is those two together).
 
 ## Freshness and replay
 
@@ -133,13 +134,24 @@ Why this order:
 |---|---|---|
 | `CALL_MAX_AGE_MS` | `5000` (5 s) | How far the last stamp's time may be from `now`, either way, and how far the origin may be in the future. |
 | `RUN_MAX_AGE_MS` | `1800000` (30 min) | How long a run's origin stays usable. An agent run reuses one origin for many calls, so the origin may be older than one call window. |
-| `NONCE_TTL_MS` | `15000` (15 s) | How long a nonce cache remembers a key. It MUST be at least 2 × `CALL_MAX_AGE_MS`. |
+| `NONCE_TTL_MS` | `1805000` (30 min 5 s) | How long a nonce cache remembers a key under these windows: `RUN_MAX_AGE_MS` + `CALL_MAX_AGE_MS`. A verifier's cache MUST remember a key for at least its own run window and call window together. |
 
 Inside one HTTP mesh a request tree is a single call, not a run, so a mesh verifier MAY set `RUN_MAX_AGE_MS` to
 `CALL_MAX_AGE_MS`: the origin's stamp is then held to the call window too. The Java starter does by default: both
 are `paztport.max-age-ms` (5000) unless `paztport.run-max-age-ms` sets the run's apart, as the Java mesh does
 (30 s) for the six services a support ticket crosses, where five hops started cold can take longer than 5 s. A
 mesh's stamps carry `sess = ""`, since a mesh opens no session.
+
+**Why the run window and the call window together.** A key is spent for as long as its origin can still be
+presented. Check 7 accepts an origin's stamp from `CALL_MAX_AGE_MS` before its `ts` to `RUN_MAX_AGE_MS` after it, and
+holds only the last stamp to the call window. The last signer chooses that stamp's `ts`: it can sign the same call
+again, a minute later, under the same origin, and the new stamp is fresh. Only the nonce key, which holds no time,
+says the call was already made, so a cache that forgot the key before the origin lapsed would let a compromised
+caller make the call again, once for each time the cache forgot. A key first recorded at the earliest moment its
+origin is accepted, and remembered for the two windows together, is remembered until the origin lapses. Where a mesh
+sets the run window to the call window, that is twice the call window (10 s); where it sets the run window apart, as
+the Java mesh does, the cache is as much longer (35 s). A verifier MUST NOT run with a cache that remembers for
+less: check 11 refuses every request under one.
 
 The nonce key names the request and the direction, so a call, its response and a local step with the same ids
 can't spend each other's keys. It is the JCS text of an array of strings, written as RFC 8785 writes strings, as for
@@ -162,12 +174,16 @@ the receiver its last stamp names, with the operation when it names one; at the 
 sent. The second form is for a chain whose last stamp names an operation with a `key`, and `keyValue` is the call's
 [key value](wire.md#operations). An HTTP call has no call id, so its keys name the caller and the receiver instead:
 a service calls a given receiver, or a given operation of it, at most once per request tree, and an operation with a
-key at most once per request tree for each key value; a second such call is `REPLAY`. Calls to two operations of one
-receiver spend two keys, and so do calls for two items of one keyed operation.
+key at most once per request tree for each key value; a second such call is `REPLAY`, on the replica that saw the
+first, for as long as the tree's origin is accepted (above). Calls to two operations of one
+receiver spend two keys, and so do calls for two items of one keyed operation. An origin is not held this way: it
+mints each `rid`, so its second sending is a new request tree, as is an egress's boundary stamp at a partner
+([sessions.md](sessions.md#between-organisations)).
 
 **Replicas and duplicates.** A stamp is good only for its receiver and its request, and with a peer (check 10) only on
 the last signer's own connections; these hold whatever cache a receiver keeps. The nonce cache adds one thing: it
-refuses the last signer's second sending of a request within the window, but only where the cache saw the first. A
+refuses the last signer's second sending of a request, and its second call under the same key however it is
+stamped, for as long as the request's origin is accepted, but only where the cache saw the first. A
 service run as several replicas, each with its own cache, or whose cache is lost when it restarts, can serve a second
 sending. That is duplicate delivery, as a client's retry is, and the receiving application handles it as it handles any
 retried request, by idempotency keyed on the delivery: the verified chain's `rid`, its last signer and the receiver its
@@ -215,11 +231,17 @@ goes to the verifier's own logs and to its [events](wire.md#events), never to th
   `suspectSvc = peer.svc` and `suspectInst = peer.inst`. The transport authenticated that sender, so it is the
   party that really sent this request, whatever the chain says. The MCP wrappers' own pre-checks, below, run
   before the live order and name no one.
-- **Without a peer**, only `OK` and `PATH_NOT_ALLOWED` name a suspect: `suspectSvc` is the last stamp's `svc`
-  and `suspectInst` its `inst`. By then the signatures, links, receivers, times, binding, blocks and replay checks
-  have held, so that service's key really signed this request for this receiver. Every other result leaves both
+- **Without a peer**, only `OK` names a suspect: `suspectSvc` is the last stamp's `svc`
+  and `suspectInst` its `inst`. By then every check has held, so that service's key really signed this request
+  for this receiver. Every other result leaves both
   empty, because the name would be unsigned, or the genuine stamp would belong to another request (a replayed
   or altered capture).
+- **`PATH_NOT_ALLOWED` is attributable, though without a peer it names no one.** The last signer's key did sign
+  this request for this receiver, but no stamp covers the proof: it travels beside the chain, as the blocks do, and
+  unlike a block nothing in a stamp commits to it. Whoever carried the request, or sent a captured one again, could
+  have dropped or altered the proof, and the verifier, which holds no route list, cannot tell that from a signer
+  that sent a route the policy does not hold. With a peer the transport says who sent the request as it arrived,
+  proof included, so the result names that peer.
 - Without a peer, `suspectInst` is the signing service's own claim. Its key proves the service, not the
   instance.
 - **`EXTENSION_MISMATCH` is attributable**, though without a peer it names no one, as above: an honest sender

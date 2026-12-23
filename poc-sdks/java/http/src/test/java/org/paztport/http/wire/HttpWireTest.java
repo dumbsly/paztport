@@ -78,7 +78,7 @@ class HttpWireTest {
     }
 
     private Verifier verifier(ExtensionSettings settings) {
-        return verifier(policy, new InMemoryNonceCache(60_000), settings);
+        return verifier(policy, new InMemoryNonceCache(330_000), settings);
     }
 
     private Verifier verifier() {
@@ -240,7 +240,7 @@ class HttpWireTest {
     }
 
     private static NonceCache recording(List<String> spent) {
-        InMemoryNonceCache inner = new InMemoryNonceCache(60_000);
+        InMemoryNonceCache inner = new InMemoryNonceCache(330_000);
         return new NonceCache() {
             @Override
             public boolean seenBefore(String key, long now) {

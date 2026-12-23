@@ -17,11 +17,11 @@ import { blocksOf, commitBlock, EMPTY_BLOCK, itemsUnder, type Block } from "../s
 import { chainOf, signingBytes, type Stamp } from "../stamp/stamp.ts";
 
 /**
- * Only OK and PATH_NOT_ALLOWED name a suspect: by then the signatures, links, receivers, times, binding, blocks and
- * replay checks held, so the last hop's service really sent this request (its inst is that service's own claim).
- * Earlier failures may carry an unsigned name or another service's genuine stamp from a replayed or altered
- * capture. Receiver failures name no suspect either: a chain forwarded unchanged was genuinely signed for
- * someone else, so its last signer did not send it here. A refusal hands nothing over.
+ * Only OK names a suspect: by then every check held, so the last hop's service really sent this request (its inst is
+ * that service's own claim). Earlier failures may carry an unsigned name or another service's genuine stamp from a
+ * replayed or altered capture. Receiver failures name no suspect either: a chain forwarded unchanged was genuinely
+ * signed for someone else, so its last signer did not send it here. Nor does an unproven route: no stamp covers the
+ * proof, so whoever carried the request could have dropped or altered it. A refusal hands nothing over.
  */
 export function reject(reason: ReasonCode): ChainVerification {
   return { ok: false, reason, suspectSvc: "", suspectInst: "", handOver: null };
@@ -233,7 +233,7 @@ export function checkRoute(
   // 12. Route proven against a root the proof names.
   const route = routeFromRcv(stamps, receiverInRoute);
   if (!proven(proof, route, roots)) {
-    return { ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: last.svc, suspectInst: last.inst };
+    return { ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "", suspectInst: "" };
   }
   return { ok: true, reason: "OK", suspectSvc: last.svc, suspectInst: last.inst };
 }

@@ -188,7 +188,7 @@ class RequestObservationTest {
 
             @Override
             public long ttlMs() {
-                return VerifierConfig.nonceTtlFor(5000);
+                return VerifierConfig.nonceTtlFor(5000, 5000);
             }
         };
     }
@@ -260,7 +260,7 @@ class RequestObservationTest {
     private final AtomicReference<RuntimeException> nonceFailure = new AtomicReference<>();
     private final PartnerSessions sessions = PartnerSessions.builder()
             .nonces(new NonceCache() {
-                private final NonceCache delegate = new InMemoryNonceCache(VerifierConfig.nonceTtlFor(5000));
+                private final NonceCache delegate = new InMemoryNonceCache(VerifierConfig.nonceTtlFor(5000, 5000));
 
                 @Override
                 public boolean seenBefore(String key, long now) {

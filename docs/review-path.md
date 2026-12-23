@@ -46,11 +46,11 @@ an add-on uses, its row says so.
 | [wire.md: The signed keyring](../poc-sdks/spec/wire.md#the-signed-keyring) | What the policy key signs over the services' keys, and its window. | 37 |
 | [wire.md: Proof bundles, and who holds what](../poc-sdks/spec/wire.md#proof-bundles-and-who-holds-what) | Which service holds which proof, and which party holds which key. | 47 |
 | [verification.md: Inputs](../poc-sdks/spec/verification.md#inputs) | What a verifier takes, and that every input comes from its own configuration or its transport, never from the request. | 34 |
-| [verification.md: The live order](../poc-sdks/spec/verification.md#the-live-order) | Checks 0 to 12, why they run in this order, and what a service is handed on `OK`. | 79 |
-| [verification.md: Freshness and replay](../poc-sdks/spec/verification.md#freshness-and-replay) | The time limits (check 7), the nonce keys and the cache (check 11), and duplicate delivery across replicas. | 51 |
-| [verification.md: Receivers, the peer and attribution](../poc-sdks/spec/verification.md#receivers-the-peer-and-attribution) | Naming the receiver (check 4), the peer (check 10), and whom each result names as suspect. | 56 |
+| [verification.md: The live order](../poc-sdks/spec/verification.md#the-live-order) | Checks 0 to 12, why they run in this order, and what a service is handed on `OK`. | 80 |
+| [verification.md: Freshness and replay](../poc-sdks/spec/verification.md#freshness-and-replay) | The time limits (check 7), the nonce keys and the cache (check 11), why a key is kept for the run and call windows together, and duplicate delivery across replicas. | 66 |
+| [verification.md: Receivers, the peer and attribution](../poc-sdks/spec/verification.md#receivers-the-peer-and-attribution) | Naming the receiver (check 4), the peer (check 10), and whom each result names as suspect. | 62 |
 | [verification.md: Reason codes](../poc-sdks/spec/verification.md#reason-codes) | Every code and where it is given; only the live order's belong to this sitting. | 43 |
-| [verify/verify-chain.ts](../poc-sdks/typescript/core/src/verify/verify-chain.ts) | The live order in one function: check 0 before any token is read, then checks 7, 10 and 11, the attribution rule, and the hand-over on `OK`. | 221 |
+| [verify/verify-chain.ts](../poc-sdks/typescript/core/src/verify/verify-chain.ts) | The live order in one function: check 0 before any token is read, then checks 7, 10 and 11, the attribution rule, and the hand-over on `OK`. | 232 |
 | [internal/chain-checks.ts](../poc-sdks/typescript/core/src/internal/chain-checks.ts) | Checks 1 to 6, 8, 9a to 9c and 12, shared with the offline verifier; `signers` and the `live` flag are there for offline verification and local steps. | 253 |
 | [encoding/json.ts](../poc-sdks/typescript/core/src/encoding/json.ts) | The reader check 1 relies on: a token's length first, then its bytes as exactly their canonical form. `readFile` reads files, not tokens. | 296 |
 | [encoding/json-rules.ts](../poc-sdks/typescript/core/src/encoding/json-rules.ts) | The limits, the error a reader gives, and the text a string field may hold. | 36 |
@@ -74,7 +74,7 @@ an add-on uses, its row says so.
 | [policy/validity.ts](../poc-sdks/typescript/core/src/policy/validity.ts) | A valid `notAfter`, and `policyNotAfter` from several keyrings and roots (check 0). | 34 |
 | [policy/policy.ts](../poc-sdks/typescript/core/src/policy/policy.ts) | How the owner builds a tree: random slots, a fresh `rootId`, and each service's proof bundle. | 106 |
 | [verify/reason.ts](../poc-sdks/typescript/core/src/verify/reason.ts) | The codes as types; only the live order's belong to this sitting. | 131 |
-| **Total** | | 3,463 |
+| **Total** | | 3,496 |
 
 ## Influence and the owner-aware rule
 
@@ -229,10 +229,10 @@ sitting's spec row.
 | [subject.go](../poc-sdks/go/paztporthttp/subject.go) | The DER walk that reads a certificate's subject and issuer. | 252 |
 | [caller.go](../poc-sdks/go/paztporthttp/caller.go) | Stamping a call, naming the receiver by configuration, and checking its response. | 400 |
 | [trusted.go](../poc-sdks/go/paztporthttp/trusted.go) | A guarded public write and a trusted record at a receiver and a partner. | 95 |
-| [sessions.go](../poc-sdks/go/paztporthttp/sessions.go) | A partner's sessions: how many one peer holds, and when an idle one expires. | 218 |
+| [sessions.go](../poc-sdks/go/paztporthttp/sessions.go) | A partner's sessions: how many one peer holds, and when an idle one expires. | 219 |
 | [handshake.go](../poc-sdks/go/paztporthttp/handshake.go) | The handshake endpoint. | 121 |
 | [partner.go](../poc-sdks/go/paztporthttp/partner.go) | A partner's decision on each call, in the session it names. | 112 |
 | [unsafe.go](../poc-sdks/go/paztporthttp/unsafe.go) | The endpoints an unsafe session refuses. | 29 |
 | [boundary/doc.go](../poc-sdks/go/paztporthttp/boundary/doc.go) | The egress's steps, in order. | 58 |
 | [boundary/egress.go](../poc-sdks/go/paztporthttp/boundary/egress.go) | The egress: the session, the boundary stamp and blinded influence. | 675 |
-| **Total** | | 3,595 |
+| **Total** | | 3,596 |

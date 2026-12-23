@@ -194,7 +194,7 @@ func (failingNonces) SeenBefore(context.Context, string, int64) (bool, error) {
 	return false, errors.New("the cache is down")
 }
 
-func (failingNonces) TTL() int64 { return 15000 }
+func (failingNonces) TTL() int64 { return verify.NonceTTLMs }
 
 // callerCase returns the callerInfluence case called name.
 func callerCase(t *testing.T, name string) vectors.Node {

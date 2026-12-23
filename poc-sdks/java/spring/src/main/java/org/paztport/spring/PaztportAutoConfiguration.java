@@ -46,8 +46,9 @@ import org.springframework.core.Ordered;
  * {@code policy.pub}, or the context fails to start. Inside one mesh a request
  * tree is one call, so the session is empty and the run's age defaults to the
  * call's. Its replay cache forgets a key once it is older than the verifier
- * needs, at least twice the call window, so memory follows the traffic in that
- * window rather than every request and response ever checked. An application's
+ * needs, the call window and the origin's window together, so memory follows
+ * the traffic in that window rather than every request and response ever
+ * checked. An application's
  * own {@code NonceCache} bean replaces the cache for requests only: responses
  * are checked with the starter's own, in memory, since only the replica that
  * sent a call can check its answer.

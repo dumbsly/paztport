@@ -55,22 +55,24 @@ public record VerifierConfig(
     /** How old a run's origin stamp may be. */
     public static final long RUN_MAX_AGE_MS = 1_800_000;
     /**
-     * The least time a nonce cache remembers a key, whatever the call window; {@link #nonceTtlFor} takes the larger of
-     * this and twice the window.
+     * How long a nonce cache remembers a key under these windows: the run's and the call's together, since a key is
+     * remembered for as long as its origin can still be presented.
      */
-    public static final long NONCE_TTL_MS = 15_000;
+    public static final long NONCE_TTL_MS = RUN_MAX_AGE_MS + CALL_MAX_AGE_MS;
 
     /**
-     * How long a nonce cache must remember for a call window of {@code callMaxAgeMs}: {@link #NONCE_TTL_MS}, or
-     * twice the window if that is longer, and {@code Long.MAX_VALUE} when twice the window does not fit a
-     * long. The verifier refuses a cache that forgets sooner, so a service that widens its window sizes its cache
-     * with this.
+     * How long a nonce cache must remember for a verifier whose call window is {@code callMaxAgeMs} and whose run
+     * window is {@code runMaxAgeMs}: the two together, and {@code Long.MAX_VALUE} when their sum does not fit a long.
+     * An origin's stamp is accepted from the call window before its time to the run window after it, so a key
+     * forgotten sooner could be spent a second time by a last signer that stamps again under the same origin. The
+     * verifier refuses a cache that forgets sooner, so a service sizes its cache with this: a mesh verifier whose run
+     * window is its call window needs twice that window.
      */
-    public static long nonceTtlFor(long callMaxAgeMs) {
-        if (callMaxAgeMs > Long.MAX_VALUE / 2) {
+    public static long nonceTtlFor(long callMaxAgeMs, long runMaxAgeMs) {
+        if (callMaxAgeMs > 0 && runMaxAgeMs > Long.MAX_VALUE - callMaxAgeMs) {
             return Long.MAX_VALUE;
         }
-        return Math.max(NONCE_TTL_MS, 2 * callMaxAgeMs);
+        return runMaxAgeMs + callMaxAgeMs;
     }
 
     public VerifierConfig {

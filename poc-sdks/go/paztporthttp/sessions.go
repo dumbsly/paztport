@@ -60,7 +60,8 @@ type SessionsConfig struct {
 	// partner has no verifier of its own, so each attested session's verifier is built with these, and every
 	// reply lists the names it acts on, sorted (sessions.md, The reply). The zero value acts on none.
 	Extensions verify.Extensions
-	// Nonces is the replay cache every session's verifier shares.
+	// Nonces is the replay cache every session's verifier shares. It must remember a key for at least
+	// verify.NonceTTLFor(CallMaxAgeMs, RunMaxAgeMs), or every call is refused REPLAY.
 	Nonces verify.NonceCache
 	// Now is the partner's clock, in milliseconds since the Unix epoch: each handshake judges both sides'
 	// material by it, the session verifiers check stamps against it, and it ages an idle session.

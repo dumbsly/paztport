@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  INFLUENCE, NonceCache, bindResponse, bindResult, buildTree, commitBlock, extensionSettings, generateKeyPair,
+  INFLUENCE, NONCE_TTL_MS, NonceCache, bindResponse, bindResult, buildTree, commitBlock, extensionSettings, generateKeyPair,
   influenceBlock, newContentId, randomBytes, readAttestation, signStamp, writeToken,
 } from "@paztport/core";
 import type { ContentLabel, JsonValue, VerifierConfig } from "@paztport/core";
@@ -27,7 +27,7 @@ function world() {
     roots: [{ root: tree.root, rootId: tree.rootId, notAfter: 4_102_444_800_000 }],
     allowedOrigins: ["mcp-entry"],
     sess: SESS,
-    nonces: new NonceCache(60_000),
+    nonces: new NonceCache(NONCE_TTL_MS),
     now: NOW,
     policyNotAfter: 4_102_444_800_000,
     extensions: extensionSettings([INFLUENCE]),

@@ -15,7 +15,7 @@ import { commitBlock, EMPTY_BLOCK, makeBlock } from "../../src/stamp/block.ts";
 import { mintOrigin } from "../../src/stamp/origin.ts";
 import { signStamp } from "../../src/stamp/stamp.ts";
 import { NO_EXTENSIONS } from "../../src/verify/extensions.ts";
-import { verifyChain } from "../../src/verify/verify-chain.ts";
+import { NONCE_TTL_MS, verifyChain } from "../../src/verify/verify-chain.ts";
 
 /** An Ed25519 PKCS#8 private key whose 32-byte seed is `b` repeated. */
 const key = (b: number) => encode(Uint8Array.from([...Buffer.from("302e020100300506032b657004220420", "hex"), ...new Array<number>(32).fill(b)]));
@@ -76,7 +76,7 @@ describe("mintOrigin", () => {
         roots: [{ root: tree.root, rootId: tree.rootId, notAfter: 4_102_444_800_000 }],
         allowedOrigins: ["session"],
         sess: SESS,
-        nonces: new NonceCache(60_000),
+        nonces: new NonceCache(NONCE_TTL_MS),
         nonceKey: "k",
         now: 1000,
         policyNotAfter: 4_102_444_800_000,

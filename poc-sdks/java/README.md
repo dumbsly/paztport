@@ -1084,14 +1084,17 @@ is that `IOException`.
 
 ### The replay cache
 
-The verifier's replay cache forgets a key after `max(15 s, 2 × paztport.max-age-ms)`:
-never sooner than twice the call window, which the verifier requires, and never so
-late that it grows without end. An application that defines its own `NonceCache`
-bean, to share one store across replicas, replaces it for requests only. Define at
-most one: two `NonceCache` beans, neither `@Primary`, fail startup with Spring's own
-error naming both. Startup also fails if that cache's `ttlMs()` is under
-`2 × paztport.max-age-ms`. Responses are still checked with the starter's own
-in-memory cache (the `ResponseVerifier` bean), since only the replica that sent a
+The verifier's replay cache forgets a key after `paztport.max-age-ms` and the origin's
+window together (`paztport.run-max-age-ms`, else `paztport.max-age-ms`, so twice the
+call window by default): never sooner than a request's origin is accepted for, which
+the verifier requires, since a caller could otherwise stamp a call again under the
+same origin once the key was forgotten, and never so late that it grows without end.
+A longer `paztport.run-max-age-ms` therefore keeps keys longer. An application
+that defines its own `NonceCache` bean, to share one store across replicas, replaces
+it for requests only. Define at most one: two `NonceCache` beans, neither `@Primary`,
+fail startup with Spring's own error naming both. Startup also fails if that cache's
+`ttlMs()` is under the two windows together. Responses are still checked with the
+starter's own in-memory cache (the `ResponseVerifier` bean), since only the replica that sent a
 call can check its answer, and a store that is down then fails no call the downstream
 has already acted on. A cache that throws gives no verdict: under `enforce` the
 filter answers 503 with an empty body and no content type, under `audit` it serves

@@ -87,13 +87,13 @@ public class TrustConfiguration {
     /**
      * The requests' replay cache, in memory, unless the application defines its own {@link NonceCache}, as a service
      * run as several replicas may, to share one expiring store. The default remembers a key for
-     * {@link VerifierConfig#nonceTtlFor(long)} of the call window.
+     * {@link VerifierConfig#nonceTtlFor(long, long)} of the call window and the run window.
      */
     @Bean
     @ConditionalOnMissingBean(NonceCache.class)
     @ConditionalOnProperty({"paztport.keyring-path", "paztport.root-path", "paztport.policy-key-path"})
     NonceCache paztportNonceCache(PaztportProperties props) {
-        return new InMemoryNonceCache(VerifierConfig.nonceTtlFor(props.getMaxAgeMs()));
+        return new InMemoryNonceCache(VerifierConfig.nonceTtlFor(props.getMaxAgeMs(), Durations.runMaxAgeMs(props)));
     }
 
     /**
@@ -103,17 +103,21 @@ public class TrustConfiguration {
     @Bean
     @ConditionalOnProperty({"paztport.keyring-path", "paztport.root-path", "paztport.policy-key-path"})
     Verifier paztportVerifier(PaztportProperties props, NonceCache nonces, ResponseVerifier responses) {
+        long runMaxAgeMs = Durations.runMaxAgeMs(props);
         long minTtlMs;
         try {
-            minTtlMs = Math.multiplyExact(2L, props.getMaxAgeMs());
+            minTtlMs = Math.addExact(runMaxAgeMs, props.getMaxAgeMs());
         } catch (ArithmeticException overflow) {
             throw new IllegalStateException("paztport.max-age-ms (" + props.getMaxAgeMs()
-                    + ") is too large: twice the call window must fit in a long");
+                    + ") and the origin window (" + runMaxAgeMs + " ms: paztport.run-max-age-ms, else "
+                    + "paztport.max-age-ms) are too large: together they must fit in a long");
         }
         if (nonces.ttlMs() < minTtlMs) {
             throw new IllegalStateException("the nonce cache remembers a key for " + nonces.ttlMs()
                     + " ms, under the " + minTtlMs + " ms that paztport.max-age-ms (" + props.getMaxAgeMs()
-                    + ") needs: at least twice the call window, or a replay could outlive its record");
+                    + ") and the origin window (" + runMaxAgeMs + " ms: paztport.run-max-age-ms, else "
+                    + "paztport.max-age-ms) need: at least the two together, or a key could be forgotten while its "
+                    + "origin is still accepted");
         }
         VerifierConfig m = responses.material();
         return new Verifier(new VerifierConfig(m.keyrings(), m.roots(), m.policyNotAfter(), m.allowedOrigins(),
@@ -123,7 +127,7 @@ public class TrustConfiguration {
     /**
      * The pinned material, read and judged once, with this service's extension settings, and the verifier for
      * responses over the starter's own in-memory cache, which remembers a key for
-     * {@link VerifierConfig#nonceTtlFor(long)} of the call window.
+     * {@link VerifierConfig#nonceTtlFor(long, long)} of the call window and the run window.
      */
     @Bean
     @ConditionalOnProperty({"paztport.keyring-path", "paztport.root-path", "paztport.policy-key-path"})
@@ -168,7 +172,7 @@ public class TrustConfiguration {
                 startup,
                 Set.copyOf(props.getOrigins()),
                 "",
-                new InMemoryNonceCache(VerifierConfig.nonceTtlFor(props.getMaxAgeMs())),
+                new InMemoryNonceCache(VerifierConfig.nonceTtlFor(props.getMaxAgeMs(), runMaxAgeMs)),
                 System::currentTimeMillis,
                 props.getMaxAgeMs(),
                 runMaxAgeMs,

@@ -20,19 +20,22 @@ const (
 	// so the origin may be older than one call window. A verifier for a single request tree, such as an
 	// HTTP mesh, may set its run window to the call window instead.
 	RunMaxAgeMs = 1800000
-	// NonceTTLMs is how long a nonce cache remembers a key. It is at least twice CallMaxAgeMs.
-	NonceTTLMs = 15000
+	// NonceTTLMs is how long a nonce cache remembers a key under these windows: RunMaxAgeMs and
+	// CallMaxAgeMs together, since a key is remembered for as long as its origin can still be presented.
+	NonceTTLMs = RunMaxAgeMs + CallMaxAgeMs
 )
 
-// NonceTTLFor returns how long a nonce cache must remember keys for a call window of callMaxAgeMs:
-// NonceTTLMs, or twice the window if that is longer, and math.MaxInt64 when twice the window does not fit
-// an int64. The verifier refuses a cache that forgets sooner, so a service that widens its window sizes
-// its cache with this.
-func NonceTTLFor(callMaxAgeMs int64) int64 {
-	if callMaxAgeMs > math.MaxInt64/2 {
+// NonceTTLFor returns how long a nonce cache must remember keys for a verifier whose call window is
+// callMaxAgeMs and whose run window is runMaxAgeMs: the two together, and math.MaxInt64 when their sum does
+// not fit an int64. An origin's stamp is accepted from the call window before its time to the run window
+// after it, so a key forgotten sooner could be spent a second time by a last signer that stamps again under
+// the same origin. The verifier refuses a cache that forgets sooner, so a service sizes its cache with this:
+// a mesh verifier whose run window is its call window needs twice that window.
+func NonceTTLFor(callMaxAgeMs, runMaxAgeMs int64) int64 {
+	if callMaxAgeMs > 0 && runMaxAgeMs > math.MaxInt64-callMaxAgeMs {
 		return math.MaxInt64
 	}
-	return max(NonceTTLMs, 2*callMaxAgeMs)
+	return runMaxAgeMs + callMaxAgeMs
 }
 
 // PinnedKeyring is a keyring a verifier pins: each service's public key, and the keyring's window.
@@ -90,7 +93,8 @@ type Config struct {
 	Now func() int64
 	// CallMaxAgeMs bounds the last stamp's age either way, and how far ahead the origin's time may be.
 	CallMaxAgeMs int64
-	// RunMaxAgeMs bounds the origin's age.
+	// RunMaxAgeMs bounds the origin's age. Nonces must remember a key for at least NonceTTLFor(CallMaxAgeMs,
+	// RunMaxAgeMs), or check 11 refuses every request: a longer run window needs a longer-lived cache.
 	RunMaxAgeMs int64
 	// Extensions is the service's extension settings (verification.md, Inputs): the names check 9b carries,
 	// the extensions check 9c holds the caller's requires to and the hand-over holds. The zero value acts on

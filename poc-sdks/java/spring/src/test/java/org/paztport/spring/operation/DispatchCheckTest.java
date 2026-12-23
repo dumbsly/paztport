@@ -787,7 +787,7 @@ class DispatchCheckTest {
                     List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", world.gateway.getPublic(),
                             "orders", world.orders.getPublic(), "payment", world.payment.getPublic())), notAfter)),
                     List.of(new PinnedRoot(built.signedRoot().rootBytes(), built.signedRoot().rootId(), notAfter)),
-                    notAfter, Set.of("gateway"), "", new InMemoryNonceCache(60_000), System::currentTimeMillis,
+                    notAfter, Set.of("gateway"), "", new InMemoryNonceCache(330_000), System::currentTimeMillis,
                     30_000, 300_000, ExtensionSettings.NONE));
         }
 

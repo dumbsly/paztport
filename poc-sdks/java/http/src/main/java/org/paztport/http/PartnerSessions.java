@@ -581,11 +581,12 @@ public final class PartnerSessions {
             if (now > ownReplyCert.notAfter()) {
                 throw new InvalidMaterial(Fault.CERT_EXPIRED);
             }
+            long run = runMaxAgeMs != null ? runMaxAgeMs : callMaxAgeMs;
             NonceCache cache = nonces != null
-                    ? nonces : new InMemoryNonceCache(VerifierConfig.nonceTtlFor(callMaxAgeMs));
+                    ? nonces : new InMemoryNonceCache(VerifierConfig.nonceTtlFor(callMaxAgeMs, run));
             return new PartnerSessions(ownRoot, ownKeyring, ownPolicyKey, ownService, ownServiceKey, ownReplyCert,
                     pinnedClientKeys, clientOrigins, unsafeDisabled, cache, clock, callMaxAgeMs,
-                    runMaxAgeMs != null ? runMaxAgeMs : callMaxAgeMs, maxSessionsPerPeer, sessionIdleMs, extensions);
+                    run, maxSessionsPerPeer, sessionIdleMs, extensions);
         }
 
         /** Whether {@code key} is the private half of {@code publicKey}, by signing a probe; never throws. */

@@ -907,7 +907,7 @@ export function buildVectors(): Record<string, unknown> {
   const PINNED_NOT_AFTER = 4_102_444_800_000;
   type Live = CaseInputs & {
     peer: Peer | null; peers?: (Peer | null)[]; uses: number; policyNotAfter?: number; keyrings?: KeyringPin[];
-    roots?: RootPin[];
+    roots?: RootPin[]; nonceTtlMs?: number;
   };
   /** A live member's window: the format requires an integer. */
   const windowOf = (name: string, notAfter: number | undefined): number => {
@@ -915,7 +915,9 @@ export function buildVectors(): Record<string, unknown> {
     return notAfter;
   };
   const live = (c: Live, expected: Expected) => {
-    const nonces = new NonceCache(NONCE_TTL_MS);
+    // the cache remembers for the run's lifetime and the call window together, unless the case sets its own
+    const nonceTtlMs = c.nonceTtlMs ?? NONCE_TTL_MS;
+    const nonces = new NonceCache(nonceTtlMs);
     const policyNotAfter = c.policyNotAfter ?? PINNED_NOT_AFTER;
     // one keyring and one root, each with the case's policy window, unless the case pins several (each with its own, in a verify case)
     const cfg = {
@@ -949,7 +951,7 @@ export function buildVectors(): Record<string, unknown> {
       receiverInRoute, ...(c.peers === undefined ? { peer } : { peers: c.peers }),
       ...(c.keyrings === undefined ? { keyring } : { keyrings: c.keyrings }), ...(c.roots === undefined ? {} : { roots: c.roots }),
       allowedOrigins, sess, nonceKey: key, now: NOW, callMaxAgeMs: CALL_MAX_AGE_MS,
-      runMaxAgeMs: RUN_MAX_AGE_MS, nonceTtlMs: NONCE_TTL_MS, policyNotAfter, uses, expected,
+      runMaxAgeMs: RUN_MAX_AGE_MS, nonceTtlMs, policyNotAfter, uses, expected,
     };
   };
   const ok = (svc: string, inst: string, handOver: HandOverJson): Expected =>
@@ -998,8 +1000,13 @@ export function buildVectors(): Record<string, unknown> {
     live(callCase("peer mismatch", { peer: SEARCH }), no("PEER_MISMATCH", "search", "10.0.0.9")),
     live(callCase("peer blamed on bad signature", { chain: forgedCall, peer: SEARCH }), no("BAD_SIGNATURE", "search", "10.0.0.9")),
     live(callCase("no peer, bad signature", { chain: forgedCall }), no("BAD_SIGNATURE")),
-    live(callCase("no peer, path not allowed", { proofRoute: OTHER_ROUTE }), no("PATH_NOT_ALLOWED", "pi", "pi-1")),
+    live(callCase("no peer, path not allowed", { proofRoute: OTHER_ROUTE }), no("PATH_NOT_ALLOWED")),
+    live(callCase("no peer, no proof", { proofRoute: null }), no("PATH_NOT_ALLOWED")),
+    live(callCase("a peer, path not allowed", { proofRoute: OTHER_ROUTE, peer: PI }), no("PATH_NOT_ALLOWED", "pi", "10.0.0.7")),
     live(callCase("replay", { uses: 2 }), no("REPLAY")),
+    live(callCase("a nonce cache 1 ms short of the run's lifetime and the call window", { nonceTtlMs: NONCE_TTL_MS - 1 }), no("REPLAY")),
+    live(callCase("a nonce cache of twice the call window", { nonceTtlMs: 2 * CALL_MAX_AGE_MS }), no("REPLAY")),
+    live(callCase("a nonce cache 1 ms short, sent by its signer", { nonceTtlMs: NONCE_TTL_MS - 1, peer: PI }), no("REPLAY", "pi", "10.0.0.7")),
     live(callCase("an item altered", { blocks: ALTERED }), no("EXTENSION_MISMATCH")),
     // Refusals no other case reaches: checks 3, 4 (the link), 5 and 6.
     live(callCase("an origin that is not allowed", { allowedOrigins: ["gateway"] }), no("BAD_ORIGIN")),
@@ -1034,7 +1041,7 @@ export function buildVectors(): Record<string, unknown> {
         opsCase("an inner operation holding a `#`", "orders#a#b", "payment#charge", no("BINDING_MISMATCH")),
         // An operation is a route node, which holds no `|`: the signed bytes take it, the receiver check refuses it.
         opsCase("an inner operation holding a `|`", "orders#a|b", "payment#charge", no("BINDING_MISMATCH")),
-        opsCase("a proof for another operation's route", "orders#getOrder", "payment#charge", no("PATH_NOT_ALLOWED", "orders", "ord-1")),
+        opsCase("a proof for another operation's route", "orders#getOrder", "payment#charge", no("PATH_NOT_ALLOWED")),
       ];
     })(),
     // Malformed stamps: a version 3 stamp, or a field of another type or missing, does not read.
@@ -1092,7 +1099,7 @@ export function buildVectors(): Record<string, unknown> {
       const ordersNext = [gateway, stampBy({ svc: "orders", inst: "ord-1", rid: "rid-2", ts: NOW - 500, sess: "sess-2", rcv: "payment", bind: HTTP_BIND, ext: "", prev: gateway.sig }, "orders-next")];
       return [
         live(meshCase("a proof under the second pinned root", { policy: "mesh-second", keyrings: [ring(meshRing, PINNED_NOT_AFTER)], roots: bothRoots }), ok("orders", "ord-1", {})),
-        live(meshCase("a proof whose rootId is pinned nowhere", { keyrings: [ring(meshRing, PINNED_NOT_AFTER)], roots: [rootPin("mesh-second", PINNED_NOT_AFTER), rootPin("client", PINNED_NOT_AFTER)] }), no("PATH_NOT_ALLOWED", "orders", "ord-1")),
+        live(meshCase("a proof whose rootId is pinned nowhere", { keyrings: [ring(meshRing, PINNED_NOT_AFTER)], roots: [rootPin("mesh-second", PINNED_NOT_AFTER), rootPin("client", PINNED_NOT_AFTER)] }), no("PATH_NOT_ALLOWED")),
         live(meshCase("a rotated key only in the second keyring", {
           chain: ordersNext, keyrings: [ring(meshRing, PINNED_NOT_AFTER), ring({ orders: "orders-next" }, PINNED_NOT_AFTER)], roots: bothRoots,
         }), ok("orders", "ord-1", {})),
@@ -1101,7 +1108,7 @@ export function buildVectors(): Record<string, unknown> {
         }), ok("orders", "ord-1", {})),
         live(meshCase("a proof under an expired root while another is current", {
           keyrings: [ring(meshRing, PINNED_NOT_AFTER)], roots: [rootPin("mesh", EXPIRED), rootPin("mesh-second", PINNED_NOT_AFTER)],
-        }), no("PATH_NOT_ALLOWED", "orders", "ord-1")),
+        }), no("PATH_NOT_ALLOWED")),
         live(meshCase("a key only in an expired keyring", {
           keyrings: [ring(meshRing, EXPIRED), ring({ gateway: "gateway", orders: "orders-next" }, PINNED_NOT_AFTER)], roots: bothRoots,
         }), no("BAD_SIGNATURE")),
@@ -1117,7 +1124,7 @@ export function buildVectors(): Record<string, unknown> {
         }), no("POLICY_EXPIRED")),
         live(meshCase("a proof relabelled with the other pinned root's rootId", {
           policy: "mesh-relabelled", keyrings: [ring(meshRing, PINNED_NOT_AFTER)], roots: bothRoots,
-        }), no("PATH_NOT_ALLOWED", "orders", "ord-1")),
+        }), no("PATH_NOT_ALLOWED")),
       ];
     })(),
     // Blocks (check 9a): an absent token is one empty block per stamp, which a stamp committing to a block refuses;

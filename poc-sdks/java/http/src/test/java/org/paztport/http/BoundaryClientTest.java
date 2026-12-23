@@ -339,7 +339,7 @@ class BoundaryClientTest {
     /** A verifier as the partner holds one for a session: payment's keyring and root, in {@code sess}. */
     private Verifier partnerVerifier(String sess, ExtensionSettings settings) {
         return new Verifier(VerifierConfig.pinned(List.of(keyring), List.of(built.signedRoot()), policyPub,
-                System.currentTimeMillis(), Set.of("payment"), sess, new InMemoryNonceCache(60_000),
+                System.currentTimeMillis(), Set.of("payment"), sess, new InMemoryNonceCache(330_000),
                 System::currentTimeMillis, 30_000, 300_000, settings));
     }
 

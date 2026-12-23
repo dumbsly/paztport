@@ -276,7 +276,34 @@ class PaztportAutoConfigurationTest {
                 .withPropertyValues("paztport.max-age-ms=20000")
                 .run(context -> {
                     assertThat(context.getBean(NonceCache.class)).isInstanceOf(InMemoryNonceCache.class);
-                    assertThat(context.getBean(NonceCache.class).ttlMs()).isEqualTo(VerifierConfig.nonceTtlFor(20_000));
+                    assertThat(context.getBean(NonceCache.class).ttlMs())
+                            .isEqualTo(VerifierConfig.nonceTtlFor(20_000, 20_000));
+                });
+    }
+
+    /** The origin's window, where it is set apart, lengthens the cache: a key is kept while its origin is accepted. */
+    @Test
+    void aLongerOriginWindowLengthensTheStartersNonceCache(@TempDir Path dir) throws Exception {
+        writeWorld(dir);
+        runner.withPropertyValues(VERIFIER_PROPS)
+                .withPropertyValues(trust(dir))
+                .withPropertyValues("paztport.max-age-ms=5000", "paztport.run-max-age-ms=30000")
+                .run(context -> assertThat(context.getBean(NonceCache.class).ttlMs()).isEqualTo(35_000));
+    }
+
+    @Test
+    void anApplicationCacheThatForgetsBeforeTheOriginWindowEndsFailsAtStartup(@TempDir Path dir) throws Exception {
+        writeWorld(dir);
+        runner.withPropertyValues(VERIFIER_PROPS)
+                .withPropertyValues(trust(dir))
+                .withPropertyValues("paztport.max-age-ms=5000", "paztport.run-max-age-ms=30000")
+                .withBean(NonceCache.class, () -> new CountingCache(15_000))
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure()).rootCause().isInstanceOf(IllegalStateException.class)
+                            .hasMessageContaining("paztport.run-max-age-ms")
+                            .hasMessageContaining("15000")
+                            .hasMessageContaining("35000");
                 });
     }
 
@@ -631,7 +658,8 @@ class PaztportAutoConfigurationTest {
 
     /**
      * Every caller spends a key per response and every attesting hop one per request, so a cache that never forgot
-     * would grow without end. It must still remember for twice the call window, or the verifier refuses everything.
+     * would grow without end. It must still remember for the call window and the origin's window together, here
+     * twice the call window since the origin's defaults to it, or the verifier refuses everything.
      */
     @Test
     void theReplayCacheForgetsButNotBeforeTheVerifierNeedsIt(@TempDir Path dir) throws Exception {
@@ -644,7 +672,7 @@ class PaztportAutoConfigurationTest {
                         Verifier verifier = context.getBean(Verifier.class);
                         long ttlMs = context.getBean(NonceCache.class).ttlMs();
                         assertThat(ttlMs).isNotEqualTo(Long.MAX_VALUE)
-                                .isEqualTo(Math.max(VerifierConfig.NONCE_TTL_MS, 2 * maxAge));
+                                .isEqualTo(VerifierConfig.nonceTtlFor(maxAge, maxAge)).isEqualTo(2 * maxAge);
                         assertThat(Math.floorDiv(ttlMs, 2)).isGreaterThanOrEqualTo(maxAge);
 
                         // The guard holds, so a fresh request verifies rather than failing closed as a replay.

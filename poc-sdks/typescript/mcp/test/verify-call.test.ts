@@ -202,7 +202,11 @@ describe("verifyCall", () => {
     const r = verifyCall(w.params(), SERVER, w.cfg({ nonces }));
     expect(r.result.reason).toBe("REPLAY");
     expect(nonces.size).toBe(0); // checked before the nonce is spent
-    expect(verifyCall(w.params(), SERVER, w.cfg({ nonces: new NonceCache(2 * 5000) })).result.ok).toBe(true);
+    // the run's lifetime and the call window together is the least a cache may remember; 1 ms less fails closed
+    const short = new NonceCache(NONCE_TTL_MS - 1);
+    expect(verifyCall(w.params(), SERVER, w.cfg({ nonces: short })).result.reason).toBe("REPLAY");
+    expect(short.size).toBe(0);
+    expect(verifyCall(w.params(), SERVER, w.cfg({ nonces: new NonceCache(NONCE_TTL_MS) })).result.ok).toBe(true);
     expect(verifyCall(w.params(), SERVER, w.cfg({ nonces: new NonceCache(NaN) })).result.reason).toBe("REPLAY");
   });
   it("slashInToolNameIsChainMissing", () => {

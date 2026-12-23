@@ -11,7 +11,7 @@ import { commitBlock, EMPTY_BLOCK, makeBlock, type Block } from "../../src/stamp
 import { extensionSettings, NO_EXTENSIONS, recordExtensionSettings } from "../../src/verify/extensions.ts";
 import { NonceCache, nonceKey } from "../../src/verify/nonce.ts";
 import { readChain, signStamp, type Stamp } from "../../src/stamp/stamp.ts";
-import { verifyChain, type PinnedKeyring, type PinnedRoot, type VerifierConfig, type VerifyInput } from "../../src/verify/verify-chain.ts";
+import { CALL_MAX_AGE_MS, NONCE_TTL_MS, RUN_MAX_AGE_MS, nonceTtlFor, verifyChain, type PinnedKeyring, type PinnedRoot, type VerifierConfig, type VerifyInput } from "../../src/verify/verify-chain.ts";
 
 const NOW = 10_000_000;
 /** The pinned keyring and root's window: 2100-01-01, past every clock here. */
@@ -84,7 +84,7 @@ const cfg = (over: Partial<VerifierConfig> = {}): VerifierConfig => ({
   roots: [pinned(tree)],
   allowedOrigins: ["session"],
   sess: SESS,
-  nonces: new NonceCache(60_000),
+  nonces: new NonceCache(NONCE_TTL_MS),
   nonceKey: '["rid-1","call-1","req"]',
   now: NOW,
   policyNotAfter: POLICY_NOT_AFTER,
@@ -196,8 +196,41 @@ describe("verifyChain", () => {
   it("validPasses", () => {
     expect(verify(chain())).toEqual({ ok: true, reason: "OK", suspectSvc: "pi", suspectInst: "pi-1" });
   });
-  it("suspectIsSetOnlyAtPathNotAllowed", () => {
-    expect(verify(chain(), { proofRoute: "session/pi" })).toEqual({ ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "pi", suspectInst: "pi-1" });
+  it("anUnprovenRouteNamesNoOneWithoutAPeer", () => {
+    // no stamp covers the proof, so whoever carried the request could have dropped or swapped it
+    expect(verify(chain(), { proofRoute: "session/pi" })).toEqual({ ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "", suspectInst: "" });
+    expect(verify(chain(), { proof: null })).toEqual({ ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "", suspectInst: "" });
+  });
+  it("aPeerIsNamedForAnUnprovenRoute", () => {
+    const peer = { svc: "pi", inst: "10.0.0.7" };
+    expect(verify(chain(), { proof: null, peer })).toEqual({ ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "pi", suspectInst: "10.0.0.7" });
+  });
+  it("aKeyStaysSpentForAsLongAsItsOriginIsAccepted", () => {
+    // The last signer stamps again each second under one origin, for the run's lifetime and past it: one call passes.
+    for (const runMaxAgeMs of [CALL_MAX_AGE_MS, 30_000, RUN_MAX_AGE_MS]) {
+      const nonces = new NonceCache(nonceTtlFor(CALL_MAX_AGE_MS, runMaxAgeMs));
+      const step = runMaxAgeMs > 60_000 ? 7_000 : 1_000;
+      let accepted = 0;
+      for (let now = NOW - CALL_MAX_AGE_MS; now <= NOW + runMaxAgeMs + CALL_MAX_AGE_MS; now += step) {
+        if (verify(chain({ s1: { ts: now } }), {}, cfg({ nonces, now, runMaxAgeMs })).ok) accepted++;
+      }
+      expect(accepted, String(runMaxAgeMs)).toBe(1);
+    }
+  });
+  it("aCacheThatForgetsBeforeTheOriginLapsesIsReplay", () => {
+    for (const [callMaxAgeMs, runMaxAgeMs] of [[5_000, 5_000], [5_000, 30_000], [CALL_MAX_AGE_MS, RUN_MAX_AGE_MS], [0, 0]] as const) {
+      const need = nonceTtlFor(callMaxAgeMs, runMaxAgeMs);
+      expect(need).toBe(runMaxAgeMs + callMaxAgeMs);
+      const short = new NonceCache(need - 1);
+      expect(verify(chain(), {}, cfg({ nonces: short, callMaxAgeMs, runMaxAgeMs })).reason, `${need} - 1`).toBe("REPLAY");
+      expect(short.size).toBe(0); // refused before the key is spent
+      expect(verify(chain(), {}, cfg({ nonces: new NonceCache(need), callMaxAgeMs, runMaxAgeMs })).reason, String(need)).toBe("OK");
+    }
+    // twice the call window is no longer enough once the run outlives the call
+    const twice = new NonceCache(2 * CALL_MAX_AGE_MS);
+    expect(verify(chain(), {}, cfg({ nonces: twice, runMaxAgeMs: 30_000 })).reason).toBe("REPLAY");
+    expect(verify(chain(), {}, cfg({ nonces: new NonceCache(NaN) })).reason).toBe("REPLAY");
+    expect(verify(chain(), {}, cfg({ nonces: new NonceCache(Infinity), runMaxAgeMs: Infinity })).reason).toBe("EXPIRED");
   });
   it("suspectIsEmptyForEveryOtherRejection", () => {
     const spent = cfg();
@@ -499,7 +532,7 @@ describe("the pinned policy's window", () => {
     expect(verify(chain({ tamperS1Sig: true }), { peer: { svc: "pi", inst: "10.0.0.7" } }, c)).toEqual(expired);
   });
   it("spends no nonce", () => {
-    const nonces = new NonceCache(60_000);
+    const nonces = new NonceCache(NONCE_TTL_MS);
     expect(verify(chain(), {}, cfg({ nonces, policyNotAfter: NOW - 1 })).reason).toBe("POLICY_EXPIRED");
     expect(verify(chain(), {}, cfg({ nonces })).reason).toBe("OK");
   });
@@ -526,7 +559,7 @@ describe("several pinned keyrings and roots", () => {
   const both = ring({ session: session.publicKey, pi: pi.publicKey });
   const proofIn = (t: typeof tree): Over => ({ proof: writeToken(t.proofFor(ROUTE)) });
   const okPi = { ok: true, reason: "OK", suspectSvc: "pi", suspectInst: "pi-1" };
-  const denied = { ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "pi", suspectInst: "pi-1" };
+  const denied = { ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "", suspectInst: "" };
 
   it("aStampVerifiesUnderAKeyOnlyInTheSecondKeyring", () => {
     // the first keyring has the old pi key, or none: each key the current keyrings give is tried

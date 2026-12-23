@@ -65,7 +65,7 @@ class StamperTest {
                         ordersKey.getPublic(), "payment", paymentKey.getPublic())), notAfter)),
                 List.of(new PinnedRoot(policy.signedRoot().rootBytes(), policy.signedRoot().rootId(), notAfter)),
                 notAfter, Set.of("gateway"), "",
-                new InMemoryNonceCache(60_000), () -> NOW, 30_000, 300_000, ExtensionSettings.NONE));
+                new InMemoryNonceCache(330_000), () -> NOW, 30_000, 300_000, ExtensionSettings.NONE));
     }
 
     private static String json(List<Stamp> chain) {
@@ -165,7 +165,7 @@ class StamperTest {
         KeyringFile ring = KeyringFile.sign(Map.of("payment", Base64Url.encode(Crypto.encodePublicKey(
                 paymentKey.getPublic()))), pin, NOT_AFTER, policyKey.getPrivate());
         Verifier partner = new Verifier(VerifierConfig.pinned(List.of(ring), List.of(egress.signedRoot()), pin,
-                NOW, Set.of("payment"), sess, new InMemoryNonceCache(60_000), () -> NOW, 30_000, 300_000,
+                NOW, Set.of("payment"), sess, new InMemoryNonceCache(330_000), () -> NOW, 30_000, 300_000,
                 ExtensionSettings.NONE));
         return partner.verify(new VerifyInput(json(b.chain()), "b3", Block.toJson(List.of(NOTED)),
                 json(b.proof()), "psp", true, RID + "|payment|req", new Peer("payment", "10.0.0.1")));

@@ -28,7 +28,7 @@ export * from "./influence/label.ts";
 export * from "./influence/request.ts";
 export { responseEntries } from "./influence/response.ts";
 export {
-  CALL_MAX_AGE_MS, NONCE_TTL_MS, RUN_MAX_AGE_MS, verifyChain, type ChainVerification, type Peer, type PinnedKeyring,
+  CALL_MAX_AGE_MS, NONCE_TTL_MS, RUN_MAX_AGE_MS, nonceTtlFor, verifyChain, type ChainVerification, type Peer, type PinnedKeyring,
   type PinnedRoot, type VerifierConfig, type VerifyInput,
 } from "./verify/verify-chain.ts";
 export * from "./offline/verify-offline.ts";

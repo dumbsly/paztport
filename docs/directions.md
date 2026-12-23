@@ -87,6 +87,15 @@ These are design directions, except where a bullet says what is built.
   chain or the receiver's idempotency answers the retry before any onward call.
   Unlike the retry under interrupted work below, which the origin mints, this one is
   the caller's own.
+- **A stamp that commits to its proof.** A route's proof travels beside the chain
+  and no stamp covers it, so without a peer a verifier cannot tell a signer that
+  sent an unproven route from a carrier that dropped the proof, and
+  `PATH_NOT_ALLOWED` names no one there
+  ([limits](limits.md#using-it-soundly)). A stamp member holding the hash of the
+  proof its signer sent, as `ext` holds its block's, would make a missing or
+  altered proof a mismatch against the signer's own commitment, and an unproven
+  route the signer's doing again. It changes the signed bytes, so it takes a new
+  wire version.
 - **Revocation before expiry.** A version number in the signed keyring and root
   would let a partner refuse an issue older than the newest it has seen, but only
   once it has seen it ([limits](limits.md#using-it-soundly)). To end the window, the

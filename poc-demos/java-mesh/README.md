@@ -637,7 +637,9 @@ rest:
 - **A withheld call.** `orders` can leave `payment` uncalled, and nothing reports it.
 - **A repeated call.** A second charge that matches the facts passes the comparison.
   What stops it is the nonce key, under which `orders` may call `payment`'s `charge`
-  once per request tree.
+  once per request tree: `payment` remembers the key for as long as the gateway's
+  stamp is accepted (35 s here: the 30 s the origin is allowed and the 5 s call
+  window), on the replica that saw the call.
 - **A compromised `gateway`.** The origin can state any facts, as it can already start
   any route.
 

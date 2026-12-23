@@ -235,7 +235,7 @@ class VerifierTest {
     }
 
     private static ReasonCode run(Case c) {
-        return run(c, new InMemoryNonceCache(2 * CALL));
+        return run(c, new InMemoryNonceCache(RUN + CALL));
     }
 
     private static ReasonCode run(Case c, NonceCache cache) {
@@ -260,8 +260,10 @@ class VerifierTest {
     }
 
     @Test
-    void nonceTtlMustCoverTwiceTheCallWindowAndIsNotSpentOtherwise() {
-        assertEquals(ReasonCode.OK, run(new Case(), new InMemoryNonceCache(2 * CALL)));
+    void nonceTtlMustCoverTheRunAndCallWindowsAndIsNotSpentOtherwise() {
+        assertEquals(ReasonCode.OK, run(new Case(), new InMemoryNonceCache(RUN + CALL)));
+        // twice the call window is too short once the run outlives the call
+        assertEquals(ReasonCode.REPLAY, run(new Case(), new InMemoryNonceCache(2 * CALL)));
         boolean[] touched = {false};
         NonceCache short1 = new NonceCache() {
             @Override
@@ -272,7 +274,7 @@ class VerifierTest {
 
             @Override
             public long ttlMs() {
-                return 2 * CALL - 1;
+                return RUN + CALL - 1;
             }
         };
         assertEquals(ReasonCode.REPLAY, run(new Case(), short1));
@@ -308,7 +310,7 @@ class VerifierTest {
     }
 
     private static Verifier with(ExtensionSettings settings) {
-        return boundary(new InMemoryNonceCache(2 * CALL), CALL, RUN, settings);
+        return boundary(new InMemoryNonceCache(RUN + CALL), CALL, RUN, settings);
     }
 
     private static ReasonCode verify(Case c, String blocks, ExtensionSettings settings) {
@@ -521,7 +523,7 @@ class VerifierTest {
                 "other", Crypto.generateEd25519KeyPair().getPublic()));
         Verifier allowingOther = new Verifier(new VerifierConfig(List.of(new PinnedKeyring(ring, NOT_AFTER)),
                 List.of(root(TREE, NOT_AFTER)), NOT_AFTER, Set.of("session", "other"), "s",
-                new InMemoryNonceCache(2 * CALL), () -> NOW, CALL, RUN, ExtensionSettings.NONE));
+                new InMemoryNonceCache(RUN + CALL), () -> NOW, CALL, RUN, ExtensionSettings.NONE));
         assertEquals(ReasonCode.BAD_SIGNATURE, allowingOther.verify(signed(c, null)).reason());
     }
 
@@ -565,7 +567,7 @@ class VerifierTest {
 
             @Override
             public long ttlMs() {
-                return 2 * CALL;
+                return RUN + CALL;
             }
         };
         NonceCacheUnavailableException thrown = assertThrows(NonceCacheUnavailableException.class,
@@ -585,7 +587,7 @@ class VerifierTest {
 
             @Override
             public long ttlMs() {
-                return 2 * CALL;
+                return RUN + CALL;
             }
         };
         NonceCacheUnavailableException thrown = assertThrows(NonceCacheUnavailableException.class,
@@ -604,7 +606,7 @@ class VerifierTest {
         IllegalStateException broken = new IllegalStateException("clock down");
         Keyring ring = Keyring.of(Map.of("session", SESSION.getPublic(), "pi", PI.getPublic()));
         Verifier v = new Verifier(new VerifierConfig(List.of(new PinnedKeyring(ring, NOT_AFTER)),
-                List.of(root(TREE, NOT_AFTER)), NOT_AFTER, Set.of("session"), "s", new InMemoryNonceCache(2 * CALL),
+                List.of(root(TREE, NOT_AFTER)), NOT_AFTER, Set.of("session"), "s", new InMemoryNonceCache(RUN + CALL),
                 () -> {
                     throw broken;
                 }, CALL, RUN, ExtensionSettings.NONE));
@@ -619,6 +621,36 @@ class VerifierTest {
         return new VerifyInput(chain(new Case()), "b", null, PROOF, "target", true, nonceKey, peer);
     }
 
+    /** No stamp covers the proof, so an unproven route names the last signer only when the transport says it sent. */
+    @Test
+    void anUnprovenRouteNamesNoOneWithoutAPeer() {
+        assertEquals(new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, "", "", null),
+                with(EXAMPLE).verify(signed(new Case(), null, null, "target", "b", null)));
+        assertEquals(new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, SIGNER.svc(), SIGNER.inst(), null),
+                with(EXAMPLE).verify(signed(new Case(), null, null, "target", "b", SIGNER)));
+    }
+
+    /**
+     * The last signer stamps again each second under one origin, for the run window and past it: one call passes,
+     * since a cache sized by {@link VerifierConfig#nonceTtlFor} remembers the key while the origin is accepted.
+     */
+    @Test
+    void aKeyStaysSpentForTheOriginsLife() {
+        long[] clock = {NOW};
+        Keyring ring = Keyring.of(Map.of("session", SESSION.getPublic(), "pi", PI.getPublic()));
+        Verifier v = new Verifier(new VerifierConfig(List.of(new PinnedKeyring(ring, NOT_AFTER)),
+                List.of(root(TREE, NOT_AFTER)), NOT_AFTER, Set.of("session"), "s",
+                new InMemoryNonceCache(VerifierConfig.nonceTtlFor(CALL, RUN)), () -> clock[0], CALL, RUN,
+                ExtensionSettings.NONE));
+        int accepted = 0;
+        for (clock[0] = NOW - CALL; clock[0] <= NOW + RUN + CALL; clock[0] += 1000) {
+            if (v.verify(signed(new Case().originTs(NOW).lastTs(clock[0]), null)).reason() == ReasonCode.OK) {
+                accepted++;
+            }
+        }
+        assertEquals(1, accepted);
+    }
+
     /** A verifier pinned to a keyring valid until {@code ringNotAfter} and a root until {@code rootNotAfter}. */
     private static Verifier pinnedAt(long[] clock, long ringNotAfter, long rootNotAfter) {
         KeyPair policy = Crypto.generateEd25519KeyPair();
@@ -629,7 +661,7 @@ class VerifierTest {
         KeyringFile ring = KeyringFile.sign(services, pin, ringNotAfter, policy.getPrivate());
         SignedRoot root = SignedRoot.sign(TREE.root(), "vtest", rootNotAfter, policy.getPrivate());
         return new Verifier(VerifierConfig.pinned(List.of(ring), List.of(root), pin, clock[0], Set.of("session"), "s",
-                new InMemoryNonceCache(2 * CALL), () -> clock[0], CALL, RUN, ExtensionSettings.NONE));
+                new InMemoryNonceCache(RUN + CALL), () -> clock[0], CALL, RUN, ExtensionSettings.NONE));
     }
 
     @Test
@@ -692,7 +724,7 @@ class VerifierTest {
         for (long window : new long[] {JsonIntegers.MAX_SAFE + 1, Long.MAX_VALUE, -1, Long.MIN_VALUE}) {
             Keyring ring = Keyring.of(Map.of("session", SESSION.getPublic(), "pi", PI.getPublic()));
             Verifier v = new Verifier(new VerifierConfig(List.of(new PinnedKeyring(ring, NOT_AFTER)),
-                    List.of(root(TREE, NOT_AFTER)), window, Set.of("session"), "s", new InMemoryNonceCache(2 * CALL),
+                    List.of(root(TREE, NOT_AFTER)), window, Set.of("session"), "s", new InMemoryNonceCache(RUN + CALL),
                     () -> NOW, CALL, RUN, ExtensionSettings.NONE));
             assertEquals(new VerifyResult(ReasonCode.POLICY_EXPIRED, "", "", null), v.verify(boundaryInput("k1", null)),
                     String.valueOf(window));
@@ -700,7 +732,7 @@ class VerifierTest {
         Keyring ring = Keyring.of(Map.of("session", SESSION.getPublic(), "pi", PI.getPublic()));
         Verifier largest = new Verifier(new VerifierConfig(List.of(new PinnedKeyring(ring, NOT_AFTER)),
                 List.of(root(TREE, NOT_AFTER)), JsonIntegers.MAX_SAFE, Set.of("session"), "s",
-                new InMemoryNonceCache(2 * CALL), () -> NOW, CALL, RUN, ExtensionSettings.NONE));
+                new InMemoryNonceCache(RUN + CALL), () -> NOW, CALL, RUN, ExtensionSettings.NONE));
         assertEquals(ReasonCode.OK, largest.verify(boundaryInput("k1", null)).reason());
     }
 
@@ -714,7 +746,8 @@ class VerifierTest {
     /** What a service that acts on no extension is handed: nothing under any name, verified. */
     private static final HandOver NOTHING = new HandOver(true, List.of(), List.of(), ExtensionSettings.NONE);
     private static final VerifyResult OK_PI = new VerifyResult(ReasonCode.OK, "pi", "i", NOTHING);
-    private static final VerifyResult DENIED = new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, "pi", "i", null);
+    /** With no peer an unproven route names no one: no stamp covers the proof. */
+    private static final VerifyResult DENIED = new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, "", "", null);
     private static final VerifyResult UNSIGNED = new VerifyResult(ReasonCode.BAD_SIGNATURE, "", "", null);
 
     /** A one-leaf tree for the boundary route, its salt filled with {@code salt} so each tree has its own root. */
@@ -753,7 +786,7 @@ class VerifierTest {
     /** The boundary chain at {@code NOW}, checked against these keyrings and roots with {@code proof}. */
     private static VerifyResult under(List<PinnedKeyring> keyrings, List<PinnedRoot> roots, String proof) {
         Verifier v = new Verifier(new VerifierConfig(keyrings, roots, NOT_AFTER, Set.of("session"), "s",
-                new InMemoryNonceCache(2 * CALL), () -> NOW, CALL, RUN, ExtensionSettings.NONE));
+                new InMemoryNonceCache(RUN + CALL), () -> NOW, CALL, RUN, ExtensionSettings.NONE));
         return v.verify(new VerifyInput(chain(new Case()), "b", null, proof, "target", true, "k", null));
     }
 
@@ -878,7 +911,7 @@ class VerifierTest {
                         NOT_AFTER)),
                 List.of(new PinnedRoot(OP_POLICY.signedRoot().rootBytes(), OP_POLICY.signedRoot().rootId(),
                         NOT_AFTER)),
-                NOT_AFTER, Set.of("gateway"), "", new InMemoryNonceCache(60_000), () -> OP_NOW, 30_000, 300_000,
+                NOT_AFTER, Set.of("gateway"), "", new InMemoryNonceCache(330_000), () -> OP_NOW, 30_000, 300_000,
                 ExtensionSettings.NONE));
     }
 

@@ -261,7 +261,7 @@ public class PartnerConfiguration {
                     .pinnedClientKeys(clientKeys)
                     .clientOrigins(Set.copyOf(p.getClientOrigins()))
                     .unsafeDisabled(p.getUnsafeDisabled())
-                    .nonces(new InMemoryNonceCache(VerifierConfig.nonceTtlFor(props.getMaxAgeMs())))
+                    .nonces(new InMemoryNonceCache(VerifierConfig.nonceTtlFor(props.getMaxAgeMs(), runMaxAgeMs)))
                     .clock(clock)
                     .callMaxAgeMs(props.getMaxAgeMs())
                     .runMaxAgeMs(runMaxAgeMs)

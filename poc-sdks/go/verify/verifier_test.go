@@ -233,7 +233,7 @@ func (s *setup) named(code reason.Code) verify.Result {
 	case code == reason.PolicyExpired:
 	case s.in.Peer != nil:
 		r.SuspectSvc, r.SuspectInst = s.in.Peer.Svc, s.in.Peer.Inst
-	case code == reason.OK || code == reason.PathNotAllowed:
+	case code == reason.OK:
 		r.SuspectSvc, r.SuspectInst = "orders", "ord-1"
 	}
 	return r
@@ -306,7 +306,7 @@ var faults = []fault{
 	{"a peer with no svc", reason.PeerMismatch, func(s *setup) { s.in.Peer = &verify.Peer{} }},
 	{"no nonce key", reason.Replay, func(s *setup) { s.in.NonceKey = nil }},
 	{"a cache that forgets too soon", reason.Replay, func(s *setup) {
-		s.cfg.Nonces = verify.NewMemoryNonceCache(2*verify.CallMaxAgeMs - 1)
+		s.cfg.Nonces = verify.NewMemoryNonceCache(verify.NonceTTLMs - 1)
 	}},
 	{"a key already spent", reason.Replay, func(s *setup) {
 		c := verify.NewMemoryNonceCache(verify.NonceTTLMs)
@@ -592,19 +592,22 @@ func TestReplay(t *testing.T) {
 		}
 	}
 
+	const call, run = verify.CallMaxAgeMs, verify.RunMaxAgeMs
 	tests := []struct {
-		name      string
-		ttl, call int64
-		code      reason.Code
+		name           string
+		ttl, call, run int64
+		code           reason.Code
 	}{
-		{"a TTL of twice the window", 2 * verify.CallMaxAgeMs, verify.CallMaxAgeMs, reason.OK},
-		{"a TTL of twice the window and 1 ms", 2*verify.CallMaxAgeMs + 1, verify.CallMaxAgeMs, reason.OK},
-		{"a TTL 1 ms short", 2*verify.CallMaxAgeMs - 1, verify.CallMaxAgeMs, reason.Replay},
-		{"a TTL of 0 for a window of 0", 0, 0, reason.OK},
-		{"a TTL of -1 for a window of 0", -1, 0, reason.Replay},
-		{"a TTL of -2^63 for a window of 0", math.MinInt64, 0, reason.Replay},
-		{"a TTL of 2^63 - 1 for a window past 2^62", math.MaxInt64, math.MaxInt64/2 + 1, reason.Replay},
-		{"a TTL of 2^63 - 1 for a window of 2^62 - 1", math.MaxInt64, math.MaxInt64 / 2, reason.OK},
+		{"a TTL of the run and call windows together", run + call, call, run, reason.OK},
+		{"a TTL of the two windows and 1 ms", run + call + 1, call, run, reason.OK},
+		{"a TTL 1 ms short", run + call - 1, call, run, reason.Replay},
+		{"twice the call window, where the run window is the call window", 2 * call, call, call, reason.OK},
+		{"twice the call window, where the run outlives the call", 2 * call, call, 30000, reason.Replay},
+		{"a TTL of 0 for windows of 0", 0, 0, 0, reason.OK},
+		{"a TTL of -1 for windows of 0", -1, 0, 0, reason.Replay},
+		{"a TTL of -2^63 for windows of 0", math.MinInt64, 0, 0, reason.Replay},
+		{"a TTL of 2^63 - 1 for windows whose sum is past it", math.MaxInt64, math.MaxInt64/2 + 1, math.MaxInt64/2 + 1, reason.Replay},
+		{"a TTL of 2^63 - 1 for windows whose sum is it", math.MaxInt64, math.MaxInt64 / 2, math.MaxInt64/2 + 1, reason.OK},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -612,7 +615,7 @@ func TestReplay(t *testing.T) {
 			for i := range s.stamps {
 				s.stamps[i].TS = now
 			}
-			s.cfg.CallMaxAgeMs = tt.call
+			s.cfg.CallMaxAgeMs, s.cfg.RunMaxAgeMs = tt.call, tt.run
 			s.cfg.Nonces = verify.NewMemoryNonceCache(tt.ttl)
 			if got := s.run(t); got.Reason != tt.code {
 				t.Fatalf("Verify = %+v, want %s", got, tt.code)
@@ -777,23 +780,77 @@ func TestResult(t *testing.T) {
 
 // TestWindows pins the spec's windows and NonceTTLFor.
 func TestWindows(t *testing.T) {
-	if verify.CallMaxAgeMs != 5000 || verify.RunMaxAgeMs != 1800000 || verify.NonceTTLMs != 15000 {
+	if verify.CallMaxAgeMs != 5000 || verify.RunMaxAgeMs != 1800000 || verify.NonceTTLMs != 1805000 {
 		t.Fatal("the windows are not the spec's")
 	}
-	for call, want := range map[int64]int64{
-		math.MinInt64:       verify.NonceTTLMs,
-		-1:                  verify.NonceTTLMs,
-		0:                   verify.NonceTTLMs,
-		5000:                verify.NonceTTLMs,
-		7500:                verify.NonceTTLMs,
-		7501:                15002,
-		10000:               20000,
-		math.MaxInt64 / 2:   math.MaxInt64 - 1,
-		math.MaxInt64/2 + 1: math.MaxInt64,
-		math.MaxInt64:       math.MaxInt64,
+	for _, tt := range []struct{ call, run, want int64 }{
+		{verify.CallMaxAgeMs, verify.RunMaxAgeMs, verify.NonceTTLMs},
+		{5000, 5000, 10000},
+		{5000, 30000, 35000},
+		{0, 0, 0},
+		{10000, 10000, 20000},
+		{math.MaxInt64 / 2, math.MaxInt64/2 + 1, math.MaxInt64},
+		{math.MaxInt64/2 + 1, math.MaxInt64/2 + 1, math.MaxInt64},
+		{math.MaxInt64, math.MaxInt64, math.MaxInt64},
+		{math.MaxInt64, 0, math.MaxInt64},
+		{0, math.MaxInt64, math.MaxInt64},
 	} {
-		if got := verify.NonceTTLFor(call); got != want {
-			t.Errorf("NonceTTLFor(%d) = %d, want %d", call, got, want)
+		if got := verify.NonceTTLFor(tt.call, tt.run); got != tt.want {
+			t.Errorf("NonceTTLFor(%d, %d) = %d, want %d", tt.call, tt.run, got, tt.want)
+		}
+	}
+}
+
+// TestKeySpentForTheOriginsLife has the last signer stamp again each second under one origin, for the run
+// window and past it, at a verifier whose cache is sized by NonceTTLFor: one call passes, whatever the run
+// window, since the key is remembered for as long as the origin is accepted.
+func TestKeySpentForTheOriginsLife(t *testing.T) {
+	for _, run := range []int64{verify.CallMaxAgeMs, 30000, verify.RunMaxAgeMs} {
+		s := mesh(t)
+		clock := now
+		s.cfg.Now = func() int64 { return clock }
+		s.cfg.RunMaxAgeMs = run
+		s.cfg.Nonces = verify.NewMemoryNonceCache(verify.NonceTTLFor(s.cfg.CallMaxAgeMs, run))
+		s.stamps[0].TS = now
+		v := verify.New(s.cfg)
+		step, accepted := int64(1000), 0
+		if run > 60000 {
+			step = 7000
+		}
+		for clock = now - verify.CallMaxAgeMs; clock <= now+run+verify.CallMaxAgeMs; clock += step {
+			s.stamps[1].TS = clock
+			in := s.in
+			in.Chain = ptr(s.token(t))
+			r, err := v.Verify(t.Context(), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.OK() {
+				accepted++
+			}
+		}
+		if accepted != 1 {
+			t.Errorf("a run window of %d ms: %d calls passed under one origin, want 1", run, accepted)
+		}
+	}
+}
+
+// TestUnprovenRouteNamesNoOneWithoutAPeer sends a verified request again with its proof dropped, then
+// swapped: no stamp covers the proof, so PATH_NOT_ALLOWED names the last signer only when the transport
+// says that signer sent it.
+func TestUnprovenRouteNamesNoOneWithoutAPeer(t *testing.T) {
+	for _, proof := range []*string{nil, ptr("AAAA")} {
+		s := mesh(t)
+		s.in.Proof = proof
+		if got, want := s.run(t), (verify.Result{Reason: reason.PathNotAllowed}); got != want {
+			t.Errorf("no peer: Verify = %+v, want %+v", got, want)
+		}
+		s = mesh(t)
+		s.in.Proof = proof
+		s.in.Peer = &verify.Peer{Svc: "orders", Inst: "10.0.0.5"}
+		want := verify.Result{Reason: reason.PathNotAllowed, SuspectSvc: "orders", SuspectInst: "10.0.0.5"}
+		if got := s.run(t); got != want {
+			t.Errorf("a peer: Verify = %+v, want %+v", got, want)
 		}
 	}
 }
@@ -872,6 +929,7 @@ func TestPinned(t *testing.T) {
 			t.Fatalf("Pinned = %+v", cfg)
 		}
 		s.cfg = cfg
+		s.cfg.Nonces = verify.NewMemoryNonceCache(verify.NonceTTLFor(pinnedCallMaxAgeMs, pinnedRunMaxAgeMs))
 		if got := s.run(t); got != s.named(reason.OK) {
 			t.Fatalf("Verify = %+v under the pinned Config", got)
 		}

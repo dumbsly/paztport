@@ -31,8 +31,8 @@ import (
 func TestVectors(t *testing.T) {
 	v4 := vectors.Load(t, "v4.json")
 	cases := v4.Get("verify")
-	if cases.Len() != 90 {
-		t.Fatalf("v4.json has %d verify cases, want 90", cases.Len())
+	if cases.Len() != 95 {
+		t.Fatalf("v4.json has %d verify cases, want 95", cases.Len())
 	}
 	// The codes the section exists for, from its data, so that a filtered run still checks they occur.
 	occur := map[reason.Code]bool{}

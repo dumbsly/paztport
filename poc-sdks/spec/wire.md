@@ -984,8 +984,8 @@ event is attributable when all of these hold:
 
 - `audit` is `false`. An audit-mode verifier is measuring its rules, not refusing.
 - `suspectSvc` and `suspectInst` are both non-empty. A result that names no one does so by design: the name would
-  be unsigned, or the genuine stamp would belong to another request, so acting on it would let a forged chain
-  point at anyone.
+  be unsigned, the genuine stamp would belong to another request, or, for an unproven route with no peer, no stamp
+  covers the proof, so acting on it would let a forged chain, or a proof dropped on the way, point at anyone.
 - `reason` is one of the codes that report what the sender did: `CHAIN_MISSING`, `BAD_ORIGIN`, `BAD_SIGNATURE`,
   `BROKEN_LINK`, `EXPIRED`, `RID_MISMATCH`, `BINDING_MISMATCH`, `REPLAY`, `PATH_NOT_ALLOWED`, `SESSION_UNKNOWN`,
   `CLIENT_PATH_NOT_ALLOWED`, `EXTENSION_MISMATCH` and `PEER_MISMATCH`.

@@ -438,7 +438,8 @@ func TestCheckResponseProof(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CheckResponse: %v", err)
 			}
-			w := verify.Result{Reason: reason.PathNotAllowed, SuspectSvc: "payment", SuspectInst: "pay-1"}
+			// with no peer an unproven route names no one: no stamp covers the proof
+			w := verify.Result{Reason: reason.PathNotAllowed}
 			if got.Result != w {
 				t.Fatalf("Result = %+v, want %+v", got.Result, w)
 			}

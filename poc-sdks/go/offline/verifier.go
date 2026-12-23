@@ -137,8 +137,8 @@ func NewRecordSet(spent ...string) *RecordSet {
 // This is verification.md's offline order: check 0 runs against no clock, the record's own time standing in for
 // one; check 9c is live only, since a record does not hold the actsOn it was checked against live; and there is
 // no check 10, since a record has no peer. On OK the Result's HandOver holds, verified, one entry per stamp for
-// each extension the settings act on. OK and PATH_NOT_ALLOWED name the last stamp's svc and inst, as the live
-// verifier's do with no peer; every other result names no one, and POLICY_EXPIRED spends no key. Verify never
+// each extension the settings act on. OK names the last stamp's svc and inst, as the live verifier's does
+// with no peer; every other result names no one, and POLICY_EXPIRED spends no key. Verify never
 // panics, and a malformed input is a result.
 func (rs *RecordSet) Verify(in Input, cfg Config) verify.Result {
 	return result(rs.check(in, cfg))
@@ -179,11 +179,11 @@ func (rs *RecordSet) Call(in Input, cfg Config, s RecordedSession, items ItemChe
 	return result(code, last, h), true
 }
 
-// result names the party the spec names for code: the last stamp for OK and PATH_NOT_ALLOWED, and no one
-// otherwise; it carries h, the hand-over, which check gives only with OK.
+// result names the party the spec names for code: the last stamp for OK, and no one otherwise; it carries
+// h, the hand-over, which check gives only with OK.
 func result(code reason.Code, last stamp.Stamp, h *verify.HandOver) verify.Result {
 	r := verify.Result{Reason: code, HandOver: h}
-	if code == reason.OK || code == reason.PathNotAllowed {
+	if code == reason.OK {
 		r.SuspectSvc, r.SuspectInst = last.Svc, last.Inst
 	}
 	return r

@@ -102,7 +102,7 @@ func FuzzVerify(f *testing.F) {
 			t.Fatalf("Verify gave %q", r.Reason)
 		}
 		named := r.SuspectSvc != "" || r.SuspectInst != ""
-		if named && r.Reason != reason.OK && r.Reason != reason.PathNotAllowed {
+		if named && r.Reason != reason.OK {
 			t.Fatalf("a %s result names %q, %q", r.Reason, r.SuspectSvc, r.SuspectInst)
 		}
 		if (r.HandOver != nil) != r.OK() {

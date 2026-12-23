@@ -47,7 +47,8 @@ import org.paztport.core.stamp.Stamp;
  *     leaves this one out;
  * <li>10: with a peer, the peer's service is the last signer (PEER_MISMATCH), so a request sent again by another
  *     peer spends no nonce key;
- * <li>11: its nonce key is new to the cache, which remembers keys for at least twice the call window (REPLAY);
+ * <li>11: its nonce key is new to the cache, which remembers keys for at least the run window and the call window
+ *     together (REPLAY);
  * <li>12: the route, each {@code rcv} after the origin's service with the last left off unless
  *     {@code receiverInRoute}, is proven against a current root with the proof's {@code rootId} (PATH_NOT_ALLOWED).
  * </ul>
@@ -56,9 +57,9 @@ import org.paztport.core.stamp.Stamp;
  * per stamp. A refusal hands nothing over.
  *
  * <p>Attribution: with a peer, every result of checks 1 to 12 names it, because the transport authenticated that
- * sender whatever the chain says. Without one, only OK and PATH_NOT_ALLOWED name the last stamp, since by then
- * the signatures, receivers, times, binding, blocks and replay checks held; any earlier name would be unsigned, or
- * belong to a replayed or forwarded capture.
+ * sender whatever the chain says. Without one, only OK names the last stamp, since by then every check held; any
+ * earlier name would be unsigned, or belong to a replayed or forwarded capture, and PATH_NOT_ALLOWED names no one
+ * because no stamp covers the proof: whoever carried the request could have dropped or altered it.
  */
 public final class Verifier {
 
@@ -152,10 +153,11 @@ public final class Verifier {
             return VerifyResult.reject(ReasonCode.PEER_MISMATCH);
         }
 
-        // 11. Replay. A cache that forgets sooner than twice the call window fails closed, before spending the nonce.
+        // 11. Replay. A cache that forgets sooner than the run window and the call window together could forget a
+        // key while its origin is still accepted, and the last signer could then stamp again under that origin and
+        // spend the key a second time, so it fails closed, before spending the nonce.
         long ttl = cfg.nonces().ttlMs();
-        if (in.nonceKey() == null || ttl < 0 || Math.floorDiv(ttl, 2) < cfg.callMaxAgeMs()
-                || seenBefore(in.nonceKey(), now)) {
+        if (in.nonceKey() == null || ttl < 0 || !remembersForTheRun(ttl) || seenBefore(in.nonceKey(), now)) {
             return VerifyResult.reject(ReasonCode.REPLAY);
         }
 
@@ -174,6 +176,18 @@ public final class Verifier {
             return cfg.nonces().seenBefore(key, now);
         } catch (Exception e) {
             throw new NonceCacheUnavailableException(e);
+        }
+    }
+
+    /**
+     * Whether a cache that remembers a key for {@code ttl} ms remembers it for the run window and the call window
+     * together, in exact longs: windows whose sum does not fit a long are longer than any cache remembers.
+     */
+    private boolean remembersForTheRun(long ttl) {
+        try {
+            return Math.addExact(cfg.runMaxAgeMs(), cfg.callMaxAgeMs()) <= ttl;
+        } catch (ArithmeticException e) {
+            return false;
         }
     }
 
