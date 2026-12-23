@@ -32,7 +32,7 @@ an add-on uses, its row says so.
 | Read | What to look for | Lines |
 |---|---|---|
 | [spec: The protocol](../poc-sdks/spec/README.md#the-protocol) | What the core is, what a profile and an extension are, and the design choices: the receiver check, operations, one version, one byte form, the signed keyring, the transport peer, extensions. | 52 |
-| [wire.md: Encodings](../poc-sdks/spec/wire.md#encodings) | Base64url, the domain prefixes, suites and key texts, the bytes every signature is over, and the `ed25519` suite's rule that every signature check applies (check 3). | 130 |
+| [wire.md: Encodings](../poc-sdks/spec/wire.md#encodings) | Base64url, the domain prefixes, suites and key texts, the bytes every signature is over, and the `ed25519` suite's rule that every signature check applies (check 3). | 128 |
 | [wire.md: JSON](../poc-sdks/spec/wire.md#json) | How an object is read strictly from its bytes and written as one byte form; check 1 reads the chain this way. | 173 |
 | [wire.md: Keys and files](../poc-sdks/spec/wire.md#keys-and-files) | The one form a key is written in, its key text, and the files a service loads its material from. | 39 |
 | [wire.md: Stamps](../poc-sdks/spec/wire.md#stamps) | A stamp's members, the eleven its signature covers, the proof commitment among them, and the rules each is held to. | 91 |
@@ -74,7 +74,7 @@ an add-on uses, its row says so.
 | [policy/validity.ts](../poc-sdks/typescript/core/src/policy/validity.ts) | A valid `notAfter`, and `policyNotAfter` from several keyrings and roots (check 0). | 34 |
 | [policy/policy.ts](../poc-sdks/typescript/core/src/policy/policy.ts) | How the owner builds a tree: random slots, a fresh `rootId`, and each service's proof bundle. | 110 |
 | [verify/reason.ts](../poc-sdks/typescript/core/src/verify/reason.ts) | The codes as types; only the live order's belong to this sitting. | 137 |
-| **Total** | | 3,908 |
+| **Total** | | 3,906 |
 
 ## Influence and the owner-aware rule
 

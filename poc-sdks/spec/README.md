@@ -254,8 +254,6 @@ the spec's objects and times, never from any implementation's record format:
   `MALFORMED_REPLY` otherwise. Its `OK` cases carry the reply of the `sessionReply` case "entry-key form attested",
   whose check that section pins.
 
-<a id="v4json"></a>
-
 ### v5.json
 
 `v5.json` records version 5. It is written by TypeScript's exporter,
@@ -436,8 +434,6 @@ under test. A `sessionReply` case's `requires`, `[]` when absent, is what the cl
 `recordedLocalStep` step's blocks are, unless the case's name says otherwise, the origin's, naming `influence` with
 `[]`, and the client hop's, holding the session's entries. The file's `about` gives the shape of `sessionRequirement`
 and of each section of `influence`.
-
-<a id="http-v4json"></a>
 
 ### http-v5.json
 

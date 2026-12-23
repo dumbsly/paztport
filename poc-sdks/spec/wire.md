@@ -99,8 +99,6 @@ offered as a whole signature of the suite that uses that algorithm alone, under 
 reason a keygen MUST make fresh key material for each suite, and MUST NOT write one key's bytes under two suite
 names.
 
-<a id="signatures"></a>
-
 ### The `ed25519` suite
 
 The suite `ed25519` is pure Ed25519 (RFC 8032), with no pre-hash and no context, over the [signed bytes](#suites).
