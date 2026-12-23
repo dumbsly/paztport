@@ -15,15 +15,13 @@ import io.micrometer.core.instrument.Timer;
 import io.micrometer.observation.ObservationRegistry;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.PolicyBuilder;
 import org.paztport.core.session.ReplyCert;
@@ -72,9 +70,9 @@ class MetricsWiringTest {
             ObservationAutoConfiguration.class, MetricsAutoConfiguration.class,
             CompositeMeterRegistryAutoConfiguration.class, SimpleMetricsExportAutoConfiguration.class));
 
-    private final KeyPair gateway = Crypto.generateEd25519KeyPair();
-    private final KeyPair payment = Crypto.generateEd25519KeyPair();
-    private final KeyPair policy = Crypto.generateEd25519KeyPair();
+    private final SigningKey gateway = SigningKey.generate();
+    private final SigningKey payment = SigningKey.generate();
+    private final SigningKey policy = SigningKey.generate();
     private PolicyBuilder.Result built;
 
     /** A verifying payment service that is also an origin, so it stamps what it sends and checks the answers. */
@@ -87,16 +85,16 @@ class MetricsWiringTest {
      * starts its own chains and ignores the one a request brings.
      */
     private String[] payment(Path dir, boolean origin) throws Exception {
-        String policyKey = Base64Url.encode(Crypto.encodePublicKey(policy.getPublic()));
+        String policyKey = policy.verifyKey().text();
         Files.writeString(dir.resolve("payment.key"),
-                Base64Url.encode(Crypto.encodePrivateKey(payment.getPrivate())));
+                payment.text());
         Files.writeString(dir.resolve("policy.pub"), policyKey + "\n");
         JSON.writeValue(dir.resolve("keyring.json").toFile(), KeyringFile.sign(
-                Map.of("gateway", Base64Url.encode(Crypto.encodePublicKey(gateway.getPublic())),
-                        "payment", Base64Url.encode(Crypto.encodePublicKey(payment.getPublic()))), policyKey,
-                NOT_AFTER, policy.getPrivate()));
+                Map.of("gateway", gateway.verifyKey().text(),
+                        "payment", payment.verifyKey().text()), policyKey,
+                NOT_AFTER, policy));
         built = PolicyBuilder.build(List.of(List.of("gateway", "payment")), 4, NOT_AFTER,
-                policy.getPrivate());
+                policy);
         JSON.writeValue(dir.resolve("root.json").toFile(), built.signedRoot());
         return new String[] {
             "paztport.service-name=payment", "paztport.verify=true", "paztport.origin=" + origin,
@@ -112,20 +110,20 @@ class MetricsWiringTest {
      * signed under its own pin, and the pin of one client organisation it attests.
      */
     private String[] partner(Path dir) throws Exception {
-        KeyPair psp = Crypto.generateEd25519KeyPair();
-        String policyKey = Base64Url.encode(Crypto.encodePublicKey(policy.getPublic()));
-        String pspKey = Base64Url.encode(Crypto.encodePublicKey(psp.getPublic()));
-        String ledgerKey = Base64Url.encode(Crypto.encodePublicKey(Crypto.generateEd25519KeyPair().getPublic()));
-        Files.writeString(dir.resolve("psp.key"), Base64Url.encode(Crypto.encodePrivateKey(psp.getPrivate())));
+        SigningKey psp = SigningKey.generate();
+        String policyKey = policy.verifyKey().text();
+        String pspKey = psp.verifyKey().text();
+        String ledgerKey = SigningKey.generate().verifyKey().text();
+        Files.writeString(dir.resolve("psp.key"), psp.text());
         Files.writeString(dir.resolve("policy.pub"), policyKey + "\n");
         Files.writeString(dir.resolve("shop-policy.pub"),
-                Base64Url.encode(Crypto.encodePublicKey(Crypto.generateEd25519KeyPair().getPublic())) + "\n");
+                SigningKey.generate().verifyKey().text() + "\n");
         JSON.writeValue(dir.resolve("keyring.json").toFile(), KeyringFile.sign(
-                Map.of("psp", pspKey, "ledger", ledgerKey), policyKey, NOT_AFTER, policy.getPrivate()));
+                Map.of("psp", pspKey, "ledger", ledgerKey), policyKey, NOT_AFTER, policy));
         JSON.writeValue(dir.resolve("root.json").toFile(),
-                PolicyBuilder.build(List.of(List.of("psp", "ledger")), 4, NOT_AFTER, policy.getPrivate()).signedRoot());
+                PolicyBuilder.build(List.of(List.of("psp", "ledger")), 4, NOT_AFTER, policy).signedRoot());
         Files.writeString(dir.resolve("reply-cert.json"), ReplyCert.issue(policyKey, "psp", pspKey,
-                System.currentTimeMillis() + 7 * 86_400_000L, policy.getPrivate()).toJson());
+                System.currentTimeMillis() + 7 * 86_400_000L, policy).toJson());
         return new String[] {
             "paztport.service-name=psp", "paztport.partner.enabled=true",
             "paztport.key-path=" + dir.resolve("psp.key"),
@@ -246,7 +244,7 @@ class MetricsWiringTest {
             assertThat(refused.getContentAsString()).contains("CHAIN_MISSING");
 
             byte[] body = "{\"amount\":100}".getBytes();
-            Stamper.Stamped stamped = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> "rid-1",
+            Stamper.Stamped stamped = new Stamper("gateway", "gw-1", gateway, true, () -> "rid-1",
                     () -> System.currentTimeMillis())
                     .next(null, "payment", RequestBinding.compute("POST", "/pay", body), Block.EMPTY,
                             built.bundles().get("gateway"));

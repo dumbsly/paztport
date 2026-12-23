@@ -14,42 +14,82 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.RawEd25519;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 
 class ReplyCertTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final KeyPair POLICY = Crypto.generateEd25519KeyPair();
-    private static final KeyPair OTHER = Crypto.generateEd25519KeyPair();
-    private static final KeyPair ENTRY = Crypto.generateEd25519KeyPair();
+    private static final SigningKey POLICY = SigningKey.generate();
+    private static final SigningKey OTHER = SigningKey.generate();
+    private static final SigningKey ENTRY = SigningKey.generate();
     private static final long NOT_AFTER = 1_798_761_600_000L;
     private static final long MAX_SAFE = (1L << 53) - 1;
 
-    private static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    private static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 
     private static ReplyCert issued() {
-        return ReplyCert.issue(pub(POLICY), "mcp-entry", pub(ENTRY), NOT_AFTER, POLICY.getPrivate());
+        return ReplyCert.issue(pub(POLICY), "mcp-entry", pub(ENTRY), NOT_AFTER, POLICY);
     }
 
     private static JsonNode json(String text) throws Exception {
         return JSON.readTree(text);
     }
 
+    /**
+     * wire.md, The reply certificate: its policy and key are key texts. A certified key in a suite this SDK does not
+     * implement reads and the certificate verifies; a malformed one refuses the certificate, and an issuer refuses
+     * to sign it. Nothing verifies under a pin in another suite, whichever suite line was signed, nor over an
+     * earlier wire version's bytes.
+     */
+    @Test
+    void aCertificateHoldsKeyTextsAndVerifiesUnderNoPinItCannotUse() {
+        String pin = POLICY.verifyKey().text();
+        String bare = pin.substring("ed25519.".length());
+        ReplyCert other = ReplyCert.issue(pin, "entry", "mldsa44.AAAA", NOT_AFTER, POLICY);
+        assertTrue(ReplyCert.parse(other.toFile()).verifies(pin));
+        assertThrows(IllegalArgumentException.class, () -> ReplyCert.issue(pin, "entry", bare, NOT_AFTER, POLICY));
+        assertThrows(IllegalArgumentException.class,
+                () -> ReplyCert.issue(bare, "entry", ENTRY.verifyKey().text(), NOT_AFTER, POLICY));
+        ReplyCert good = ReplyCert.issue(pin, "entry", ENTRY.verifyKey().text(), NOT_AFTER, POLICY);
+        assertEquals("member key is not a key text", assertThrows(IllegalArgumentException.class,
+                () -> ReplyCert.parse(good.toFile().replace(ENTRY.verifyKey().text(), bare))).getMessage());
+        assertEquals("member policy is not a key text", assertThrows(IllegalArgumentException.class,
+                () -> ReplyCert.parse(good.toFile().replace(pin, bare))).getMessage());
+
+        String relabelled = "mldsa44" + pin.substring("ed25519".length());
+        // signed by the policy key over the bytes naming ed25519, and over those naming the pin's own suite
+        ReplyCert asEd25519 = ReplyCert.issue(relabelled, "entry", ENTRY.verifyKey().text(), NOT_AFTER, POLICY);
+        assertFalse(asEd25519.verifies(relabelled));
+        String overItsOwn = Base64Url.encode(RawEd25519.sign(POLICY,
+                ReplyCert.signingBytes(relabelled, "entry", ENTRY.verifyKey().text(), NOT_AFTER)));
+        assertFalse(new ReplyCert(relabelled, "entry", ENTRY.verifyKey().text(), NOT_AFTER, overItsOwn)
+                .verifies(relabelled));
+        String v5 = new String(ReplyCert.signingBytes(pin, "entry", ENTRY.verifyKey().text(), NOT_AFTER),
+                StandardCharsets.UTF_8);
+        String v4 = "paztport-reply-cert\n" + v5.substring("paztport-reply-cert\ned25519\n".length());
+        assertFalse(new ReplyCert(pin, "entry", ENTRY.verifyKey().text(), NOT_AFTER,
+                Base64Url.encode(RawEd25519.sign(POLICY, v4.getBytes(StandardCharsets.UTF_8)))).verifies(pin));
+        assertTrue(good.verifies(pin), "the control");
+    }
+
     @Test
     void signsTheFourFieldsUnderADomainPrefix() {
-        assertEquals("paztport-reply-cert\n{\"key\":\"K\",\"notAfter\":1798761600000,\"policy\":\"P\",\"svc\":\"s\"}",
-                new String(ReplyCert.signingBytes("P", "s", "K", NOT_AFTER), StandardCharsets.UTF_8));
-        assertEquals(
-                "paztport-reply-cert\n{\"key\":\"K\",\"notAfter\":9007199254740991,\"policy\":\"P\",\"svc\":\"s\"}",
-                new String(ReplyCert.signingBytes("P", "s", "K", MAX_SAFE), StandardCharsets.UTF_8));
+        assertEquals("paztport-reply-cert\ned25519\n{\"key\":\"K\",\"notAfter\":1798761600000,"
+                + "\"policy\":\"ed25519.AAAA\",\"svc\":\"s\"}",
+                new String(ReplyCert.signingBytes("ed25519.AAAA", "s", "K", NOT_AFTER), StandardCharsets.UTF_8));
+        // the suite line is the suite the policy key names
+        assertEquals("paztport-reply-cert\nmldsa44\n{\"key\":\"K\",\"notAfter\":9007199254740991,"
+                + "\"policy\":\"mldsa44.AAAA\",\"svc\":\"s\"}",
+                new String(ReplyCert.signingBytes("mldsa44.AAAA", "s", "K", MAX_SAFE), StandardCharsets.UTF_8));
+        assertThrows(IllegalArgumentException.class, () -> ReplyCert.signingBytes("P", "s", "K", NOT_AFTER));
     }
 
     @Test
@@ -83,14 +123,14 @@ class ReplyCertTest {
     @Test
     void signedByAnotherPolicyKeyFails() {
         // Names the pinned policy key, but the signature is another key's.
-        ReplyCert forged = ReplyCert.issue(pub(POLICY), "mcp-entry", pub(ENTRY), NOT_AFTER, OTHER.getPrivate());
+        ReplyCert forged = ReplyCert.issue(pub(POLICY), "mcp-entry", pub(ENTRY), NOT_AFTER, OTHER);
         assertFalse(forged.verifies(pub(POLICY)));
     }
 
     @Test
     void policyNotThePinFails() {
         // A sound certificate from another policy key: it verifies under its own key, never under the pin.
-        ReplyCert other = ReplyCert.issue(pub(OTHER), "mcp-entry", pub(ENTRY), NOT_AFTER, OTHER.getPrivate());
+        ReplyCert other = ReplyCert.issue(pub(OTHER), "mcp-entry", pub(ENTRY), NOT_AFTER, OTHER);
         assertTrue(other.verifies(pub(OTHER)));
         assertFalse(other.verifies(pub(POLICY)));
     }
@@ -113,9 +153,9 @@ class ReplyCertTest {
     @Test
     void issueRefusesAnOutOfRangeNotAfter() {
         assertThrows(IllegalArgumentException.class,
-                () -> ReplyCert.issue(pub(POLICY), "mcp-entry", pub(ENTRY), -1, POLICY.getPrivate()));
+                () -> ReplyCert.issue(pub(POLICY), "mcp-entry", pub(ENTRY), -1, POLICY));
         assertThrows(IllegalArgumentException.class,
-                () -> ReplyCert.issue(pub(POLICY), "mcp-entry", pub(ENTRY), MAX_SAFE + 1, POLICY.getPrivate()));
+                () -> ReplyCert.issue(pub(POLICY), "mcp-entry", pub(ENTRY), MAX_SAFE + 1, POLICY));
         assertThrows(IllegalArgumentException.class, () -> ReplyCert.signingBytes("P", "s", "K", -1));
     }
 

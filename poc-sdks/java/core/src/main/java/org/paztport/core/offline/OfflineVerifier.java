@@ -34,16 +34,19 @@ import org.paztport.core.verify.VerifyResult;
  *     call window after it (EXPIRED), each limit the configuration's or, where it gives none, its live default;
  *     then the origin binds the run's recorded prompt (PROMPT_MISMATCH);
  * <li>8: the last stamp binds {@code expectedBind} (BINDING_MISMATCH);
+ * <li>8b: as live, on the proof recorded with the chain: the stamp whose {@code rcv} ends the route commits to it,
+ *     or holds {@code ""} for a chain recorded with none (PROOF_MISMATCH), before the record's key is spent;
  * <li>9a and 9b: the blocks read, one per stamp, each matching its stamp's {@code ext} (EXTENSION_MISMATCH), and
  *     with an allowed list of the verifier's own every name is in it (EXTENSION_NOT_ALLOWED); 9c is live only, as
  *     a record does not hold the {@code actsOn} the call was held to;
  * <li>10: there is no peer offline, as a record has no transport;
  * <li>11: its nonce key has not been spent anywhere in the record set (REPLAY), which a live cache that
  *     forgets after its window cannot show;
- * <li>12: the route is proven against a root that counts, with the proof's {@code rootId} (PATH_NOT_ALLOWED).
+ * <li>12: the route is proven against a root that counts, with the proof's {@code rootId} (PATH_NOT_ALLOWED); a
+ *     call's unproven route names its last signer, whose stamp committed to the proof, and a response's no one.
  * </ul>
  *
- * <p>Checks 1 to 6, 8, 9a, 9b and 12 are {@link ChainChecks}, the live verifier's own code. On OK the result holds
+ * <p>Checks 1 to 6, 8, 8b, 9a, 9b and 12 are {@link ChainChecks}, the live verifier's own code. On OK the result holds
  * the hand-over, verified, for the names the configuration acts on. {@link #verify} never throws on malformed
  * input; it is a typed rejection.
  */
@@ -101,6 +104,12 @@ public final class OfflineVerifier {
             return result(bound);
         }
 
+        // 8b. The proof recorded is the one its stamp signed for, before the record's key is spent.
+        ChainChecks.ProofCheck proof = ChainChecks.checkProof(stamps, in.receiverInRoute(), in.proof());
+        if (proof.failure() != null) {
+            return result(proof.failure());
+        }
+
         // 9a-9b. The blocks; 9c is live only.
         ChainChecks.BlocksCheck blocks = ChainChecks.checkBlocks(stamps, in.blocks(), cfg.extensions(), false);
         if (blocks.failure() != null) {
@@ -115,7 +124,8 @@ public final class OfflineVerifier {
         seen.add(in.nonceKey());
 
         // 12. Route proven against a root that counts for the record; on OK, the hand-over.
-        VerifyResult routed = ChainChecks.checkRoute(stamps, in.receiverInRoute(), in.proof(), roots, blocks.blocks(),
+        VerifyResult routed = ChainChecks.checkRoute(stamps, in.receiverInRoute(), proof.proof(), roots,
+                blocks.blocks(),
                 cfg.extensions());
         return new OfflineResult(routed.reason(), routed.suspectSvc(), routed.suspectInst(), routed.handOver());
     }

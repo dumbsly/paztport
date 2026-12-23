@@ -4,9 +4,6 @@
 package org.paztport.core.session;
 
 import java.io.ByteArrayOutputStream;
-import java.nio.charset.StandardCharsets;
-import java.security.PrivateKey;
-import java.security.PublicKey;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -14,6 +11,8 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Supplier;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.internal.JsonValue;
 import org.paztport.core.internal.JsonWriter;
@@ -31,13 +30,15 @@ public final class Sessions {
     private static final String REPLY_DOMAIN = "paztport-session-reply\n";
     private static final String ATTESTED = "attested";
     private static final String UNSAFE = "unsafe";
+    /** A handshake nonce is exactly this many bytes. */
+    private static final int NONCE_BYTES = 16;
 
     private Sessions() {
     }
 
     /** 16 fresh random bytes, base64url. */
     public static String newNonce() {
-        return Base64Url.encode(Crypto.randomBytes(16));
+        return Base64Url.encode(Crypto.randomBytes(NONCE_BYTES));
     }
 
     /** A root's wire form: JSON null when there is none, its {@code notAfter} written inside it. */
@@ -61,21 +62,24 @@ public final class Sessions {
     }
 
     /**
-     * Whether a well-shaped request may open a session at all: the nonce is 16 bytes, a present client root's
-     * signature is 64, and the keyring and policy key can be canonicalised. A server answers a request that fails
-     * this with an error other than Method not found and leaves its current session in place.
+     * Whether a well-shaped request may open a session at all (spec sessions.md, The request): the nonce is 16
+     * bytes, a present client root's {@code sig} is canonical base64url, and the keyring and policy key can be
+     * canonicalised. The length of the root's signature is not looked at: one of the wrong length for its key's suite
+     * is a signature that does not verify, and the session is unsafe. A server answers a request that fails this with
+     * an error other than Method not found and leaves its current session in place.
      */
     public static boolean opensSession(SessionRequest req) {
-        return length(req.nonce(), 16)
-                && (req.clientRoot() == null || length(req.clientRoot().sig(), 64))
+        return decoded(req.nonce()) != null && decoded(req.nonce()).length == NONCE_BYTES
+                && (req.clientRoot() == null || decoded(req.clientRoot().sig()) != null)
                 && keysHash(req.clientPolicyKey(), req.clientKeyring()) != null;
     }
 
-    private static boolean length(String b64, int n) {
+    /** What canonical base64url {@code b64} decodes to, or null when it is not that. */
+    private static byte[] decoded(String b64) {
         try {
-            return Base64Url.decode(b64).length == n;
+            return b64 == null ? null : Base64Url.decode(b64);
         } catch (IllegalArgumentException e) {
-            return false;
+            return null;
         }
     }
 
@@ -99,20 +103,22 @@ public final class Sessions {
     }
 
     /**
-     * Binds both roots, both nonces and the client's policy key and keyring. A null root signature means that root
-     * is absent, and the flags byte says so. Returns null when any part is not exactly the length it must be (or
-     * cannot be decoded or canonicalised), so there is no session id for it.
+     * Binds both roots, both nonces and the client's policy key and keyring (spec sessions.md, The session id):
+     * {@code b64url(H(0x02 || flags || H(clientRootSig) || H(serverRootSig) || clientNonce || serverNonce ||
+     * keysHash))}. A null root signature means that root is absent, and the flags byte says so. A root's signature
+     * may decode to any number of bytes: the id takes its hash, so every part has a fixed length whatever suite the
+     * root's key is in. Returns null when a nonce is not exactly 16 bytes, or a part cannot be decoded or
+     * canonicalised, so there is no session id for it.
      */
     public static String deriveSessionId(String clientRootSig, String serverRootSig, String clientNonce,
             String serverNonce, String clientPolicyKey, Map<String, String> clientKeyring) {
         try {
-            byte[] clientSig = clientRootSig == null ? new byte[0] : Base64Url.decode(clientRootSig);
-            byte[] serverSig = serverRootSig == null ? new byte[0] : Base64Url.decode(serverRootSig);
+            byte[] clientSig = clientRootSig == null ? new byte[0] : Crypto.sha256(Base64Url.decode(clientRootSig));
+            byte[] serverSig = serverRootSig == null ? new byte[0] : Crypto.sha256(Base64Url.decode(serverRootSig));
             byte[] cn = Base64Url.decode(clientNonce);
             byte[] sn = Base64Url.decode(serverNonce);
             byte[] keys = keysHash(clientPolicyKey, clientKeyring);
-            if (keys == null || clientSig.length != (clientRootSig == null ? 0 : 64)
-                    || serverSig.length != (serverRootSig == null ? 0 : 64) || cn.length != 16 || sn.length != 16) {
+            if (keys == null || cn.length != NONCE_BYTES || sn.length != NONCE_BYTES) {
                 return null;
             }
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -131,9 +137,11 @@ public final class Sessions {
 
     /**
      * {@code "attested"} only when both roots verify under their own side's policy key, the client's policy key is
-     * pinned, the client's keyring is signed by it, and at {@code nowMs} the client's root and keyring and this
+     * pinned (compared as text), the client's keyring is signed by it, and at {@code nowMs} the client's root and
+     * keyring and this
      * side's own root and keyring are all current; otherwise {@code "unsafe"}. With no pins every session is unsafe.
-     * Never throws.
+     * Never throws. A key this SDK cannot use verifies nothing, so a pinned client key in a suite it does not
+     * implement, or a client root whose signature is not the length its key's suite gives, opens the session unsafe.
      *
      * <p>Each signature is checked over its object's window: a root over its own {@code notAfter}, the keyring over
      * {@code clientKeyringNotAfter} (see {@link SessionRequest#clientKeyringFile}). A window is trusted only because
@@ -147,10 +155,10 @@ public final class Sessions {
      * has expired therefore opens every new session unsafe and goes on serving unattested callers, rather than
      * stopping; sessions it attested earlier are verified against the client's material, which has its own window.
      */
-    public static String status(SessionRequest req, SignedRoot ownRoot, KeyringFile ownKeyring, PublicKey ownPolicyKey,
+    public static String status(SessionRequest req, SignedRoot ownRoot, KeyringFile ownKeyring, VerifyKey ownPolicyKey,
             Set<String> pinnedClientKeys, long nowMs) {
         try {
-            PublicKey clientKey = Crypto.decodePublicKey(Base64Url.decode(req.clientPolicyKey()));
+            VerifyKey clientKey = VerifyKey.parse(req.clientPolicyKey());
             KeyringFile clientKeyring = req.clientKeyringFile();
             boolean ok = req.clientRoot() != null && ownRoot != null && ownKeyring != null
                     && pinnedClientKeys.contains(req.clientPolicyKey())
@@ -165,22 +173,20 @@ public final class Sessions {
     }
 
     /**
-     * The bytes the reply signature covers: a domain prefix, then the JCS of the reply without its signature. For a
-     * reply read from its bytes these are the bytes received less {@code sig}, since a reply reads only from its
-     * canonical bytes and only with the members it has.
+     * The bytes the reply signature covers under a key of the suite {@code suite}, the entry service's key in the
+     * entry-key form and the server policy key in the policy-key form: the domain prefix, the suite's name and a line
+     * feed, then the JCS of the reply without its signature. For a reply read from its bytes the last are the bytes
+     * received less {@code sig}, since a reply reads only from its canonical bytes and only with the members it has.
      */
-    public static byte[] replySigningBytes(SessionReply reply) {
-        Map<String, JsonValue> body = new LinkedHashMap<>(reply.tree().members());
-        body.remove("sig");
-        return withDomain(JsonWriter.wire(new JsonValue.Obj(body)));
+    public static byte[] replySigningBytes(SessionReply reply, String suite) {
+        return Crypto.signedBytes(REPLY_DOMAIN, suite, replyBody(reply));
     }
 
-    private static byte[] withDomain(byte[] json) {
-        byte[] prefix = REPLY_DOMAIN.getBytes(StandardCharsets.UTF_8);
-        byte[] out = new byte[prefix.length + json.length];
-        System.arraycopy(prefix, 0, out, 0, prefix.length);
-        System.arraycopy(json, 0, out, prefix.length, json.length);
-        return out;
+    /** The JCS bytes of the reply without its {@code sig}. */
+    private static byte[] replyBody(SessionReply reply) {
+        Map<String, JsonValue> body = new LinkedHashMap<>(reply.tree().members());
+        body.remove("sig");
+        return JsonWriter.wire(new JsonValue.Obj(body));
     }
 
     /**
@@ -191,12 +197,12 @@ public final class Sessions {
      * the reply says. In the entry-key form {@code serverKeyringNotAfter} must be the window
      * {@code serverKeyringSig} was made over, the keyring's own, or the client's check of that signature fails.
      */
-    public static SessionReply signReply(SessionReply unsigned, PrivateKey signingKey) {
+    public static SessionReply signReply(SessionReply unsigned, SigningKey signingKey) {
         SessionReply bare = new SessionReply(unsigned.serverRoot(), unsigned.serverPolicyKey(),
                 unsigned.serverKeyring(), unsigned.serverKeyringSig(), unsigned.serverKeyringNotAfter(),
                 unsigned.serverReplyCert(), unsigned.nonce(), unsigned.sess(), unsigned.status(), unsigned.disabled(),
                 unsigned.extensions(), null);
-        String sig = Base64Url.encode(Crypto.sign(signingKey, replySigningBytes(bare)));
+        String sig = Base64Url.encode(signingKey.sign(REPLY_DOMAIN, replyBody(bare)));
         return new SessionReply(bare.serverRoot(), bare.serverPolicyKey(), bare.serverKeyring(),
                 bare.serverKeyringSig(), bare.serverKeyringNotAfter(), bare.serverReplyCert(), bare.nonce(),
                 bare.sess(), bare.status(), bare.disabled(), bare.extensions(), sig);
@@ -268,7 +274,7 @@ public final class Sessions {
                 return false;
             }
             // An attested reply has passed with both roots present, and the server's verified under the pin.
-            PublicKey clientKey = Crypto.decodePublicKey(Base64Url.decode(req.clientPolicyKey()));
+            VerifyKey clientKey = VerifyKey.parse(req.clientPolicyKey());
             KeyringFile clientKeyring = req.clientKeyringFile();
             return clientKeyring.verifies(req.clientPolicyKey()) && req.clientRoot().verify(clientKey)
                     && req.clientRoot().isCurrent(at) && clientKeyring.isCurrent(at);
@@ -357,16 +363,17 @@ public final class Sessions {
      * Whether the server's signatures on a reply verify, judged at no time: the reply names the pin as its policy
      * key, its {@code sig} verifies under the key its form names ({@link #replySigner}, which checks the keyring's and
      * the certificate's signatures in the entry-key form), and its root, when there is one, verifies under the pin
-     * over its own {@code notAfter}. Only then does a window the reply holds count. Throws on a pin that is not a key.
+     * over its own {@code notAfter}. Only then does a window the reply holds count. Nothing verifies under a pin this
+     * SDK cannot use. Throws on a pin that is not a key text.
      */
     private static boolean serverSignaturesVerify(SessionReply reply, String pinnedServerPolicyKey,
             String serverEntry) {
         if (!reply.serverPolicyKey().equals(pinnedServerPolicyKey)) {
             return false;
         }
-        PublicKey pin = Crypto.decodePublicKey(Base64Url.decode(pinnedServerPolicyKey));
-        PublicKey signer = replySigner(reply, pin, pinnedServerPolicyKey, serverEntry);
-        return signer != null && Crypto.verify(signer, replySigningBytes(reply), Base64Url.decode(reply.sig()))
+        VerifyKey pin = VerifyKey.parse(pinnedServerPolicyKey);
+        VerifyKey signer = replySigner(reply, pin, pinnedServerPolicyKey, serverEntry);
+        return signer != null && signer.verify(REPLY_DOMAIN, replyBody(reply), Base64Url.decode(reply.sig()))
                 && (reply.serverRoot() == null || reply.serverRoot().verify(pin));
     }
 
@@ -398,7 +405,7 @@ public final class Sessions {
      * the window is judged. A reply read holds a keyring signature only beside its window. Says nothing about time:
      * see {@link #serverCurrent}, which is what says the certificate's key is still current.
      */
-    private static PublicKey replySigner(SessionReply reply, PublicKey pin, String pinText, String serverEntry) {
+    private static VerifyKey replySigner(SessionReply reply, VerifyKey pin, String pinText, String serverEntry) {
         boolean hasRingSig = reply.serverKeyringSig() != null;
         boolean hasCert = reply.serverReplyCert() != null;
         if (!hasRingSig && !hasCert) {
@@ -412,6 +419,6 @@ public final class Sessions {
                 || !cert.key().equals(reply.serverKeyring().get(serverEntry))) {
             return null;
         }
-        return Crypto.decodePublicKey(Base64Url.decode(cert.key()));
+        return VerifyKey.parse(cert.key());
     }
 }

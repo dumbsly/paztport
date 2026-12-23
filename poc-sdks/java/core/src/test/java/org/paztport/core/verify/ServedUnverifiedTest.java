@@ -8,26 +8,25 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.security.PrivateKey;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.stamp.Block;
 import org.paztport.core.stamp.Chains;
 import org.paztport.core.stamp.Stamp;
 
 class ServedUnverifiedTest {
 
-    private static final PrivateKey KEY = Crypto.generateEd25519KeyPair().getPrivate();
+    private static final SigningKey KEY = SigningKey.generate();
     private static final ExtensionSettings EXAMPLE = ExtensionSettings.of(Set.of("example"), Set.of("example"));
 
     private static final Block NAMED = Block.of(Map.of("example", List.of("{\"note\":\"n1\"}", "7")), List.of());
     private static final Block OTHER = Block.of(Map.of("other", List.of("1"), "example", List.of("2")), List.of());
 
     private static Stamp stamp(String svc, Block block, String prev) {
-        return Stamp.sign(svc, "i", "r", 1L, "s", "next", "b", block.commit(), prev, KEY);
+        return Stamp.sign(svc, "i", "r", 1L, "s", "next", "b", block.commit(), "", prev, KEY);
     }
 
     private static String chain(Block first, Block second) {
@@ -104,7 +103,7 @@ class ServedUnverifiedTest {
     void aBadSignatureDoesNotMatter() {
         Stamp good = stamp("gateway", NAMED, "");
         Stamp bad = new Stamp(good.svc(), good.inst(), good.rid(), good.ts(), good.sess(), good.rcv(), good.bind(),
-                good.ext(), good.prev(), good.sig().equals("AAAA") ? "BBBB" : "AAAA");
+                good.ext(), "", good.prev(), good.sig().equals("AAAA") ? "BBBB" : "AAAA");
         ServedUnverified s = served(Chains.toJson(List.of(bad)), Block.toJson(List.of(NAMED)));
         assertTrue(s.blocksMatch());
         assertEquals(List.of(new HandOver.StampItems("gateway", List.of("{\"note\":\"n1\"}", "7"))),

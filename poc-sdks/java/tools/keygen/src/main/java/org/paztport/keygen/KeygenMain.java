@@ -7,7 +7,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
@@ -17,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.paztport.core.crypto.KeyFiles;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.BoundaryInfluence;
 import org.paztport.core.policy.OwnMaterial;
@@ -35,8 +35,15 @@ import org.paztport.core.policy.OwnMaterial;
  * therefore not a usable name, and names must be unique across services and TLS-only names. Only names are
  * logged; private key material never is.
  *
+ * <p>Each signature key is written as its key text (spec wire.md, Suites), in the suite {@code ed25519}: the
+ * service and policy private keys in {@code <svc>.key} and {@code policy.key}, the policy pin in {@code policy.pub},
+ * and every public key in {@code keyring.json}. Key material is made fresh for the suite on every run; a key file of
+ * an earlier wire version, which names no suite, is not read by this version and is replaced by running keygen
+ * again.
+ *
  * <p>Every key is new on each run except {@code boundary.key}, the egress's boundary key (32 random bytes as
- * base64url), which is written only when it does not exist: rotating it would make every influence entry the
+ * bare base64url: it keys a MAC, not a signature, so it names no suite), which is written only when it does not
+ * exist: rotating it would make every influence entry the
  * egress has sent unopenable. An existing one that does not decode to 32 bytes is refused, naming the file, before
  * anything is written: kept, it would fail the egress on every start, and replaced, it would rotate the key. It
  * belongs to the one egress service of the mesh and its replicas, never to another service.
@@ -80,10 +87,10 @@ public final class KeygenMain {
         Files.writeString(outDir.resolve("keyring.json"), KeyGenerator.toKeyring(result, keyringNotAfter).toFile());
         Files.writeString(outDir.resolve("policy.pub"), KeyGenerator.policyPublicKey(result) + "\n");
 
-        for (Map.Entry<String, KeyPair> e : result.services().entrySet()) {
-            KeyFiles.writePrivateKey(outDir.resolve(e.getKey() + ".key"), e.getValue().getPrivate());
+        for (Map.Entry<String, SigningKey> e : result.services().entrySet()) {
+            KeyFiles.writePrivateKey(outDir.resolve(e.getKey() + ".key"), e.getValue());
         }
-        KeyFiles.writePrivateKey(outDir.resolve("policy.key"), result.policy().getPrivate());
+        KeyFiles.writePrivateKey(outDir.resolve("policy.key"), result.policy());
         if (!keepBoundaryKey) {
             byte[] key = new byte[BoundaryInfluence.KEY_LENGTH];
             new SecureRandom().nextBytes(key);

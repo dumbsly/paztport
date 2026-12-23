@@ -6,14 +6,12 @@ package org.paztport.spring.operation;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.MerkleProof;
 import org.paztport.core.policy.OperationTable;
@@ -46,10 +44,10 @@ final class OperationWorld {
             new Operation("amend", "PUT", "/charge"),
             new Operation("amendRefund", "PUT", "/charge", new OperationTable.Condition("mode", "refund"))));
 
-    final KeyPair policy = Crypto.generateEd25519KeyPair();
-    final KeyPair gateway = Crypto.generateEd25519KeyPair();
-    final KeyPair orders = Crypto.generateEd25519KeyPair();
-    final KeyPair payment = Crypto.generateEd25519KeyPair();
+    final SigningKey policy = SigningKey.generate();
+    final SigningKey gateway = SigningKey.generate();
+    final SigningKey orders = SigningKey.generate();
+    final SigningKey payment = SigningKey.generate();
     final Path dir;
 
     OperationWorld(Path dir) {
@@ -84,16 +82,16 @@ final class OperationWorld {
     PolicyBuilder.Result write(List<List<String>> routes) throws IOException {
         String pin = pub(policy);
         Files.writeString(dir.resolve("policy.pub"), pin + "\n");
-        Files.writeString(dir.resolve("gateway.key"), Base64Url.encode(Crypto.encodePrivateKey(gateway.getPrivate())));
-        Files.writeString(dir.resolve("orders.key"), Base64Url.encode(Crypto.encodePrivateKey(orders.getPrivate())));
+        Files.writeString(dir.resolve("gateway.key"), gateway.text());
+        Files.writeString(dir.resolve("orders.key"), orders.text());
         Files.writeString(dir.resolve("payment.key"),
-                Base64Url.encode(Crypto.encodePrivateKey(payment.getPrivate())));
+                payment.text());
         Files.writeString(dir.resolve("keyring.json"), KeyringFile.sign(
                 Map.of("gateway", pub(gateway), "orders", pub(orders), "payment", pub(payment)), pin, NOT_AFTER,
-                policy.getPrivate()).toFile());
+                policy).toFile());
         Files.writeString(dir.resolve("ops-orders.json"), ORDERS.toFile());
         Files.writeString(dir.resolve("ops-payment.json"), PAYMENT.toFile());
-        PolicyBuilder.Result built = PolicyBuilder.build(routes, 4, NOT_AFTER, policy.getPrivate());
+        PolicyBuilder.Result built = PolicyBuilder.build(routes, 4, NOT_AFTER, policy);
         Files.writeString(dir.resolve("root.json"), built.signedRoot().toFile());
         for (Map.Entry<String, ProofBundle> bundle : built.bundles().entrySet()) {
             writeBundle(bundle.getValue());
@@ -129,7 +127,7 @@ final class OperationWorld {
                 "paztport.origins=gateway"), Stream.of(more)).toArray(String[]::new);
     }
 
-    private static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    private static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 }

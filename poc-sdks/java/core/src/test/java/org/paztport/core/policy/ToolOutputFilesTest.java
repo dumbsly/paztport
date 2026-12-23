@@ -13,14 +13,14 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.paztport.core.crypto.Crypto;
 import org.paztport.core.crypto.KeyFiles;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.internal.JsonReader;
 import org.paztport.core.internal.JsonWriter;
 
@@ -31,23 +31,23 @@ class ToolOutputFilesTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    private final KeyPair gateway = Crypto.generateEd25519KeyPair();
-    private final KeyPair policy = Crypto.generateEd25519KeyPair();
+    private final SigningKey gateway = SigningKey.generate();
+    private final SigningKey policy = SigningKey.generate();
 
     @Test
     void loadsPrivateKeyKeyringPolicyPinRootAndBundleFromFiles(@TempDir Path dir) throws Exception {
         // Write a world shaped exactly like keygen/policy-tool output.
-        Files.writeString(dir.resolve("gateway.key"), Base64Url.encode(Crypto.encodePrivateKey(gateway.getPrivate())));
+        Files.writeString(dir.resolve("gateway.key"), gateway.text());
 
-        String policyPub = Base64Url.encode(Crypto.encodePublicKey(policy.getPublic()));
+        String policyPub = policy.verifyKey().text();
         Files.writeString(dir.resolve("policy.pub"), "  " + policyPub + "\n");
         KeyringFile keyring = KeyringFile.sign(
-                Map.of("gateway", Base64Url.encode(Crypto.encodePublicKey(gateway.getPublic()))),
-                policyPub, NOT_AFTER, policy.getPrivate());
+                Map.of("gateway", gateway.verifyKey().text()),
+                policyPub, NOT_AFTER, policy);
         Files.writeString(dir.resolve("keyring.json"), keyring.toFile());
 
         MerkleTree tree = MerkleTree.build(List.of(new MerkleLeaf(Crypto.randomBytes(16), "gateway/orders")), 8, "v1");
-        SignedRoot signedRoot = SignedRoot.sign(tree.root(), "v1", NOT_AFTER, policy.getPrivate());
+        SignedRoot signedRoot = SignedRoot.sign(tree.root(), "v1", NOT_AFTER, policy);
         Files.writeString(dir.resolve("root.json"), signedRoot.toFile());
 
         ProofBundle bundle =
@@ -64,8 +64,8 @@ class ToolOutputFilesTest {
         byte[] msg = "x".getBytes(StandardCharsets.UTF_8);
         assertEquals(policyPub, pin, "the pin is the file's text, trimmed");
         assertTrue(loadedKeyring.verifies(pin), "the keyring must verify under the loaded pin");
-        assertTrue(Crypto.verify(Keyring.fromFile(loadedKeyring).keyFor("gateway"), msg, Crypto.sign(priv, msg)));
-        assertTrue(loadedRoot.verify(Crypto.decodePublicKey(Base64Url.decode(pin))),
+        assertTrue(Keyring.fromFile(loadedKeyring).keyFor("gateway").verify("d\n", msg, priv.sign("d\n", msg)));
+        assertTrue(loadedRoot.verify(VerifyKey.parse(pin)),
                 "root must verify against the pinned policy key");
         assertNotNull(loadedBundle.proofFor("gateway/orders"));
     }
@@ -73,13 +73,13 @@ class ToolOutputFilesTest {
     /** A root or keyring whose {@code notAfter} is not a protocol integer is refused at startup, never truncated. */
     @Test
     void refusesANotAfterThatIsNotAnInteger(@TempDir Path dir) throws Exception {
-        String policyPub = Base64Url.encode(Crypto.encodePublicKey(policy.getPublic()));
-        SignedRoot root = SignedRoot.sign(Crypto.sha256("r".getBytes()), "v1", 1_798_761_600_000L, policy.getPrivate());
+        String policyPub = policy.verifyKey().text();
+        SignedRoot root = SignedRoot.sign(Crypto.sha256("r".getBytes()), "v1", 1_798_761_600_000L, policy);
         ObjectNode rootJson = (ObjectNode) JSON.readTree(root.toJson());
         rootJson.put("notAfter", 1.5);
         JSON.writeValue(dir.resolve("root.json").toFile(), rootJson);
         KeyringFile ring = KeyringFile.sign(Map.of("gateway", policyPub), policyPub, 1_798_761_600_000L,
-                policy.getPrivate());
+                policy);
         ObjectNode ringJson = (ObjectNode) JSON.readTree(ring.toJson());
         ringJson.put("notAfter", 1.5);
         JSON.writeValue(dir.resolve("keyring.json").toFile(), ringJson);

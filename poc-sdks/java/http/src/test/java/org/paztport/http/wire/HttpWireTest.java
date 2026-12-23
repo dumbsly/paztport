@@ -10,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -18,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.ContentLabel;
 import org.paztport.core.influence.Influence;
@@ -26,6 +26,7 @@ import org.paztport.core.influence.InfluenceEntry;
 import org.paztport.core.internal.JsonReader;
 import org.paztport.core.policy.Keyring;
 import org.paztport.core.policy.PolicyBuilder;
+import org.paztport.core.policy.ProofBundle;
 import org.paztport.core.stamp.Block;
 import org.paztport.core.stamp.Stamp;
 import org.paztport.core.stamp.Stamper;
@@ -63,18 +64,18 @@ class HttpWireTest {
     /** Payment's response block: it acts on influence and labels its answer. */
     private static final Block LABELLED = ContentLabel.block(LABELS, List.of());
 
-    private final KeyPair gatewayKey = Crypto.generateEd25519KeyPair();
-    private final KeyPair ordersKey = Crypto.generateEd25519KeyPair();
-    private final KeyPair paymentKey = Crypto.generateEd25519KeyPair();
+    private final SigningKey gatewayKey = SigningKey.generate();
+    private final SigningKey ordersKey = SigningKey.generate();
+    private final SigningKey paymentKey = SigningKey.generate();
     private final PolicyBuilder.Result policy = PolicyBuilder.build(
             List.of(List.of("gateway", "orders", "payment")), 4,
-                    NOT_AFTER, Crypto.generateEd25519KeyPair().getPrivate());
+                    NOT_AFTER, SigningKey.generate());
     private final PolicyBuilder.Result ops = PolicyBuilder.build(
             List.of(List.of("gateway", "orders", "payment#charge")), 4,
-                    NOT_AFTER, Crypto.generateEd25519KeyPair().getPrivate());
+                    NOT_AFTER, SigningKey.generate());
 
-    private Stamper stamper(String svc, KeyPair key, boolean origin) {
-        return new Stamper(svc, svc + "-1", key.getPrivate(), origin, () -> RID, () -> NOW);
+    private Stamper stamper(String svc, SigningKey key, boolean origin) {
+        return new Stamper(svc, svc + "-1", key, origin, () -> RID, () -> NOW);
     }
 
     private Verifier verifier(ExtensionSettings settings) {
@@ -88,8 +89,8 @@ class HttpWireTest {
     private Verifier verifier(PolicyBuilder.Result p, NonceCache nonces, ExtensionSettings settings) {
         long notAfter = p.signedRoot().notAfter();
         return new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gatewayKey.getPublic(), "orders",
-                        ordersKey.getPublic(), "payment", paymentKey.getPublic())), notAfter)),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gatewayKey.verifyKey(), "orders",
+                        ordersKey.verifyKey(), "payment", paymentKey.verifyKey())), notAfter)),
                 List.of(new PinnedRoot(p.signedRoot().rootBytes(), p.signedRoot().rootId(), notAfter)),
                 notAfter, Set.of("gateway"), "", nonces, () -> NOW, 30_000, 300_000, settings));
     }
@@ -108,6 +109,14 @@ class HttpWireTest {
                 p.bundles().get("gateway"));
         return stamper("orders", ordersKey, false).next(first.chain(), receiver, bind, ordersBlock,
                 p.bundles().get("orders"));
+    }
+
+    /** The request to payment as orders sends it with {@code bundle}; null is no bundle, so no proof. */
+    private Stamper.Stamped sentWith(ProofBundle bundle) {
+        Stamper.Stamped first = stamper("gateway", gatewayKey, true).next(List.of(), "orders", "b1", Block.EMPTY,
+                null);
+        return stamper("orders", ordersKey, false).next(first.chain(), "payment",
+                RequestBinding.compute("POST", "/pay", BODY), Block.EMPTY, bundle);
     }
 
     private static String token(String text) {
@@ -363,10 +372,24 @@ class HttpWireTest {
                 HttpWire.request(null, proof, null, "POST", "/pay", BODY, "payment", null, null)).reason());
         assertEquals(ReasonCode.EXTENSION_MISMATCH, verifier().verify(
                 HttpWire.request(chain, proof, "%%%", "POST", "/pay", BODY, "payment", null, null)).reason());
-        assertEquals(ReasonCode.PATH_NOT_ALLOWED, verifier().verify(
+        // An absent or unreadable proof is no proof received. The last stamp committed to the one it was sent
+        // with, so check 8b refuses (verification.md, HTTP requests and responses).
+        assertEquals(ReasonCode.PROOF_MISMATCH, verifier().verify(
                 HttpWire.request(chain, null, null, "POST", "/pay", BODY, "payment", null, null)).reason());
-        assertEquals(ReasonCode.PATH_NOT_ALLOWED, verifier().verify(
+        assertEquals(ReasonCode.PROOF_MISMATCH, verifier().verify(
                 HttpWire.request(chain, "%%%", null, "POST", "/pay", BODY, "payment", null, null)).reason());
+        // Where the last stamp holds "", its signer having sent no proof, the route is not proven.
+        Stamper.Stamped bare = sentWith(null);
+        assertNull(bare.proof());
+        assertEquals("", bare.chain().get(bare.chain().size() - 1).proof());
+        String unproven = HttpWire.encodeChain(bare.chain());
+        assertEquals(ReasonCode.PATH_NOT_ALLOWED, verifier().verify(
+                HttpWire.request(unproven, null, null, "POST", "/pay", BODY, "payment", null, null)).reason());
+        assertEquals(ReasonCode.PATH_NOT_ALLOWED, verifier().verify(
+                HttpWire.request(unproven, "%%%", null, "POST", "/pay", BODY, "payment", null, null)).reason());
+        // and a proof sent beside it, which it did not sign for, is a mismatch
+        assertEquals(ReasonCode.PROOF_MISMATCH, verifier().verify(
+                HttpWire.request(unproven, proof, null, "POST", "/pay", BODY, "payment", null, null)).reason());
         assertEquals("\"malformed\"", HttpWire.decodeChain("%%%"));
         assertNull(HttpWire.decodeChain(" "));
         assertNull(HttpWire.decodeProof("%%%"));
@@ -544,12 +567,12 @@ class HttpWireTest {
     @Test
     void responseCheckRidTheBindingCannotCarry() {
         // A newline in the rid cannot be bound, so a verifier cannot compute the binding and must reject.
-        Stamper.Stamped first = new Stamper("gateway", "gw-1", gatewayKey.getPrivate(), true, () -> "a\nb", () -> NOW)
+        Stamper.Stamped first = new Stamper("gateway", "gw-1", gatewayKey, true, () -> "a\nb", () -> NOW)
                 .next(List.of(), "orders", "b1", Block.EMPTY, policy.bundles().get("gateway"));
         Stamper.Stamped s = stamper("orders", ordersKey, false).next(first.chain(), "payment", "b2", Block.EMPTY,
                 policy.bundles().get("orders"));
-        Stamp stamp = Stamp.sign("payment", "payment-1", "a\nb", NOW, "", "orders", "x", "",
-                s.chain().get(1).sig(), paymentKey.getPrivate());
+        Stamp stamp = Stamp.sign("payment", "payment-1", "a\nb", NOW, "", "orders", "x", "", "",
+                s.chain().get(1).sig(), paymentKey);
         var check = check(s, emptyBlocks(s), HttpWire.encodeResponse(stamp, Block.EMPTY));
         assertEquals(ReasonCode.BINDING_MISMATCH, check.result().reason());
     }
@@ -557,10 +580,10 @@ class HttpWireTest {
     @Test
     void responseCheckLoneSurrogateRid() {
         // Unsigned stamps are fine here: the binding is computed before any signature is looked at.
-        Stamp first = new Stamp("gateway", "gw-1", "\uD800", NOW, "", "orders", "b1", "", "", "");
-        Stamp second = new Stamp("orders", "ord-1", "\uD800", NOW, "", "payment", "b2", "", "x", "");
-        Stamp response = Stamp.sign("payment", "payment-1", RID, NOW, "", "orders", "x", "", "y",
-                paymentKey.getPrivate());
+        Stamp first = new Stamp("gateway", "gw-1", "\uD800", NOW, "", "orders", "b1", "", "", "", "");
+        Stamp second = new Stamp("orders", "ord-1", "\uD800", NOW, "", "payment", "b2", "", "", "x", "");
+        Stamp response = Stamp.sign("payment", "payment-1", RID, NOW, "", "orders", "x", "", "", "y",
+                paymentKey);
         var check = HttpWire.verifyResponse(verifier(), List.of(first, second), List.of(Block.EMPTY, Block.EMPTY),
                 null, HttpWire.encodeResponse(response, Block.EMPTY), 200, BODY, "orders", null);
         assertEquals(ReasonCode.BINDING_MISMATCH, check.result().reason());

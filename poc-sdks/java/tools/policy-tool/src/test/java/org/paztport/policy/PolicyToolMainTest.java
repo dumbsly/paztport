@@ -20,16 +20,15 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.security.KeyPair;
-import java.security.PrivateKey;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.paztport.core.crypto.Crypto;
 import org.paztport.core.crypto.KeyFiles;
+import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.internal.JsonReader;
 import org.paztport.core.internal.JsonWriter;
@@ -54,10 +53,10 @@ class PolicyToolMainTest {
             """;
 
     /** Writes the policy key, a keyring it signed, and the paths file: what a rebuild reads. */
-    private KeyPair writeWorld(Path keys, Path pathsYaml) throws Exception {
-        KeyPair policy = Crypto.generateEd25519KeyPair();
+    private SigningKey writeWorld(Path keys, Path pathsYaml) throws Exception {
+        SigningKey policy = SigningKey.generate();
         Files.createDirectories(keys);
-        Files.writeString(keys.resolve("policy.key"), Base64Url.encode(Crypto.encodePrivateKey(policy.getPrivate())));
+        Files.writeString(keys.resolve("policy.key"), policy.text());
         writeKeyring(keys, policy, policy);
         Files.writeString(pathsYaml, PATHS_YAML);
         return policy;
@@ -209,12 +208,12 @@ class PolicyToolMainTest {
         Path keys = dir.resolve("keys");
         Path pathsYaml = dir.resolve("paths.yaml");
         Path out = dir.resolve("out");
-        KeyPair policy = writeWorld(keys, pathsYaml);
+        SigningKey policy = writeWorld(keys, pathsYaml);
 
         PolicyToolMain.run(pathsYaml, keys, out, 8);
 
         SignedRoot root = SignedRoot.load(out.resolve("root.json"));
-        assertTrue(root.verify(policy.getPublic()));
+        assertTrue(root.verify(policy.verifyKey()));
     }
 
     /** The root is signed vouching for its routes for seven days from the run. */
@@ -223,7 +222,7 @@ class PolicyToolMainTest {
         Path keys = dir.resolve("keys");
         Path pathsYaml = dir.resolve("paths.yaml");
         Path out = dir.resolve("out");
-        KeyPair policy = writeWorld(keys, pathsYaml);
+        SigningKey policy = writeWorld(keys, pathsYaml);
 
         long before = System.currentTimeMillis();
         PolicyToolMain.run(pathsYaml, keys, out, 8);
@@ -232,7 +231,7 @@ class PolicyToolMainTest {
         SignedRoot root = SignedRoot.load(out.resolve("root.json"));
         assertTrue(root.notAfter() >= before + 7 * DAY_MS && root.notAfter() <= after + 7 * DAY_MS,
                 String.valueOf(root.notAfter()));
-        assertTrue(root.verify(policy.getPublic()));
+        assertTrue(root.verify(policy.verifyKey()));
     }
 
     @Test
@@ -240,7 +239,7 @@ class PolicyToolMainTest {
         Path keys = dir.resolve("keys");
         Path pathsYaml = dir.resolve("paths.yaml");
         Path out = dir.resolve("out");
-        KeyPair policy = writeWorld(keys, pathsYaml);
+        SigningKey policy = writeWorld(keys, pathsYaml);
 
         PolicyToolMain.run(pathsYaml, keys, out, 8);
 
@@ -256,15 +255,15 @@ class PolicyToolMainTest {
     private static final long NOT_AFTER = 1_798_761_600_000L;
     private static final long DAY_MS = 86_400_000L;
 
-    private static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    private static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 
     /** Writes keys/keyring.json naming orders' key, signed by {@code signer} and naming {@code policy}. */
-    private static String writeKeyring(Path keys, KeyPair policy, KeyPair signer) throws Exception {
-        String orders = pub(Crypto.generateEd25519KeyPair());
-        KeyringFile ring = KeyringFile.sign(Map.of("gateway", pub(Crypto.generateEd25519KeyPair()), "orders", orders),
-                pub(policy), KEYRING_NOT_AFTER, signer.getPrivate());
+    private static String writeKeyring(Path keys, SigningKey policy, SigningKey signer) throws Exception {
+        String orders = pub(SigningKey.generate());
+        KeyringFile ring = KeyringFile.sign(Map.of("gateway", pub(SigningKey.generate()), "orders", orders),
+                pub(policy), KEYRING_NOT_AFTER, signer);
         JSON.writeValue(keys.resolve("keyring.json").toFile(), ring);
         return orders;
     }
@@ -274,7 +273,7 @@ class PolicyToolMainTest {
         Path keys = dir.resolve("keys");
         Path pathsYaml = dir.resolve("paths.yaml");
         Path out = dir.resolve("out");
-        KeyPair policy = writeWorld(keys, pathsYaml);
+        SigningKey policy = writeWorld(keys, pathsYaml);
         String orders = writeKeyring(keys, policy, policy);
 
         PolicyToolMain.run(pathsYaml, keys, out, 8, "orders", NOT_AFTER);
@@ -315,7 +314,7 @@ class PolicyToolMainTest {
         Path keys = dir.resolve("keys");
         Path pathsYaml = dir.resolve("paths.yaml");
         Path out = dir.resolve("out");
-        KeyPair policy = writeWorld(keys, pathsYaml);
+        SigningKey policy = writeWorld(keys, pathsYaml);
         writeKeyring(keys, policy, policy);
 
         PolicyToolMain.run(pathsYaml, keys, out, 8);
@@ -328,10 +327,10 @@ class PolicyToolMainTest {
         Path keys = dir.resolve("keys");
         Path pathsYaml = dir.resolve("paths.yaml");
         Path out = dir.resolve("out");
-        KeyPair policy = writeWorld(keys, pathsYaml);
+        SigningKey policy = writeWorld(keys, pathsYaml);
         writeKeyring(keys, policy, policy);
         KeyringFile signed = KeyringFile.load(keys.resolve("keyring.json"));
-        KeyringFile tampered = new KeyringFile(Map.of("orders", pub(Crypto.generateEd25519KeyPair())),
+        KeyringFile tampered = new KeyringFile(Map.of("orders", pub(SigningKey.generate())),
                 signed.policy(), signed.sig(), signed.notAfter());
         JSON.writeValue(keys.resolve("keyring.json").toFile(), tampered);
 
@@ -353,7 +352,7 @@ class PolicyToolMainTest {
         Path out = dir.resolve("out");
         writeWorld(keys, pathsYaml);
         // A sound keyring, but of a policy key other than keys/policy.key.
-        KeyPair other = Crypto.generateEd25519KeyPair();
+        SigningKey other = SigningKey.generate();
         writeKeyring(keys, other, other);
 
         assertThrows(IllegalArgumentException.class,
@@ -382,7 +381,7 @@ class PolicyToolMainTest {
         Path keys = dir.resolve("keys");
         Path pathsYaml = dir.resolve("paths.yaml");
         Path out = dir.resolve("out");
-        KeyPair policy = writeWorld(keys, pathsYaml);
+        SigningKey policy = writeWorld(keys, pathsYaml);
         writeKeyring(keys, policy, policy);
 
         assertThrows(IllegalArgumentException.class,
@@ -422,7 +421,7 @@ class PolicyToolMainTest {
         Path keys = dir.resolve("keys");
         Path pathsYaml = dir.resolve("paths.yaml");
         Path out = dir.resolve("out");
-        KeyPair policy = writeWorld(keys, pathsYaml);
+        SigningKey policy = writeWorld(keys, pathsYaml);
         KeyringFile before = KeyringFile.load(keys.resolve("keyring.json"));
         long notAfter = PolicyToolMain.policyNotAfter("30", System.currentTimeMillis());
 
@@ -430,7 +429,7 @@ class PolicyToolMainTest {
 
         SignedRoot root = SignedRoot.load(out.resolve("root.json"));
         assertEquals(notAfter, root.notAfter());
-        assertTrue(root.verify(policy.getPublic()));
+        assertTrue(root.verify(policy.verifyKey()));
         KeyringFile ring = KeyringFile.load(keys.resolve("keyring.json"));
         assertEquals(notAfter, ring.notAfter());
         assertTrue(ring.verifies(pub(policy)));
@@ -456,7 +455,7 @@ class PolicyToolMainTest {
         Path pathsYaml = dir.resolve("paths.yaml");
         Path out = dir.resolve("out");
         writeWorld(keys, pathsYaml);
-        KeyPair other = Crypto.generateEd25519KeyPair();
+        SigningKey other = SigningKey.generate();
         writeKeyring(keys, other, other);
         Map<Path, String> before = snapshot(keys);
 
@@ -465,8 +464,8 @@ class PolicyToolMainTest {
         assertFalse(Files.exists(out));
 
         // Signed by this policy key, but naming another: it does not verify under the key it names.
-        KeyPair policy = Crypto.generateEd25519KeyPair();
-        Files.writeString(keys.resolve("policy.key"), Base64Url.encode(Crypto.encodePrivateKey(policy.getPrivate())));
+        SigningKey policy = SigningKey.generate();
+        Files.writeString(keys.resolve("policy.key"), policy.text());
         writeKeyring(keys, other, policy);
         before = snapshot(keys);
         assertThrows(IllegalArgumentException.class, () -> PolicyToolMain.run(pathsYaml, keys, out, 8));
@@ -488,7 +487,7 @@ class PolicyToolMainTest {
         Path keys = dir.resolve("keys");
         Path pathsYaml = dir.resolve("paths.yaml");
         Path out = dir.resolve("out");
-        KeyPair policy = writeWorld(keys, pathsYaml);
+        SigningKey policy = writeWorld(keys, pathsYaml);
         long now = System.currentTimeMillis();
         PolicyToolMain.run(pathsYaml, keys, out, 8, now + DAY_MS, null, 0);
         SignedRoot built = SignedRoot.load(out.resolve("root.json"));
@@ -506,7 +505,7 @@ class PolicyToolMainTest {
         assertEquals(built.root(), renewed.root());
         assertEquals(later, renewed.notAfter());
         assertTrue(renewed.notAfter() > built.notAfter());
-        assertTrue(renewed.verify(policy.getPublic()));
+        assertTrue(renewed.verify(policy.verifyKey()));
         Map<Path, String> after = new TreeMap<>(snapshot(out));
         after.remove(out.resolve("root.json"));
         after.remove(out.resolve("reply-cert.json"));
@@ -534,9 +533,9 @@ class PolicyToolMainTest {
         writeWorld(keys, pathsYaml);
         PolicyToolMain.run(pathsYaml, keys, out, 8);
         SignedRoot built = SignedRoot.load(out.resolve("root.json"));
-        KeyPair other = Crypto.generateEd25519KeyPair();
+        SigningKey other = SigningKey.generate();
         JSON.writeValue(out.resolve("root.json").toFile(),
-                SignedRoot.sign(built.rootBytes(), built.rootId(), KEYRING_NOT_AFTER, other.getPrivate()));
+                SignedRoot.sign(built.rootBytes(), built.rootId(), KEYRING_NOT_AFTER, other));
         Map<Path, String> before = snapshot(keys, out);
 
         assertThrows(IllegalArgumentException.class,
@@ -564,7 +563,7 @@ class PolicyToolMainTest {
         writeWorld(keys, pathsYaml);
         PolicyToolMain.run(pathsYaml, keys, out, 8);
         KeyringFile signed = KeyringFile.load(keys.resolve("keyring.json"));
-        KeyPair other = Crypto.generateEd25519KeyPair();
+        SigningKey other = SigningKey.generate();
         writeKeyring(keys, other, other);
         Map<Path, String> before = snapshot(keys, out);
 
@@ -584,14 +583,14 @@ class PolicyToolMainTest {
         Path keys = dir.resolve("keys");
         Path pathsYaml = dir.resolve("paths.yaml");
         Path out = dir.resolve("out");
-        KeyPair policy = writeWorld(keys, pathsYaml);
+        SigningKey policy = writeWorld(keys, pathsYaml);
         PolicyToolMain.run(pathsYaml, keys, out, 8);
         SignedRoot built = SignedRoot.load(out.resolve("root.json"));
         KeyringFile ring = KeyringFile.load(keys.resolve("keyring.json"));
         long later = System.currentTimeMillis() + 30 * DAY_MS;
 
-        JSON.writeValue(out.resolve("root.json").toFile(), built.renewed(1000, policy.getPrivate()));
-        JSON.writeValue(keys.resolve("keyring.json").toFile(), ring.renewed(1000, policy.getPrivate()));
+        JSON.writeValue(out.resolve("root.json").toFile(), built.renewed(1000, policy));
+        JSON.writeValue(keys.resolve("keyring.json").toFile(), ring.renewed(1000, policy));
         PolicyToolMain.renew(keys, out, later, null, 0);
         assertRenewed(keys, out, built, policy, later);
     }
@@ -605,14 +604,15 @@ class PolicyToolMainTest {
         Path keys = dir.resolve("keys");
         Path pathsYaml = dir.resolve("paths.yaml");
         Path out = dir.resolve("out");
-        KeyPair policy = writeWorld(keys, pathsYaml);
+        SigningKey policy = writeWorld(keys, pathsYaml);
         PolicyToolMain.run(pathsYaml, keys, out, 8);
         SignedRoot built = SignedRoot.load(out.resolve("root.json"));
         KeyringFile ring = KeyringFile.load(keys.resolve("keyring.json"));
         String rootFile = Files.readString(out.resolve("root.json"));
 
         Files.writeString(out.resolve("root.json"), "{\"rootId\":\"" + built.rootId() + "\",\"root\":\""
-                + built.root() + "\",\"sig\":\"" + sign(policy, built.rootId() + "|" + built.root()) + "\"}");
+                + built.root() + "\",\"sig\":\"" + sign(policy, "paztport-root\n", "{\"root\":\"" + built.root()
+                + "\",\"rootId\":\"" + built.rootId() + "\"}") + "\"}");
         Map<Path, String> before = snapshot(keys, out);
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> PolicyToolMain.renew(keys, out, KEYRING_NOT_AFTER, null, 0));
@@ -623,7 +623,7 @@ class PolicyToolMainTest {
         String services = JSON.writeValueAsString(new TreeMap<>(ring.services()));
         String body = "{\"policy\":\"" + ring.policy() + "\",\"services\":" + services + "}";
         Files.writeString(keys.resolve("keyring.json"), "{\"services\":" + services + ",\"policy\":\"" + ring.policy()
-                + "\",\"sig\":\"" + sign(policy, "paztport-keyring\n" + body) + "\"}");
+                + "\",\"sig\":\"" + sign(policy, "paztport-keyring\n", body) + "\"}");
         before = snapshot(keys, out);
         e = assertThrows(IllegalArgumentException.class,
                 () -> PolicyToolMain.renew(keys, out, KEYRING_NOT_AFTER, null, 0));
@@ -650,17 +650,78 @@ class PolicyToolMainTest {
         assertEquals(before, snapshot(keys, out));
     }
 
-    private static String sign(KeyPair policy, String text) {
-        return Base64Url.encode(Crypto.sign(policy.getPrivate(), text.getBytes(StandardCharsets.UTF_8)));
+    /**
+     * The policy key's signature over {@code body} under {@code domain}: version 5's signed bytes of an object
+     * without its window, so a reader that took a missing window for none would find it verifies.
+     */
+    private static String sign(SigningKey policy, String domain, String body) {
+        return Base64Url.encode(policy.sign(domain, body.getBytes(StandardCharsets.UTF_8)));
     }
 
-    private static void assertRenewed(Path keys, Path out, SignedRoot built, KeyPair policy, long notAfter) {
+    /**
+     * wire.md, Keys and files: a key file or keyring written for an earlier wire version, whose keys name no suite,
+     * is refused, naming the file and saying to make new keys; nothing is written and no key is quoted.
+     */
+    @Test
+    void refusesKeyMaterialOfAnEarlierWireVersionByNameAndWritesNothing(@TempDir Path dir) throws Exception {
+        Path keys = dir.resolve("keys");
+        Path pathsYaml = dir.resolve("paths.yaml");
+        Path out = dir.resolve("out");
+        SigningKey policy = writeWorld(keys, pathsYaml);
+        String keyFile = Files.readString(keys.resolve("policy.key"));
+        String keyring = Files.readString(keys.resolve("keyring.json"));
+
+        // policy.key as version 4 wrote it: the bare base64url of the PKCS#8 encoding
+        String bare = policy.text().substring("ed25519.".length());
+        assertTrue(bare.startsWith("MC4CAQAw"));
+        Files.writeString(keys.resolve("policy.key"), bare + "\n");
+        Map<Path, String> before = snapshot(keys);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> PolicyToolMain.run(pathsYaml, keys, out, 8));
+        assertEquals(keys.resolve("policy.key") + ": not a key text (<suite>.<base64url>): a key that names no"
+                + " signature suite was written for an earlier wire version, so make new keys", e.getMessage());
+        assertFalse(e.getMessage().contains("MC4CAQAw"));
+        assertEquals(before, snapshot(keys));
+        assertFalse(Files.exists(out.resolve("root.json")));
+        assertThrows(IllegalArgumentException.class, () -> PolicyToolMain.rotate(keys, "orders", KEYRING_NOT_AFTER));
+
+        // keyring.json as version 4 wrote it: every key bare
+        Files.writeString(keys.resolve("policy.key"), keyFile);
+        Files.writeString(keys.resolve("keyring.json"), keyring.replace("ed25519.", ""));
+        before = snapshot(keys);
+        e = assertThrows(IllegalArgumentException.class, () -> PolicyToolMain.run(pathsYaml, keys, out, 8));
+        assertEquals(keys.resolve("keyring.json") + " is missing or not a keyring: member services holds a value that"
+                + " is not a key text: a key that names no signature suite was written for an earlier wire version,"
+                + " so make new keys", e.getMessage());
+        assertFalse(e.getMessage().contains("MCow"));
+        assertEquals(before, snapshot(keys));
+        assertFalse(Files.exists(out.resolve("root.json")));
+    }
+
+    /** A policy private key this SDK cannot use is refused naming the key file and why, not the keyring. */
+    @Test
+    void refusesAPolicyKeyItCannotUseNamingTheKeyFile(@TempDir Path dir) throws Exception {
+        Path keys = dir.resolve("keys");
+        Path pathsYaml = dir.resolve("paths.yaml");
+        SigningKey policy = writeWorld(keys, pathsYaml);
+        Files.writeString(keys.resolve("policy.key"), "mldsa44." + policy.text().substring("ed25519.".length()));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> PolicyToolMain.run(pathsYaml, keys, dir.resolve("out"), 8));
+        assertEquals(keys.resolve("policy.key")
+                + ": the private key is in a signature suite this SDK does not implement", e.getMessage());
+        Files.writeString(keys.resolve("policy.key"), "ed25519.AAAA");
+        e = assertThrows(IllegalArgumentException.class,
+                () -> PolicyToolMain.run(pathsYaml, keys, dir.resolve("out"), 8));
+        assertEquals(keys.resolve("policy.key") + ": the private key is not an ed25519 private key", e.getMessage());
+    }
+
+    private static void assertRenewed(Path keys, Path out, SignedRoot built, SigningKey policy, long notAfter) {
         SignedRoot root = SignedRoot.load(out.resolve("root.json"));
         assertTrue(root.isCurrent(System.currentTimeMillis()));
         assertEquals(notAfter, root.notAfter());
         assertEquals(built.rootId(), root.rootId());
         assertEquals(built.root(), root.root());
-        assertTrue(root.verify(policy.getPublic()));
+        assertTrue(root.verify(policy.verifyKey()));
         KeyringFile ring = KeyringFile.load(keys.resolve("keyring.json"));
         assertTrue(ring.isCurrent(System.currentTimeMillis()));
         assertEquals(notAfter, ring.notAfter());
@@ -737,10 +798,10 @@ class PolicyToolMainTest {
     }
 
     /** Writes the policy key and a keyring it signed, and returns the policy key pair. */
-    private KeyPair writeRotateWorld(Path keys) throws Exception {
-        KeyPair policy = Crypto.generateEd25519KeyPair();
+    private SigningKey writeRotateWorld(Path keys) throws Exception {
+        SigningKey policy = SigningKey.generate();
         Files.createDirectories(keys);
-        Files.writeString(keys.resolve("policy.key"), Base64Url.encode(Crypto.encodePrivateKey(policy.getPrivate())));
+        Files.writeString(keys.resolve("policy.key"), policy.text());
         writeKeyring(keys, policy, policy);
         return policy;
     }
@@ -748,7 +809,7 @@ class PolicyToolMainTest {
     @Test
     void rotateWritesTheNextKeyAndKeyringBesideTheCurrentOnes(@TempDir Path dir) throws Exception {
         Path keys = dir.resolve("keys");
-        KeyPair policy = writeRotateWorld(keys);
+        SigningKey policy = writeRotateWorld(keys);
         KeyringFile before = KeyringFile.load(keys.resolve("keyring.json"));
 
         PolicyToolMain.rotate(keys, "orders", NOT_AFTER);
@@ -762,10 +823,12 @@ class PolicyToolMainTest {
             assertEquals(PosixFilePermissions.fromString("rw-------"),
                     Files.getPosixFilePermissions(keys.resolve("orders.next.key")));
         }
-        PrivateKey key = KeyFiles.loadPrivateKey(keys.resolve("orders.next.key"));
+        SigningKey key = KeyFiles.loadPrivateKey(keys.resolve("orders.next.key"));
         byte[] message = "m".getBytes(StandardCharsets.UTF_8);
-        assertTrue(Crypto.verify(Crypto.decodePublicKey(Base64Url.decode(next.services().get("orders"))), message,
-                Crypto.sign(key, message)));
+        assertTrue(VerifyKey.parse(next.services().get("orders")).verify("paztport-stamp\n", message,
+                key.sign("paztport-stamp\n", message)));
+        assertEquals(next.services().get("orders"), key.verifyKey().text(), "the rotated key, as key text");
+        assertTrue(Files.readString(keys.resolve("orders.next.key")).startsWith("ed25519.MC4CAQAw"));
     }
 
     /** What the tool prints after a rotation is the whole rollout, down to the move that must precede a renewal. */
@@ -860,19 +923,19 @@ class PolicyToolMainTest {
     /** A keyring that cannot be created, because something is there by then, leaves no key of this run behind. */
     @Test
     void aRotationThatCannotWriteItsKeyringLeavesNoNextKey(@TempDir Path dir) throws Exception {
-        KeyPair fresh = Crypto.generateEd25519KeyPair();
-        KeyringFile ring = KeyringFile.sign(Map.of("orders", pub(fresh)), pub(fresh), NOT_AFTER, fresh.getPrivate());
+        SigningKey fresh = SigningKey.generate();
+        KeyringFile ring = KeyringFile.sign(Map.of("orders", pub(fresh)), pub(fresh), NOT_AFTER, fresh);
         Path nextKey = dir.resolve("orders.next.key");
         Path nextRing = Files.createDirectory(dir.resolve("keyring.next.json"));
 
         IllegalArgumentException taken = assertThrows(IllegalArgumentException.class,
-                () -> PolicyToolMain.writeRotation(nextKey, fresh.getPrivate(), nextRing, ring));
+                () -> PolicyToolMain.writeRotation(nextKey, fresh, nextRing, ring));
         assertTrue(taken.getMessage().contains(nextRing.toString()));
         assertFalse(Files.exists(nextKey));
 
         Path missingDir = dir.resolve("absent").resolve("keyring.next.json");
         PolicyToolMain.CannotWrite cannot = assertThrows(PolicyToolMain.CannotWrite.class,
-                () -> PolicyToolMain.writeRotation(nextKey, fresh.getPrivate(), missingDir, ring));
+                () -> PolicyToolMain.writeRotation(nextKey, fresh, missingDir, ring));
         assertTrue(cannot.getMessage().startsWith("cannot write " + missingDir));
         assertFalse(Files.exists(nextKey));
     }
@@ -880,14 +943,14 @@ class PolicyToolMainTest {
     /** A next key that appears after the early check is neither overwritten nor removed, and no keyring is written. */
     @Test
     void aRotationNeverOverwritesOrRemovesAKeyThatAppearedFirst(@TempDir Path dir) throws Exception {
-        KeyPair fresh = Crypto.generateEd25519KeyPair();
-        KeyringFile ring = KeyringFile.sign(Map.of("orders", pub(fresh)), pub(fresh), NOT_AFTER, fresh.getPrivate());
+        SigningKey fresh = SigningKey.generate();
+        KeyringFile ring = KeyringFile.sign(Map.of("orders", pub(fresh)), pub(fresh), NOT_AFTER, fresh);
         Path nextKey = dir.resolve("orders.next.key");
         Path nextRing = dir.resolve("keyring.next.json");
         Files.writeString(nextKey, "earlier");
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-                () -> PolicyToolMain.writeRotation(nextKey, fresh.getPrivate(), nextRing, ring));
+                () -> PolicyToolMain.writeRotation(nextKey, fresh, nextRing, ring));
 
         assertTrue(e.getMessage().contains(nextKey.toString()));
         assertEquals("earlier", Files.readString(nextKey));
@@ -901,19 +964,19 @@ class PolicyToolMainTest {
      */
     @Test
     void aFailedRotationRemovesOnlyWhatItCreated(@TempDir Path dir) throws Exception {
-        KeyPair fresh = Crypto.generateEd25519KeyPair();
-        KeyringFile ring = KeyringFile.sign(Map.of("orders", pub(fresh)), pub(fresh), NOT_AFTER, fresh.getPrivate());
+        SigningKey fresh = SigningKey.generate();
+        KeyringFile ring = KeyringFile.sign(Map.of("orders", pub(fresh)), pub(fresh), NOT_AFTER, fresh);
         Path nextKey = dir.resolve("orders.next.key");
         Path nextRing = dir.resolve("keyring.next.json");
         Files.writeString(nextRing, "earlier");
 
         assertThrows(IllegalArgumentException.class,
-                () -> PolicyToolMain.writeRotation(nextKey, fresh.getPrivate(), nextRing, ring));
+                () -> PolicyToolMain.writeRotation(nextKey, fresh, nextRing, ring));
         assertEquals("earlier", Files.readString(nextRing));
         assertFalse(Files.exists(nextKey));
 
         Path noDir = dir.resolve("absent").resolve("orders.next.key");
-        assertThrows(PolicyToolMain.CannotWrite.class, () -> PolicyToolMain.writeRotation(noDir, fresh.getPrivate(),
+        assertThrows(PolicyToolMain.CannotWrite.class, () -> PolicyToolMain.writeRotation(noDir, fresh,
                 dir.resolve("absent").resolve("keyring.next.json"), ring));
         assertEquals("earlier", Files.readString(nextRing));
         assertFalse(Files.exists(dir.resolve("absent")));

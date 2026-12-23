@@ -270,7 +270,7 @@ class IntentVectorsExport {
         List<Block> blocks = new ArrayList<>();
         if (acts) {
             for (JsonNode s : c.get("stamps")) {
-                stamps.add(new Stamp(s.get("svc").asText(), "i", "r", 1L, "s", "rcv", "b", "", "", "sig"));
+                stamps.add(new Stamp(s.get("svc").asText(), "i", "r", 1L, "s", "rcv", "b", "", "", "", "sig"));
                 if (s.get("items").isNull()) {
                     blocks.add(Block.EMPTY);
                 } else {
@@ -280,7 +280,7 @@ class IntentVectorsExport {
                 }
             }
         } else {
-            stamps.add(new Stamp("origin", "i", "r", 1L, "s", "rcv", "b", "", "", "sig"));
+            stamps.add(new Stamp("origin", "i", "r", 1L, "s", "rcv", "b", "", "", "", "sig"));
             blocks.add(Block.EMPTY);
         }
         ExtensionSettings settings = acts ? ExtensionSettings.of(Set.of(Intent.NAME), null) : ExtensionSettings.NONE;

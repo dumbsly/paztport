@@ -7,13 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.security.KeyPair;
-import java.security.PublicKey;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.session.ReplyCert;
 
@@ -22,26 +21,26 @@ class PolicyOwnerTest {
     private static final long OLD = 1_000L;
     private static final long NEW = 4_102_444_800_000L;
 
-    private final KeyPair policy = Crypto.generateEd25519KeyPair();
-    private final KeyPair other = Crypto.generateEd25519KeyPair();
+    private final SigningKey policy = SigningKey.generate();
+    private final SigningKey other = SigningKey.generate();
 
-    private static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    private static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 
     private static Map<String, String> services() {
-        return Map.of("orders", pub(Crypto.generateEd25519KeyPair()));
+        return Map.of("orders", pub(SigningKey.generate()));
     }
 
-    private KeyringFile ring(KeyPair named, KeyPair signer, long notAfter) {
-        return KeyringFile.sign(services(), pub(named), notAfter, signer.getPrivate());
+    private KeyringFile ring(SigningKey named, SigningKey signer, long notAfter) {
+        return KeyringFile.sign(services(), pub(named), notAfter, signer);
     }
 
     @Test
     void renewsAKeyringEvenWhenExpired() {
         KeyringFile expired = ring(policy, policy, OLD);
 
-        KeyringFile renewed = PolicyOwner.renewKeyring(expired, NEW, policy.getPrivate());
+        KeyringFile renewed = PolicyOwner.renewKeyring(expired, NEW, policy);
         assertEquals(NEW, renewed.notAfter());
         assertEquals(expired.services(), renewed.services());
         assertTrue(renewed.verifies(pub(policy)));
@@ -54,44 +53,44 @@ class PolicyOwnerTest {
         KeyringFile unsigned = new KeyringFile(signed.services(), signed.policy(), null, signed.notAfter());
 
         assertThrows(IllegalArgumentException.class,
-                () -> PolicyOwner.renewKeyring(tampered, NEW, policy.getPrivate()));
+                () -> PolicyOwner.renewKeyring(tampered, NEW, policy));
         assertThrows(IllegalArgumentException.class,
-                () -> PolicyOwner.renewKeyring(unsigned, NEW, policy.getPrivate()));
+                () -> PolicyOwner.renewKeyring(unsigned, NEW, policy));
         assertThrows(IllegalArgumentException.class,
-                () -> PolicyOwner.renewKeyring(ring(other, other, NEW), NEW, policy.getPrivate()));
+                () -> PolicyOwner.renewKeyring(ring(other, other, NEW), NEW, policy));
     }
 
     @Test
     void renewsARootOnlyIfThisKeySignedIt() {
         PolicyBuilder.Result built = PolicyBuilder.build(List.of(List.of("gateway", "orders")), 4, OLD,
-                policy.getPrivate());
+                policy);
 
-        SignedRoot renewed = PolicyOwner.renewRoot(built.signedRoot(), pub(policy), NEW, policy.getPrivate());
+        SignedRoot renewed = PolicyOwner.renewRoot(built.signedRoot(), pub(policy), NEW, policy);
 
         assertEquals(built.signedRoot().rootId(), renewed.rootId());
         assertEquals(built.signedRoot().root(), renewed.root());
         assertEquals(NEW, renewed.notAfter());
-        assertTrue(renewed.verify(policy.getPublic()));
+        assertTrue(renewed.verify(policy.verifyKey()));
         assertThrows(IllegalArgumentException.class,
-                () -> PolicyOwner.renewRoot(built.signedRoot(), pub(other), NEW, other.getPrivate()));
+                () -> PolicyOwner.renewRoot(built.signedRoot(), pub(other), NEW, other));
     }
 
     @Test
     void refusesToRenewARootWithAPrivateKeyThatIsNotThePolicyKeysOwn() {
-        SignedRoot root = SignedRoot.sign(new byte[32], "root-1", OLD, policy.getPrivate());
+        SignedRoot root = SignedRoot.sign(new byte[32], "root-1", OLD, policy);
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-                () -> PolicyOwner.renewRoot(root, pub(policy), NEW, other.getPrivate()));
+                () -> PolicyOwner.renewRoot(root, pub(policy), NEW, other));
         assertEquals("root is not signed by this policy key", e.getMessage());
     }
 
     @Test
     void refusesToRenewARootAgainstAMalformedPolicyKey() {
-        SignedRoot root = SignedRoot.sign(new byte[32], "root-1", OLD, policy.getPrivate());
+        SignedRoot root = SignedRoot.sign(new byte[32], "root-1", OLD, policy);
 
         for (String key : Arrays.asList(null, "", "not base64url!", Base64Url.encode(new byte[12]))) {
             IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-                    () -> PolicyOwner.renewRoot(root, key, NEW, policy.getPrivate()));
+                    () -> PolicyOwner.renewRoot(root, key, NEW, policy));
             assertTrue(e.getMessage().startsWith("root "), e.getMessage());
         }
     }
@@ -100,13 +99,13 @@ class PolicyOwnerTest {
     void issuesAReplyCertOnlyForTheKeyTheKeyringHolds() {
         KeyringFile ring = ring(policy, policy, NEW);
 
-        ReplyCert cert = PolicyOwner.issueReplyCert(ring, "orders", NEW, policy.getPrivate());
+        ReplyCert cert = PolicyOwner.issueReplyCert(ring, "orders", NEW, policy);
 
         assertEquals(ring.services().get("orders"), cert.key());
         assertEquals("orders", cert.svc());
         assertTrue(cert.verifies(pub(policy)));
         assertThrows(IllegalArgumentException.class,
-                () -> PolicyOwner.issueReplyCert(ring, "payment", NEW, policy.getPrivate()));
+                () -> PolicyOwner.issueReplyCert(ring, "payment", NEW, policy));
     }
 
     @Test
@@ -115,21 +114,21 @@ class PolicyOwnerTest {
         KeyringFile tampered = new KeyringFile(services(), signed.policy(), signed.sig(), signed.notAfter());
 
         assertThrows(IllegalArgumentException.class,
-                () -> PolicyOwner.issueReplyCert(tampered, "orders", NEW, policy.getPrivate()));
+                () -> PolicyOwner.issueReplyCert(tampered, "orders", NEW, policy));
         assertThrows(IllegalArgumentException.class,
-                () -> PolicyOwner.issueReplyCert(ring(other, other, NEW), "orders", NEW, policy.getPrivate()));
+                () -> PolicyOwner.issueReplyCert(ring(other, other, NEW), "orders", NEW, policy));
     }
 
     @Test
     void rotateKeyringReplacesOnlyTheNamedServicesKey() {
-        String orders = pub(Crypto.generateEd25519KeyPair());
-        String gateway = pub(Crypto.generateEd25519KeyPair());
+        String orders = pub(SigningKey.generate());
+        String gateway = pub(SigningKey.generate());
         KeyringFile current = KeyringFile.sign(Map.of("orders", orders, "gateway", gateway), pub(policy), OLD,
-                policy.getPrivate());
-        KeyPair fresh = Crypto.generateEd25519KeyPair();
+                policy);
+        SigningKey fresh = SigningKey.generate();
 
-        KeyringFile rotated = PolicyOwner.rotateKeyring(current, "orders", fresh.getPublic(), NEW,
-                policy.getPrivate());
+        KeyringFile rotated = PolicyOwner.rotateKeyring(current, "orders", fresh.verifyKey(), NEW,
+                policy);
 
         assertEquals(Map.of("orders", pub(fresh), "gateway", gateway), rotated.services());
         assertEquals(pub(policy), rotated.policy());
@@ -139,24 +138,24 @@ class PolicyOwnerTest {
 
     @Test
     void rotateKeyringRefusesAKeyringTheKeyDidNotSign() {
-        PublicKey fresh = Crypto.generateEd25519KeyPair().getPublic();
+        VerifyKey fresh = SigningKey.generate().verifyKey();
         KeyringFile signed = ring(policy, policy, NEW);
         KeyringFile tampered = new KeyringFile(services(), signed.policy(), signed.sig(), signed.notAfter());
 
         assertThrows(IllegalArgumentException.class,
-                () -> PolicyOwner.rotateKeyring(tampered, "orders", fresh, NEW, policy.getPrivate()));
+                () -> PolicyOwner.rotateKeyring(tampered, "orders", fresh, NEW, policy));
         assertThrows(IllegalArgumentException.class,
-                () -> PolicyOwner.rotateKeyring(ring(other, other, NEW), "orders", fresh, NEW, policy.getPrivate()));
+                () -> PolicyOwner.rotateKeyring(ring(other, other, NEW), "orders", fresh, NEW, policy));
         assertThrows(IllegalArgumentException.class, () -> PolicyOwner.rotateKeyring(ring(policy, policy, NEW),
-                "orders", fresh, KeyringFile.MAX_NOT_AFTER + 1, policy.getPrivate()));
+                "orders", fresh, KeyringFile.MAX_NOT_AFTER + 1, policy));
     }
 
     @Test
     void rotateKeyringRefusesAServiceTheKeyringDoesNotName() {
-        PublicKey fresh = Crypto.generateEd25519KeyPair().getPublic();
+        VerifyKey fresh = SigningKey.generate().verifyKey();
 
         assertThrows(IllegalArgumentException.class,
                 () -> PolicyOwner.rotateKeyring(ring(policy, policy, NEW), "payment", fresh, NEW,
-                        policy.getPrivate()));
+                        policy));
     }
 }

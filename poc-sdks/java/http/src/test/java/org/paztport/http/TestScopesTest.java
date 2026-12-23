@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.stamp.Block;
 import org.paztport.core.stamp.Stamp;
@@ -22,8 +22,8 @@ import org.paztport.core.verify.ReasonCode;
 
 class TestScopesTest {
 
-    private final List<Stamp> chain = List.of(Stamp.sign("gateway", "gw-1", "rid-1", 1L, "", "orders", "b", "",
-            "", Crypto.generateEd25519KeyPair().getPrivate()));
+    private final List<Stamp> chain = List.of(Stamp.sign("gateway", "gw-1", "rid-1", 1L, "", "orders", "b", "", "",
+            "", SigningKey.generate()));
 
     @AfterEach
     void cleanup() {

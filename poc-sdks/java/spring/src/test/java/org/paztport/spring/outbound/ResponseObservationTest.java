@@ -19,12 +19,11 @@ import io.micrometer.observation.tck.TestObservationRegistry;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.ContentLabel;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.influence.InfluenceClass;
@@ -64,10 +63,10 @@ class ResponseObservationTest {
     private static final long NOT_AFTER = 4_102_444_800_000L;
 
     private final TestObservationRegistry registry = TestObservationRegistry.create();
-    private final KeyPair gateway = Crypto.generateEd25519KeyPair();
-    private final KeyPair orders = Crypto.generateEd25519KeyPair();
+    private final SigningKey gateway = SigningKey.generate();
+    private final SigningKey orders = SigningKey.generate();
     private final PolicyBuilder.Result policy = PolicyBuilder.build(
-            List.of(List.of("gateway", "orders")), 4, NOT_AFTER, Crypto.generateEd25519KeyPair().getPrivate());
+            List.of(List.of("gateway", "orders")), 4, NOT_AFTER, SigningKey.generate());
 
     /** Gateway acts on influence, so it takes the labels orders' answers carry rather than refusing them. */
     private static final ExtensionSettings INFLUENCE = ExtensionSettings.of(Set.of(Influence.NAME), null);
@@ -75,8 +74,8 @@ class ResponseObservationTest {
     private Verifier gatewayVerifier() {
         long notAfter = policy.signedRoot().notAfter();
         return new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.getPublic(), "orders",
-                        orders.getPublic())), notAfter)),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.verifyKey(), "orders",
+                        orders.verifyKey())), notAfter)),
                 List.of(new PinnedRoot(policy.signedRoot().rootBytes(), policy.signedRoot().rootId(), notAfter)),
                 notAfter, Set.of("gateway"), "",
                 new InMemoryNonceCache(), () -> 2500L, 5000, 5000, INFLUENCE));
@@ -88,7 +87,7 @@ class ResponseObservationTest {
 
     private OutboundInterceptor interceptor(Verifier verifier, ObservationRegistry observations) {
         return new OutboundInterceptor(
-                new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> "rid-1", () -> 1000L),
+                new Stamper("gateway", "gw-1", gateway, true, () -> "rid-1", () -> 1000L),
                 policy.bundles().get("gateway"), verifier, "gateway", INFLUENCE, observations);
     }
 
@@ -108,7 +107,7 @@ class ResponseObservationTest {
             String hash = HttpWire.resultHash(200, "hello".getBytes(StandardCharsets.UTF_8));
             Block labelled = ContentLabel.block(List.of(ContentLabel.fresh(InfluenceClass.THIRD_PARTY, null)),
                     List.of());
-            Stamp stamp = new Stamper("orders", "ord-1", orders.getPrivate(), false, () -> "x", () -> 2000L)
+            Stamp stamp = new Stamper("orders", "ord-1", orders, false, () -> "x", () -> 2000L)
                     .respond(inbound, hash, inbound.get(0).rid(), labelled);
             return withSuccess("hello", MediaType.TEXT_PLAIN)
                     .header(PaztportHeaders.RESPONSE, HttpWire.encodeResponse(stamp, labelled))

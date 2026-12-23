@@ -8,13 +8,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.PolicyBuilder;
 import org.paztport.core.verify.ExtensionSettings;
@@ -29,15 +27,15 @@ class ResponseVerifierCacheTest {
     /** The starter's own cache for responses remembers a key for the call window's nonce lifetime. */
     @Test
     void theResponseVerifiersOwnCacheRemembersForTheCallWindowsTtl(@TempDir Path dir) throws Exception {
-        KeyPair gateway = Crypto.generateEd25519KeyPair();
-        KeyPair policy = Crypto.generateEd25519KeyPair();
-        String pin = Base64Url.encode(Crypto.encodePublicKey(policy.getPublic()));
+        SigningKey gateway = SigningKey.generate();
+        SigningKey policy = SigningKey.generate();
+        String pin = policy.verifyKey().text();
         Files.writeString(dir.resolve("policy.pub"), pin + "\n");
         JSON.writeValue(dir.resolve("keyring.json").toFile(), KeyringFile.sign(
-                Map.of("gateway", Base64Url.encode(Crypto.encodePublicKey(gateway.getPublic()))), pin, NOT_AFTER,
-                policy.getPrivate()));
+                Map.of("gateway", gateway.verifyKey().text()), pin, NOT_AFTER,
+                policy));
         JSON.writeValue(dir.resolve("root.json").toFile(), PolicyBuilder.build(
-                List.of(List.of("gateway", "orders")), 4, NOT_AFTER, policy.getPrivate()).signedRoot());
+                List.of(List.of("gateway", "orders")), 4, NOT_AFTER, policy).signedRoot());
 
         PaztportProperties props = new PaztportProperties();
         props.setServiceName("payment");

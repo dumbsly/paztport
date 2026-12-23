@@ -35,7 +35,6 @@ import java.nio.channels.ClosedChannelException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -53,13 +52,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.ContentLabel;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.influence.InfluenceClass;
 import org.paztport.core.influence.InfluenceEntry;
 import org.paztport.core.policy.Keyring;
+import org.paztport.core.policy.MerkleProof;
 import org.paztport.core.policy.OperationTable;
 import org.paztport.core.policy.PolicyBuilder;
 import org.paztport.core.stamp.Block;
@@ -115,12 +114,12 @@ class OutboundInterceptorTest {
     /** A service that acts on influence and carries any name. */
     private static final ExtensionSettings INFLUENCE = ExtensionSettings.of(Set.of(Influence.NAME), null);
 
-    private final KeyPair gateway = Crypto.generateEd25519KeyPair();
-    private final KeyPair orders = Crypto.generateEd25519KeyPair();
+    private final SigningKey gateway = SigningKey.generate();
+    private final SigningKey orders = SigningKey.generate();
     private final PolicyBuilder.Result policy = PolicyBuilder.build(
             List.of(List.of("gateway", "orders", "payment"), List.of("gateway", "orders"),
                     List.of("gateway", "search")), 4, NOT_AFTER,
-            Crypto.generateEd25519KeyPair().getPrivate());
+            SigningKey.generate());
 
     /** The headers of every request the mock server received. */
     private final List<HttpHeaders> sent = new ArrayList<>();
@@ -154,8 +153,8 @@ class OutboundInterceptorTest {
     private Verifier gatewayVerifier(ExtensionSettings settings) {
         long notAfter = policy.signedRoot().notAfter();
         return new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.getPublic(), "orders",
-                        orders.getPublic())), notAfter)),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.verifyKey(), "orders",
+                        orders.verifyKey())), notAfter)),
                 List.of(new PinnedRoot(policy.signedRoot().rootBytes(), policy.signedRoot().rootId(), notAfter)),
                 notAfter, Set.of("gateway"), "",
                 new InMemoryNonceCache(), () -> 2500L, 5000, 5000, settings));
@@ -167,11 +166,11 @@ class OutboundInterceptorTest {
     }
 
     private Stamper gatewayStamper() {
-        return new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> "rid-1", () -> 1000L);
+        return new Stamper("gateway", "gw-1", gateway, true, () -> "rid-1", () -> 1000L);
     }
 
     private Stamper ordersStamper() {
-        return new Stamper("orders", "ord-1", orders.getPrivate(), false, () -> "x", () -> 2000L);
+        return new Stamper("orders", "ord-1", orders, false, () -> "x", () -> 2000L);
     }
 
     /** A RestClient carrying the interceptor, against a mock server expecting one request to {@code uri}. */
@@ -271,6 +270,8 @@ class OutboundInterceptorTest {
             assertEquals(RequestBinding.compute("POST", "/pay",
                     "{\"amount\":1}".getBytes(StandardCharsets.UTF_8)), last.bind());
             assertNotNull(call.getFirst(PaztportHeaders.PROOF));
+            assertEquals(MerkleProof.commit(MerkleProof.decode(call.getFirst(PaztportHeaders.PROOF))), last.proof(),
+                    "the caller's own stamp commits to the proof the interceptor sends");
         }
     }
 
@@ -442,7 +443,7 @@ class OutboundInterceptorTest {
      */
     private HttpHeaders gatewayCallFromTheStarter(Path dir, String... properties) throws IOException {
         Path key = Files.writeString(dir.resolve("gateway.key"),
-                Base64Url.encode(Crypto.encodePrivateKey(gateway.getPrivate())));
+                gateway.text());
         starter.withPropertyValues("paztport.service-name=gateway", "paztport.origin=true", "paztport.key-path=" + key)
                 .withPropertyValues(properties).run(context -> {
                     assertNull(context.getStartupFailure());
@@ -577,7 +578,7 @@ class OutboundInterceptorTest {
     /** Gateway's stamper with a clock that moves on a millisecond per stamp, so no two stamps it signs are alike. */
     private Stamper movingGatewayStamper() {
         AtomicLong clock = new AtomicLong(1000);
-        return new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> "rid-1", clock::getAndIncrement);
+        return new Stamper("gateway", "gw-1", gateway, true, () -> "rid-1", clock::getAndIncrement);
     }
 
     /** Gateway checking its responses, retrying with {@code retry}, observed by {@code registry}. */
@@ -796,7 +797,7 @@ class OutboundInterceptorTest {
                         OperationTable.Key.segment(1))));
         PolicyBuilder.Result keysPolicy = PolicyBuilder.build(
                 List.of(List.of("gateway", "orders#reserve"), List.of("gateway", "orders")), 4, NOT_AFTER,
-                Crypto.generateEd25519KeyPair().getPrivate());
+                SigningKey.generate());
         OutboundInterceptor interceptor = new OutboundInterceptor(HttpCaller.builder("gateway", movingGatewayStamper())
                 .bundle(keysPolicy.bundles().get("gateway")).operations(List.of(keyed)).build(),
                 TestObservationRegistry.create(), retryAt(NOW));

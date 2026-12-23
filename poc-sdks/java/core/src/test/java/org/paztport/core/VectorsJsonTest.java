@@ -4,8 +4,10 @@
 package org.paztport.core;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -28,7 +30,11 @@ import org.paztport.core.encoding.Text;
 import org.paztport.core.internal.JsonReader;
 import org.paztport.core.internal.JsonValue;
 import org.paztport.core.internal.JsonWriter;
+import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.MerkleHash;
+import org.paztport.core.policy.ProofBundle;
+import org.paztport.core.policy.SignedRoot;
+import org.paztport.core.session.ReplyCert;
 import org.paztport.core.stamp.Bindings;
 
 /**
@@ -157,7 +163,13 @@ class VectorsJsonTest {
         });
     }
 
-    /** Each value printed as a file gives the file exactly, and the file reads back as the value. */
+    /**
+     * Each value printed as a file gives the file exactly, and the file reads back as the value. Each file of a kind
+     * is then read by that kind's reader too, and reads unless the case has {@code kindReader} {@code REFUSED}: a
+     * proof bundle whose proof has a salt of 15 bytes is sound JSON in the file format, and the bundle's reader
+     * refuses it, since a bundle's proofs are held to the proof checks that need no root. The {@code rules} kind is
+     * the MCP profile's local rules file, which this SDK has no reader for.
+     */
     @TestFactory
     Stream<DynamicTest> fileFormat() {
         return cases("fileFormat", c -> {
@@ -165,7 +177,36 @@ class VectorsJsonTest {
             String file = c.get("file").textValue();
             assertEquals(file, JsonWriter.file(value));
             assertEquals(value, JsonReader.file(utf8(file)));
+            Executable kindReader = switch (c.get("kind").isNull() ? "" : c.get("kind").textValue()) {
+                case "keyring" -> () -> KeyringFile.parse(file);
+                case "root" -> () -> SignedRoot.parse(file);
+                case "replyCert" -> () -> ReplyCert.parse(file);
+                case "proofs" -> () -> ProofBundle.parse(file);
+                case "rules", "" -> null;
+                default -> throw new IllegalArgumentException("a kind this replay does not know: " + c.get("kind"));
+            };
+            if (c.has("kindReader")) {
+                assertEquals("REFUSED", c.get("kindReader").textValue());
+                assertNotNull(kindReader, "a refusal by a reader this SDK has");
+                assertEquals("member leafSalt is not 16 bytes of base64url",
+                        assertThrows(IllegalArgumentException.class, kindReader).getMessage());
+            } else if (kindReader != null) {
+                assertDoesNotThrow(kindReader);
+            }
         });
+    }
+
+    /** The section holds the file kinds this replay reads by their readers, and the one case a reader refuses. */
+    @Test
+    void fileFormatHoldsEachKindAndOneRefusal() {
+        List<String> kinds = new ArrayList<>();
+        int refused = 0;
+        for (JsonNode c : vectors.get("fileFormat")) {
+            kinds.add(c.get("kind").isNull() ? "" : c.get("kind").textValue());
+            refused += c.has("kindReader") ? 1 : 0;
+        }
+        assertEquals(List.of("keyring", "root", "replyCert", "proofs", "proofs", "rules", "", "", ""), kinds);
+        assertEquals(1, refused);
     }
 
     /** Each text given to the decoder reads as the bytes the case gives in hex, or is refused. */

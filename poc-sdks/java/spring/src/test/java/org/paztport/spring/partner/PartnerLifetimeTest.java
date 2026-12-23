@@ -20,7 +20,6 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,8 +31,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.influence.InfluenceClass;
 import org.paztport.core.influence.InfluenceEntry;
@@ -97,11 +95,11 @@ class PartnerLifetimeTest {
     private static final long DAY_MS = 86_400_000L;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String PARTNER = "localhost";
-    private static final KeyPair SHOP_KEY = Crypto.generateEd25519KeyPair();
-    private static final KeyPair SHOP_POLICY = Crypto.generateEd25519KeyPair();
-    private static final KeyPair GATEWAY_KEY = Crypto.generateEd25519KeyPair();
-    private static final KeyPair PSP_KEY = Crypto.generateEd25519KeyPair();
-    private static final KeyPair PSP_POLICY = Crypto.generateEd25519KeyPair();
+    private static final SigningKey SHOP_KEY = SigningKey.generate();
+    private static final SigningKey SHOP_POLICY = SigningKey.generate();
+    private static final SigningKey GATEWAY_KEY = SigningKey.generate();
+    private static final SigningKey PSP_KEY = SigningKey.generate();
+    private static final SigningKey PSP_POLICY = SigningKey.generate();
     private static final String SHOP_PIN = pub(SHOP_POLICY);
     private static final String PSP_PIN = pub(PSP_POLICY);
     private static final byte[] REFUND = "{\"amount\":100}".getBytes(StandardCharsets.UTF_8);
@@ -127,8 +125,8 @@ class PartnerLifetimeTest {
 
     private static final MovableClock CLOCK = new MovableClock();
 
-    private static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    private static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 
     @DynamicPropertySource
@@ -136,14 +134,14 @@ class PartnerLifetimeTest {
         trust = Files.createTempDirectory("paztport-partner-lifetime");
         long ownNotAfter = START + 3 * DAY_MS;
         Files.writeString(trust.resolve("policy.pub"), PSP_PIN + "\n");
-        Files.writeString(trust.resolve("entry.key"), Base64Url.encode(Crypto.encodePrivateKey(PSP_KEY.getPrivate())));
+        Files.writeString(trust.resolve("entry.key"), PSP_KEY.text());
         Files.writeString(trust.resolve("shop-policy.pub"), SHOP_PIN + "\n");
         JSON.writeValue(trust.resolve("keyring.json").toFile(),
-                KeyringFile.sign(Map.of(PARTNER, pub(PSP_KEY)), PSP_PIN, ownNotAfter, PSP_POLICY.getPrivate()));
+                KeyringFile.sign(Map.of(PARTNER, pub(PSP_KEY)), PSP_PIN, ownNotAfter, PSP_POLICY));
         Files.writeString(trust.resolve("reply-cert.json"), ReplyCert.issue(PSP_PIN, PARTNER, pub(PSP_KEY),
-                START + 60 * DAY_MS, PSP_POLICY.getPrivate()).toJson());
+                START + 60 * DAY_MS, PSP_POLICY).toJson());
         JSON.writeValue(trust.resolve("root.json").toFile(), PolicyBuilder.build(List.of(List.of("psp", "ledger")), 4,
-                ownNotAfter, PSP_POLICY.getPrivate()).signedRoot());
+                ownNotAfter, PSP_POLICY).signedRoot());
 
         registry.add("paztport.service-name", () -> PARTNER);
         registry.add("paztport.keyring-path", () -> trust.resolve("keyring.json").toString());
@@ -246,11 +244,11 @@ class PartnerLifetimeTest {
     }
 
     private static KeyringFile ring(long notAfter) {
-        return KeyringFile.sign(Map.of("orders", pub(SHOP_KEY)), SHOP_PIN, notAfter, SHOP_POLICY.getPrivate());
+        return KeyringFile.sign(Map.of("orders", pub(SHOP_KEY)), SHOP_PIN, notAfter, SHOP_POLICY);
     }
 
     private static PolicyBuilder.Result built(long notAfter) {
-        return PolicyBuilder.build(List.of(List.of("orders", PARTNER)), 4, notAfter, SHOP_POLICY.getPrivate());
+        return PolicyBuilder.build(List.of(List.of("orders", PARTNER)), 4, notAfter, SHOP_POLICY);
     }
 
     private record Opened(String sess, String status) {
@@ -272,9 +270,9 @@ class PartnerLifetimeTest {
      * proofs.
      */
     private static Map<String, String> boundary(String sess, String rid, PolicyBuilder.Result built) {
-        List<Stamp> chain = new Stamper("gateway", "gw-1", GATEWAY_KEY.getPrivate(), true, () -> rid,
+        List<Stamp> chain = new Stamper("gateway", "gw-1", GATEWAY_KEY, true, () -> rid,
                 CLOCK::millis).next(null, "orders", "unused", Block.EMPTY, null).chain();
-        Stamper.Stamped stamped = new Stamper("orders", "orders-1", SHOP_KEY.getPrivate(), false, () -> "unused",
+        Stamper.Stamped stamped = new Stamper("orders", "orders-1", SHOP_KEY, false, () -> "unused",
                 CLOCK::millis).boundary(chain, sess, PARTNER, RequestBinding.compute("POST", "/refund", REFUND),
                         INFLUENCE, built.bundles().get("orders"));
         Map<String, String> headers = new LinkedHashMap<>();

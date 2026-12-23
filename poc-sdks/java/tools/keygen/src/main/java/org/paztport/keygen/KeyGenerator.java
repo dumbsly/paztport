@@ -3,12 +3,10 @@
 
 package org.paztport.keygen;
 
-import java.security.KeyPair;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.KeyringFile;
 
 /**
@@ -21,24 +19,24 @@ public final class KeyGenerator {
     private KeyGenerator() {
     }
 
-    /** All generated keypairs: one per service, keyed by name, plus the policy keypair. */
-    public record Result(Map<String, KeyPair> services, KeyPair policy) {
+    /** All generated keys, each in the suite {@code ed25519}: one per service, keyed by name, plus the policy key. */
+    public record Result(Map<String, SigningKey> services, SigningKey policy) {
         public Result {
             services = new LinkedHashMap<>(services);
         }
     }
 
     public static Result generate(List<String> serviceNames) {
-        Map<String, KeyPair> services = new LinkedHashMap<>();
+        Map<String, SigningKey> services = new LinkedHashMap<>();
         for (String svc : serviceNames) {
-            services.put(svc, Crypto.generateEd25519KeyPair());
+            services.put(svc, SigningKey.generate());
         }
-        return new Result(services, Crypto.generateEd25519KeyPair());
+        return new Result(services, SigningKey.generate());
     }
 
-    /** The policy public key, base64url: the value a verifier pins out of band. */
+    /** The policy public key, as its key text: the value a verifier pins out of band. */
     public static String policyPublicKey(Result result) {
-        return Base64Url.encode(Crypto.encodePublicKey(result.policy().getPublic()));
+        return result.policy().verifyKey().text();
     }
 
     /**
@@ -48,8 +46,7 @@ public final class KeyGenerator {
      */
     public static KeyringFile toKeyring(Result result, long notAfter) {
         Map<String, String> services = new LinkedHashMap<>();
-        result.services().forEach((svc, kp) ->
-                services.put(svc, Base64Url.encode(Crypto.encodePublicKey(kp.getPublic()))));
-        return KeyringFile.sign(services, policyPublicKey(result), notAfter, result.policy().getPrivate());
+        result.services().forEach((svc, key) -> services.put(svc, key.verifyKey().text()));
+        return KeyringFile.sign(services, policyPublicKey(result), notAfter, result.policy());
     }
 }

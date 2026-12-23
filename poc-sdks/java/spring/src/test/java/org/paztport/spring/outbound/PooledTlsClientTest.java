@@ -42,7 +42,7 @@ import javax.net.ssl.SSLParameters;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.InfluenceClass;
 import org.paztport.core.influence.InfluenceEntry;
 import org.paztport.core.stamp.Chains;
@@ -226,7 +226,7 @@ class PooledTlsClientTest {
     @Test
     void theStampingClientGetsEveryAnswerOverOnePooledConnection() throws Exception {
         String url = serve();
-        Stamper gateway = new Stamper("gateway", "gw-1", Crypto.generateEd25519KeyPair().getPrivate(), true,
+        Stamper gateway = new Stamper("gateway", "gw-1", SigningKey.generate(), true,
                 () -> "rid-1", System::currentTimeMillis);
         RestClient client = pooled(SslBundle.of(stores("gateway"))).builder()
                 .requestInterceptor(new OutboundInterceptor(gateway, null, null, "gateway", ExtensionSettings.NONE,
@@ -359,7 +359,7 @@ class PooledTlsClientTest {
      */
     private static RestClient retrying(PooledTlsClient client, ObservationRegistry observations, List<String> chains) {
         AtomicLong clock = new AtomicLong(System.currentTimeMillis());
-        Stamper gateway = new Stamper("gateway", "gw-1", Crypto.generateEd25519KeyPair().getPrivate(), true,
+        Stamper gateway = new Stamper("gateway", "gw-1", SigningKey.generate(), true,
                 () -> "rid-1", clock::getAndIncrement);
         OutboundInterceptor stamping = new OutboundInterceptor(HttpCaller.builder("gateway", gateway).build(),
                 observations, new UnconnectedRetry(client.connectTimeout(), 5000, Clock.systemUTC()));

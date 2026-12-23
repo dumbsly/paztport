@@ -4,9 +4,7 @@
 package org.paztport.bench;
 
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
-import java.security.PrivateKey;
-import java.security.PublicKey;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,6 +22,8 @@ import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.Warmup;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.policy.Keyring;
 import org.paztport.core.policy.KeyringFile;
@@ -76,36 +76,40 @@ public class PrimitivesBenchmark {
     private String route;
     private byte[] root;
     private MerkleProof proof;
-    private byte[] stampBytes;
+    /** The stamp's domain prefix: what a stamp's signer and verifier pass to the key types. */
+    private static final String STAMP_DOMAIN = "paztport-stamp\n";
+
+    /** The JCS bytes of the stamp without its signature: the body the signed bytes end with. */
+    private byte[] stampBody;
     private byte[] stampSig;
-    private PrivateKey ordersKey;
-    private PublicKey ordersPublic;
+    private SigningKey ordersKey;
+    private VerifyKey ordersPublic;
 
     @Setup
     public void setUp() {
-        KeyPair policy = Crypto.generateEd25519KeyPair();
-        KeyPair gateway = Crypto.generateEd25519KeyPair();
-        KeyPair orders = Crypto.generateEd25519KeyPair();
-        KeyPair payment = Crypto.generateEd25519KeyPair();
+        SigningKey policy = SigningKey.generate();
+        SigningKey gateway = SigningKey.generate();
+        SigningKey orders = SigningKey.generate();
+        SigningKey payment = SigningKey.generate();
         long notAfter = System.currentTimeMillis() + 7 * DAY_MS;
 
         Map<String, String> services = new LinkedHashMap<>();
-        services.put("gateway", encode(gateway.getPublic()));
-        services.put("orders", encode(orders.getPublic()));
-        services.put("payment", encode(payment.getPublic()));
-        String policyPin = encode(policy.getPublic());
-        KeyringFile ringFile = KeyringFile.sign(services, policyPin, notAfter, policy.getPrivate());
+        services.put("gateway", gateway.verifyKey().text());
+        services.put("orders", orders.verifyKey().text());
+        services.put("payment", payment.verifyKey().text());
+        String policyPin = policy.verifyKey().text();
+        KeyringFile ringFile = KeyringFile.sign(services, policyPin, notAfter, policy);
         require(ringFile.verifies(policyPin), "the keyring verifies under its pin");
         Keyring keyring = Keyring.fromFile(ringFile);
 
-        PolicyBuilder.Result policyResult = PolicyBuilder.build(ROUTES, DEPTH, notAfter, policy.getPrivate());
-        require(policyResult.signedRoot().verify(policy.getPublic()), "the root verifies under the policy key");
+        PolicyBuilder.Result policyResult = PolicyBuilder.build(ROUTES, DEPTH, notAfter, policy);
+        require(policyResult.signedRoot().verify(policy.verifyKey()), "the root verifies under the policy key");
         root = policyResult.signedRoot().rootBytes();
         ProofBundle gatewayBundle = policyResult.bundles().get("gateway");
         ProofBundle ordersBundle = policyResult.bundles().get("orders");
 
-        Stamper gatewayStamper = stamper("gateway", gateway.getPrivate(), true);
-        Stamper ordersStamper = stamper("orders", orders.getPrivate(), false);
+        Stamper gatewayStamper = stamper("gateway", gateway, true);
+        Stamper ordersStamper = stamper("orders", orders, false);
         Stamper.Stamped toOrders = gatewayStamper.next(List.of(), "orders",
                 RequestBinding.compute("POST", "/orders", utf8("{\"item\":\"widget\"}")), Block.EMPTY, gatewayBundle);
         payMethod = "POST";
@@ -120,11 +124,17 @@ public class PrimitivesBenchmark {
         require(proof.verify(route, root), "the route's proof verifies");
 
         Stamp last = toPayment.chain().get(1);
-        stampBytes = last.signingBytes();
+        byte[] signed = last.signingBytes(orders.suite());
+        int prefix = (STAMP_DOMAIN + orders.suite() + "\n").getBytes(StandardCharsets.UTF_8).length;
+        stampBody = Arrays.copyOfRange(signed, prefix, signed.length);
         stampSig = Base64Url.decode(last.sig());
-        ordersKey = orders.getPrivate();
+        ordersKey = orders;
         ordersPublic = keyring.keyFor("orders");
-        require(Crypto.verify(ordersPublic, stampBytes, stampSig), "orders' stamp verifies");
+        require(last.verifiesUnder(ordersPublic), "orders' stamp verifies");
+        // Ed25519 signs deterministically, so signing the body under the stamp's domain gives the stamp's own
+        // signature: the two benchmarks below sign and verify exactly a stamp's signed bytes.
+        require(Arrays.equals(stampSig, ordersKey.sign(STAMP_DOMAIN, stampBody)), "the body is the stamp's");
+        require(ordersPublic.verify(STAMP_DOMAIN, stampBody, stampSig), "the signature verifies over it");
     }
 
     /** Merkle proof verify (depth 8): the leaf from the salt and the route, then eight node hashes to the root. */
@@ -143,29 +153,31 @@ public class PrimitivesBenchmark {
         return RequestBinding.compute(payMethod, payTarget, payBody);
     }
 
-    /** Ed25519 sign of one stamp's signed bytes, with the JDK's provider. */
+    /**
+     * Ed25519 sign of one stamp's signed bytes, through the suite of the signer's key: the signed bytes are put
+     * together (the domain prefix, the suite's name and the body) and signed with the JDK's provider.
+     */
     @Benchmark
     public byte[] ed25519Sign() {
-        return Crypto.sign(ordersKey, stampBytes);
+        return ordersKey.sign(STAMP_DOMAIN, stampBody);
     }
 
-    /** Ed25519 verify of one stamp's signature, with the JDK's provider. */
+    /**
+     * Ed25519 verify of one stamp's signature, through the suite of the signer's key: the signed bytes are put
+     * together, the encodings checked by the strict rule, and the equation checked with the JDK's provider.
+     */
     @Benchmark
     public boolean ed25519Verify() {
-        return Crypto.verify(ordersPublic, stampBytes, stampSig);
+        return ordersPublic.verify(STAMP_DOMAIN, stampBody, stampSig);
     }
 
     /**
      * A stamper as the Spring starter makes one in the mesh: the instance is the container's hostname (12 hex
      * characters under Docker), a random UUID per request id, and the wall clock in milliseconds.
      */
-    private static Stamper stamper(String svc, PrivateKey key, boolean origin) {
+    private static Stamper stamper(String svc, SigningKey key, boolean origin) {
         String inst = HexFormat.of().formatHex(Crypto.randomBytes(6));
         return new Stamper(svc, inst, key, origin, () -> UUID.randomUUID().toString(), System::currentTimeMillis);
-    }
-
-    private static String encode(PublicKey key) {
-        return Base64Url.encode(Crypto.encodePublicKey(key));
     }
 
     private static byte[] utf8(String s) {

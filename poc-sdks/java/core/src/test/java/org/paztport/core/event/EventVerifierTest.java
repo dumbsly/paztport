@@ -10,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -18,7 +17,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.RawEd25519;
+import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.policy.Keyring;
 
@@ -26,11 +27,11 @@ class EventVerifierTest {
 
     private static final long NOW = 1_000_000L;
 
-    private final KeyPair payment = Crypto.generateEd25519KeyPair();
-    private final KeyPair search = Crypto.generateEd25519KeyPair();
+    private final SigningKey payment = SigningKey.generate();
+    private final SigningKey search = SigningKey.generate();
     private final AtomicLong clock = new AtomicLong(NOW);
     private final EventVerifier auth = new EventVerifier(
-            List.of(Keyring.of(Map.of("payment", payment.getPublic(), "search", search.getPublic()))),
+            List.of(Keyring.of(Map.of("payment", payment.verifyKey(), "search", search.verifyKey()))),
             Set.of("payment"), clock::get);
 
     /** An event's JCS text, with {@code ts} written as given. */
@@ -43,11 +44,11 @@ class EventVerifierTest {
         return eventJson(Long.toString(ts), eventId);
     }
 
-    private static EventEnvelope signed(String signer, KeyPair key, String json) {
-        return EventEnvelope.sign(signer, json.getBytes(StandardCharsets.UTF_8), key.getPrivate());
+    private static EventEnvelope signed(String signer, SigningKey key, String json) {
+        return EventEnvelope.sign(signer, json.getBytes(StandardCharsets.UTF_8), key);
     }
 
-    private static String envelope(String signer, KeyPair key, String json) {
+    private static String envelope(String signer, SigningKey key, String json) {
         return signed(signer, key, json).toJson();
     }
 
@@ -104,8 +105,49 @@ class EventVerifierTest {
     @Test
     void refusesASignatureWithoutTheDomainPrefix() {
         String payload = Base64Url.encode(eventJson(NOW, "a").getBytes(StandardCharsets.UTF_8));
-        String sig = Base64Url.encode(Crypto.sign(payment.getPrivate(), payload.getBytes(StandardCharsets.UTF_8)));
+        String sig = Base64Url.encode(RawEd25519.sign(payment, payload.getBytes(StandardCharsets.UTF_8)));
         assertTrue(accept(new EventEnvelope("payment", payload, sig).toJson()).isEmpty());
+    }
+
+    /** An event signed over an earlier wire version's bytes, with no suite line, is BAD_SIGNATURE. */
+    @Test
+    void refusesASignatureWithoutTheSuiteLine() {
+        String payload = Base64Url.encode(eventJson(NOW, "a").getBytes(StandardCharsets.UTF_8));
+        String sig = Base64Url.encode(RawEd25519.sign(payment,
+                ("paztport-event\n" + payload).getBytes(StandardCharsets.UTF_8)));
+        assertEquals(EventVerifier.Refusal.BAD_SIGNATURE,
+                refusal(new EventEnvelope("payment", payload, sig).toJson()));
+        // the control: the same event signed over version 5's bytes is accepted
+        assertTrue(accept(envelope("payment", payment, eventJson(NOW, "a"))).isPresent());
+    }
+
+    /**
+     * verification.md, Receiving an event, checks 3 and 4: a signer whose only keys cannot be used is in the
+     * keyring, so it is known and its signature fails: BAD_SIGNATURE, not UNKNOWN_SIGNER. Neither the bytes naming
+     * the key's own suite nor those naming ed25519 verify under it.
+     */
+    @Test
+    void aSignerWhoseOnlyKeyCannotBeUsedIsBadSignatureNotUnknownSigner() {
+        VerifyKey otherSuite = VerifyKey.parse("mldsa44" + payment.verifyKey().text().substring(7));
+        for (VerifyKey unusable : List.of(otherSuite, VerifyKey.parse("ed25519.AAAA"))) {
+            EventVerifier v = new EventVerifier(List.of(Keyring.of(Map.of("payment", unusable))), Set.of("payment"),
+                    clock::get);
+            EventEnvelope asEd25519 = signed("payment", payment, eventJson(NOW, "a"));
+            assertEquals(EventVerifier.Refusal.BAD_SIGNATURE, v.accept(asEd25519.toJson()).refusal());
+            String overItsOwn = Base64Url.encode(RawEd25519.sign(payment,
+                    EventEnvelope.signingBytes(unusable.suite(), asEd25519.payload())));
+            assertEquals(EventVerifier.Refusal.BAD_SIGNATURE,
+                    v.accept(new EventEnvelope("payment", asEd25519.payload(), overItsOwn).toJson()).refusal());
+        }
+        // one unusable and one good key across two keyrings: the good one verifies
+        EventVerifier both = new EventVerifier(List.of(Keyring.of(Map.of("payment", otherSuite)),
+                Keyring.of(Map.of("payment", payment.verifyKey()))), Set.of("payment"), clock::get);
+        assertNull(both.accept(envelope("payment", payment, eventJson(NOW, "a"))).refusal());
+        // and a signer in no keyring is still unknown
+        EventVerifier none = new EventVerifier(List.of(Keyring.of(Map.of("search", search.verifyKey()))),
+                Set.of("payment"), clock::get);
+        assertEquals(EventVerifier.Refusal.UNKNOWN_SIGNER,
+                none.accept(envelope("payment", payment, eventJson(NOW, "a"))).refusal());
     }
 
     @Test
@@ -213,7 +255,7 @@ class EventVerifierTest {
     @Test
     void onlyAnAllowedSignersNameTravelsWithTheRefusal() {
         EventVerifier keyless = new EventVerifier(
-                List.of(Keyring.of(Map.of("search", search.getPublic()))), Set.of("payment"), clock::get);
+                List.of(Keyring.of(Map.of("search", search.verifyKey()))), Set.of("payment"), clock::get);
         EventVerifier.Outcome unknown = keyless.accept(envelope("payment", payment, eventJson(NOW, "a")));
         assertEquals(EventVerifier.Refusal.UNKNOWN_SIGNER, unknown.refusal());
         assertEquals("payment", unknown.signer());
@@ -272,22 +314,22 @@ class EventVerifierTest {
 
     @Test
     void aSignerKnownOnlyToTheSecondKeyringIsAccepted() {
-        assertTrue(under(Keyring.of(Map.of("search", search.getPublic())),
-                Keyring.of(Map.of("payment", payment.getPublic()))).accepted());
+        assertTrue(under(Keyring.of(Map.of("search", search.verifyKey())),
+                Keyring.of(Map.of("payment", payment.verifyKey()))).accepted());
         // The first keyring holds the signer's old key: each key the keyrings give it is tried.
-        assertTrue(under(Keyring.of(Map.of("payment", search.getPublic())),
-                Keyring.of(Map.of("payment", payment.getPublic()))).accepted());
+        assertTrue(under(Keyring.of(Map.of("payment", search.verifyKey())),
+                Keyring.of(Map.of("payment", payment.verifyKey()))).accepted());
         // A key is looked up by the signer's own name: its key filed under another name verifies nothing.
-        EventVerifier.Outcome old = under(Keyring.of(Map.of("payment", search.getPublic())),
-                Keyring.of(Map.of("search", payment.getPublic(), "Payment", payment.getPublic())));
+        EventVerifier.Outcome old = under(Keyring.of(Map.of("payment", search.verifyKey())),
+                Keyring.of(Map.of("search", payment.verifyKey(), "Payment", payment.verifyKey())));
         assertEquals(EventVerifier.Refusal.BAD_SIGNATURE, old.refusal());
         assertEquals("payment", old.signer());
     }
 
     @Test
     void aSignerInNoKeyringIsUnknownSigner() {
-        EventVerifier.Outcome none = under(Keyring.of(Map.of("search", search.getPublic())),
-                Keyring.of(Map.of("orders", payment.getPublic())));
+        EventVerifier.Outcome none = under(Keyring.of(Map.of("search", search.verifyKey())),
+                Keyring.of(Map.of("orders", payment.verifyKey())));
         assertEquals(EventVerifier.Refusal.UNKNOWN_SIGNER, none.refusal());
         assertEquals("payment", none.signer());
     }
@@ -295,7 +337,7 @@ class EventVerifierTest {
     /** A responder holds at least one keyring and no null one, refused when built. */
     @Test
     void aResponderRefusesNoKeyringsOrANullOne() {
-        Keyring ring = Keyring.of(Map.of("payment", payment.getPublic()));
+        Keyring ring = Keyring.of(Map.of("payment", payment.verifyKey()));
         assertThrows(IllegalArgumentException.class, () -> new EventVerifier(List.of(), Set.of("payment"), clock::get));
         assertThrows(NullPointerException.class, () -> new EventVerifier(null, Set.of("payment"), clock::get));
         assertThrows(NullPointerException.class,

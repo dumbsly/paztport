@@ -7,7 +7,6 @@ import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.file.Path;
-import java.security.PrivateKey;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -17,6 +16,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.LongSupplier;
 import org.paztport.core.crypto.KeyFiles;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.BoundaryInfluence;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.ProofBundle;
@@ -163,6 +163,9 @@ public class PartnerConfiguration {
         return switch (e.fault()) {
             case NOT_HTTPS -> new IllegalStateException("paztport.boundary.url must be an https URL: " + b.getUrl());
             case IDLE_PERIOD -> new IllegalStateException("paztport.boundary.session-idle-ms must be positive");
+            case POLICY_KEY_UNUSABLE -> new IllegalStateException("paztport.policy-key-path " + UNUSABLE_KEY);
+            case PARTNER_KEY_UNUSABLE ->
+                    new IllegalStateException("paztport.boundary.partner-policy-key-path " + UNUSABLE_KEY);
             default -> e;
         };
     }
@@ -240,7 +243,7 @@ public class PartnerConfiguration {
         KeyringFile keyring = StartupMaterial.loadKeyring(keyringFile);
         SignedRoot ownRoot = StartupMaterial.loadRoot(rootFile);
         StartupMaterial.require(keyring, keyringFile, ownRoot, rootFile, pin, clock.getAsLong());
-        PrivateKey serviceKey = KeyFiles.loadPrivateKey(Path.of(props.getKeyPath()));
+        SigningKey serviceKey = KeyFiles.loadPrivateKey(Path.of(props.getKeyPath()));
         ReplyCert cert;
         try {
             cert = StartupMaterial.loadReplyCert(Path.of(p.getReplyCertPath()));
@@ -274,9 +277,14 @@ public class PartnerConfiguration {
         }
     }
 
+    /** What is wrong with a pin nothing verifies under; it follows the property and never quotes the key. */
+    private static final String UNUSABLE_KEY = "holds a key that cannot be used: it is in a signature suite this SDK"
+            + " does not implement, or its bytes are not a key of its suite";
+
     /** What is wrong, in terms of the {@code paztport.*} property that holds it. */
     private static String message(PartnerSessions.Fault fault) {
         return switch (fault) {
+            case POLICY_KEY_UNUSABLE -> "paztport.policy-key-path " + UNUSABLE_KEY;
             // Not reached: StartupMaterial.require has refused it already, with the property and the fix.
             case OWN_MATERIAL -> "paztport.keyring-path or paztport.root-path is not current under "
                     + "paztport.policy-key-path";

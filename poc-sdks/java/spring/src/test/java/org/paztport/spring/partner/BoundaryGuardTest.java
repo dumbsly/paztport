@@ -17,7 +17,6 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.Comparator;
@@ -30,7 +29,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.BoundaryInfluence;
 import org.paztport.core.influence.Influence;
@@ -90,11 +89,11 @@ class BoundaryGuardTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final byte[] BODY = "{\"amount\":100}".getBytes(StandardCharsets.UTF_8);
-    private static final KeyPair GATEWAY = Crypto.generateEd25519KeyPair();
-    private static final KeyPair PAYMENT = Crypto.generateEd25519KeyPair();
-    private static final KeyPair POLICY = Crypto.generateEd25519KeyPair();
+    private static final SigningKey GATEWAY = SigningKey.generate();
+    private static final SigningKey PAYMENT = SigningKey.generate();
+    private static final SigningKey POLICY = SigningKey.generate();
     private static final PolicyBuilder.Result BUILT = PolicyBuilder.build(
-            List.of(List.of("gateway", "payment"), List.of("payment", "psp")), 4, NOT_AFTER, POLICY.getPrivate());
+            List.of(List.of("gateway", "payment"), List.of("payment", "psp")), 4, NOT_AFTER, POLICY);
     private static Path trust;
     private static StubPartner partner;
     /** Every list the egress reported sending, through the listener bean. */
@@ -124,15 +123,15 @@ class BoundaryGuardTest {
     }
 
     private static void writeTrust(Path dir, StubPartner stub) throws IOException {
-        String policyPub = Base64Url.encode(Crypto.encodePublicKey(POLICY.getPublic()));
+        String policyPub = POLICY.verifyKey().text();
         Files.writeString(dir.resolve("payment.key"),
-                Base64Url.encode(Crypto.encodePrivateKey(PAYMENT.getPrivate())));
+                PAYMENT.text());
         Files.writeString(dir.resolve("policy.pub"), policyPub);
         Files.writeString(dir.resolve("psp-policy.pub"), stub.policyKey() + "\n");
         JSON.writeValue(dir.resolve("keyring.json").toFile(), KeyringFile.sign(Map.of(
-                "gateway", Base64Url.encode(Crypto.encodePublicKey(GATEWAY.getPublic())),
-                "payment", Base64Url.encode(Crypto.encodePublicKey(PAYMENT.getPublic()))), policyPub, NOT_AFTER,
-                POLICY.getPrivate()));
+                "gateway", GATEWAY.verifyKey().text(),
+                "payment", PAYMENT.verifyKey().text()), policyPub, NOT_AFTER,
+                POLICY));
         JSON.writeValue(dir.resolve("root.json").toFile(), BUILT.signedRoot());
         JSON.writeValue(dir.resolve("proofs-payment.json").toFile(), BUILT.bundles().get("payment"));
         Files.writeString(dir.resolve("boundary.key"),
@@ -205,9 +204,9 @@ class BoundaryGuardTest {
     }
 
     /** POSTs {@code /pay} as the gateway would, with a one-stamp chain signed by {@code key}, and its block. */
-    private HttpResponse<byte[]> pay(KeyPair key) throws Exception {
+    private HttpResponse<byte[]> pay(SigningKey key) throws Exception {
         String rid = UUID.randomUUID().toString();
-        Stamper.Stamped stamped = new Stamper("gateway", "gw-1", key.getPrivate(), true, () -> rid,
+        Stamper.Stamped stamped = new Stamper("gateway", "gw-1", key, true, () -> rid,
                 System::currentTimeMillis).next(null, "payment", RequestBinding.compute("POST", "/pay", BODY),
                         GATEWAY_BLOCK, BUILT.bundles().get("gateway"));
         HttpRequest.Builder request = TestHttp.request(URI.create("http://localhost:" + port + "/pay"))
@@ -228,7 +227,7 @@ class BoundaryGuardTest {
         int before = partner.received().size();
 
         // Signed by a key outside the keyring: audit serves it, but it did not verify here.
-        HttpResponse<byte[]> response = pay(Crypto.generateEd25519KeyPair());
+        HttpResponse<byte[]> response = pay(SigningKey.generate());
 
         assertEquals(500, response.statusCode());
         assertEquals(before, partner.received().size(), "nothing reaches the partner, not even a handshake");
@@ -351,12 +350,12 @@ class BoundaryGuardTest {
     // startup naming the property and the fix, and one without a notAfter is refused as malformed when read.
     @Test
     void ownKeyringPastItsWindowOrWithoutOneFailsStartup() throws IOException {
-        String policyPub = Base64Url.encode(Crypto.encodePublicKey(POLICY.getPublic()));
+        String policyPub = POLICY.verifyKey().text();
         Map<String, String> services = Map.of(
-                "payment", Base64Url.encode(Crypto.encodePublicKey(PAYMENT.getPublic())));
+                "payment", PAYMENT.verifyKey().text());
         Path expired = trust.resolve("expired-keyring.json");
         JSON.writeValue(expired.toFile(),
-                KeyringFile.sign(services, policyPub, System.currentTimeMillis() - 1, POLICY.getPrivate()));
+                KeyringFile.sign(services, policyPub, System.currentTimeMillis() - 1, POLICY));
         runner.withPropertyValues(allProperties(trust, partner).toArray(String[]::new))
                 .withPropertyValues("paztport.keyring-path=" + expired).run(context -> {
                     assertThat(context).hasFailed();
@@ -365,7 +364,7 @@ class BoundaryGuardTest {
                             .hasMessageContaining("re-sign with the policy tool");
                 });
         Path windowless = trust.resolve("windowless-keyring.json");
-        ObjectNode ring = JSON.valueToTree(KeyringFile.sign(services, policyPub, NOT_AFTER, POLICY.getPrivate()));
+        ObjectNode ring = JSON.valueToTree(KeyringFile.sign(services, policyPub, NOT_AFTER, POLICY));
         ring.remove("notAfter");
         JSON.writeValue(windowless.toFile(), ring);
         runner.withPropertyValues(allProperties(trust, partner).toArray(String[]::new))

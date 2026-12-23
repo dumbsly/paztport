@@ -5,14 +5,14 @@ package org.paztport.http;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.paztport.http.VectorsHttpV4Export.entries;
-import static org.paztport.http.VectorsHttpV4Export.entriesJson;
-import static org.paztport.http.VectorsHttpV4Export.hex;
-import static org.paztport.http.VectorsHttpV4Export.nonceKey;
-import static org.paztport.http.VectorsHttpV4Export.putSettings;
-import static org.paztport.http.VectorsHttpV4Export.settings;
-import static org.paztport.http.VectorsHttpV4Export.tree;
-import static org.paztport.http.VectorsHttpV4Export.unhex;
+import static org.paztport.http.VectorsHttpV5Export.entries;
+import static org.paztport.http.VectorsHttpV5Export.entriesJson;
+import static org.paztport.http.VectorsHttpV5Export.hex;
+import static org.paztport.http.VectorsHttpV5Export.nonceKey;
+import static org.paztport.http.VectorsHttpV5Export.putSettings;
+import static org.paztport.http.VectorsHttpV5Export.settings;
+import static org.paztport.http.VectorsHttpV5Export.tree;
+import static org.paztport.http.VectorsHttpV5Export.unhex;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -25,8 +25,6 @@ import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
-import java.security.KeyPair;
-import java.security.PrivateKey;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
@@ -37,9 +35,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import org.paztport.core.RawEd25519;
 import org.paztport.core.Vectors;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.event.AttestationEvent;
 import org.paztport.core.influence.ContentLabel;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.influence.InfluenceClass;
@@ -62,12 +63,13 @@ import org.paztport.core.verify.Peer;
 import org.paztport.core.verify.ReasonCode;
 import org.paztport.core.verify.Verifier;
 import org.paztport.core.verify.VerifierConfig;
+import org.paztport.http.event.EventPublisher;
 import org.paztport.http.wire.HttpWire;
 import org.paztport.http.wire.PaztportHeaders;
 import org.paztport.http.wire.RequestBinding;
 
 /**
- * Builds and replays the {@code rules} section of {@code spec/vectors/http-v4.json}: the HTTP rules the spec requires
+ * Builds and replays the {@code rules} section of {@code spec/vectors/http-v5.json}: the HTTP rules the spec requires
  * of a receiver, a caller, a partner and an egress, each case an input and the answer the spec gives for it. A case
  * is replayed through the framework-neutral functions a binding adapts ({@link HttpReceiver} and
  * {@link PartnerReceiver} entered through {@link RequestContext#accept}, with {@link PublicWrites} asked as a handler
@@ -80,7 +82,7 @@ import org.paztport.http.wire.RequestBinding;
  * each case and compares, so an export fails rather than record what the code happens to do. The exceptions are
  * primitives pinned on their own: what an egress sends holds blinded entries and a block commitment computed with
  * {@code BoundaryInfluence.reduce} and {@code Block.commit}, pinned by {@code boundaryInfluence} here and by
- * {@code blocks} and {@code influence} in {@code v4.json}, and the result hashes and request bindings it records are
+ * {@code blocks} and {@code influence} in {@code v5.json}, and the result hashes and request bindings it records are
  * computed as {@code resultHash} and {@code requestBinding} pin them.
  */
 final class VectorsHttpRules {
@@ -121,10 +123,10 @@ final class VectorsHttpRules {
 
     private static final String ABOUT = "The HTTP rules the spec requires of a receiver, a caller, a partner and an"
             + " egress, each case an input and the answer the spec gives. A key is looked up by name here, then in"
-            + " this file's top-level `keys`, then in v4.json; each new one is derived by v4.json's rule. A `material`"
+            + " this file's top-level `keys`, then in v5.json; each new one is derived by v5.json's rule. A `material`"
             + " is one organisation's policy key (by name), its signed root and signed keyring, each with its"
             + " notAfter, the proofs of its routes and, for a partner, its entry service and reply certificate. Each"
-            + " root's tree has depth 1, its two routes filling both leaves with salts by v4.json's rule, so it has no"
+            + " root's tree has depth 1, its two routes filling both leaves with salts by v5.json's rule, so it has no"
             + " padding; its rootId is \"v\" and the first 12 hex digits of"
             + " SHA-256(utf8(\"paztport-http-v3-vector-root:\" + tree)), for the vectors only. `handshakes` holds"
             + " handshake requests on the shop's material, each nonce the first 16 bytes (15 for `short-nonce`) of"
@@ -133,12 +135,19 @@ final class VectorsHttpRules {
             + " and certificates are hex, and headers are their values as sent. A receiver case enters `request` at"
             + " `service` `uses` times against one nonce cache that already holds `spent`, each key the JCS text of"
             + " its array of strings, the service's verifier, when it has one, pinned to `material`, and `expected` is"
-            + " the last entry's answer. The service acts on the extensions in `actsOn` and carries the names in"
+            + " the last entry's answer. Where a case has `earlier`, each request in it, in `request`'s form, is"
+            + " entered once, in order, before `request`, at the same service, by the same `peer` and against the same"
+            + " nonce cache. Where `expected` has `event`, it is the rejection the service reports for the last entry,"
+            + " to its own logs and its responder and never to the caller: its `reason`, and the `suspectSvc` and"
+            + " `suspectInst` it names, each \"\" where it names no one. The service acts on the extensions in"
+            + " `actsOn` and carries the names in"
             + " `allowedExtensions` (null for unset, which carries any name), with a verifier or without one. Its"
             + " `mode` is `enforce` or `audit`; `off`, a hop that verifies requests but whose deployment has switched"
             + " it off; or null, a service that verifies no requests under a mode. Unless its name says otherwise, a"
             + " case's chain is gateway's stamp to orders, then orders' to payment, and each hop's block names"
-            + " `influence`, with `[]` when the hop added nothing. The answer is the `refusal` (null when the request"
+            + " `influence`, with `[]` when the hop added nothing; orders' stamp commits to the proof of the route"
+            + " `gateway/orders/payment`, which its request carries in `X-Path-Proof`, and gateway's, sent with no"
+            + " proof, holds \"\". The answer is the `refusal` (null when the request"
             + " is served); `verified`, whether the request is served as having passed the live order at this service"
             + " (false for every refusal); `handedOn`, what the service is handed, null for nothing, else one member"
             + " per name in `actsOn` ({} where `actsOn` is empty), each an array of {svc, items}, one per stamp, items"
@@ -167,7 +176,9 @@ final class VectorsHttpRules {
             + " handshake's `as` (`of`), as a literal (`id`), as an `X-Path-Session` value sent as written"
             + " (`header`), or not at all (null), with `proofHeader` and"
             + " `extensionsHeader` as given; its `stamp`, when there is one, is a boundary stamp with the fields"
-            + " given, signed as the step runs with the key `key`, in the session its `sess` names, over the binding"
+            + " given, `proof` among them, the stamp's commitment to the proof it is sent with (that of the route"
+            + " `payment/psp`, unless the case's name says otherwise), signed as the step runs with the key `key`, in"
+            + " the session its `sess` names, over the binding"
             + " of the call's method and target with the stamp's own `body`, and committing to `block`. A call may"
             + " carry `read`, what the handler reads once it is accepted, and `destinationOwner`, which has the"
             + " handler ask about a guarded public write to a destination with that owner. It expects the `refusal`"
@@ -228,8 +239,8 @@ final class VectorsHttpRules {
         return out;
     }
 
-    static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 
     // --- Fixtures ---
@@ -269,8 +280,8 @@ final class VectorsHttpRules {
             throw new IllegalArgumentException("no key " + name);
         }
 
-        PrivateKey privateKey(String name) {
-            return Crypto.decodePrivateKey(Base64Url.decode(key(name).get("priv").asText()));
+        SigningKey privateKey(String name) {
+            return SigningKey.parse(key(name).get("priv").asText());
         }
 
         String publicKey(String name) {
@@ -344,24 +355,24 @@ final class VectorsHttpRules {
         return MerkleTree.build(leaves, 1, rootId(name));
     }
 
-    private static ObjectNode material(String treeName, List<String> routes, String policyName, KeyPair policy,
+    private static ObjectNode material(String treeName, List<String> routes, String policyName, SigningKey policy,
             Map<String, String> services, long notAfter) {
         MerkleTree t = merkleTree(treeName, routes);
         ObjectNode m = obj();
         m.put("policyKey", policyName);
-        m.set("root", tree(SignedRoot.sign(t.root(), t.rootId(), notAfter, policy.getPrivate()).toJson()));
-        m.set("keyring", sorted(tree(KeyringFile.sign(services, pub(policy), notAfter, policy.getPrivate()).toJson()),
+        m.set("root", tree(SignedRoot.sign(t.root(), t.rootId(), notAfter, policy).toJson()));
+        m.set("keyring", sorted(tree(KeyringFile.sign(services, pub(policy), notAfter, policy).toJson()),
                 "services"));
         ObjectNode proofs = m.putObject("proofs");
         routes.forEach(r -> proofs.set(r, tree(t.proofFor(r).toJson())));
         return m;
     }
 
-    private static ObjectNode partnerMaterial(KeyPair policy, KeyPair entry, long notAfter) {
+    private static ObjectNode partnerMaterial(SigningKey policy, SigningKey entry, long notAfter) {
         Map<String, String> services = new TreeMap<>(Map.of("psp", pub(entry)));
         ObjectNode m = material("psp", List.of("psp/ledger", "psp/refunds"), "psp-policy", policy, services, notAfter);
         m.put("entry", "psp");
-        m.set("replyCert", tree(ReplyCert.issue(pub(policy), "psp", pub(entry), NOT_AFTER, policy.getPrivate())
+        m.set("replyCert", tree(ReplyCert.issue(pub(policy), "psp", pub(entry), NOT_AFTER, policy)
                 .toJson()));
         return m;
     }
@@ -376,13 +387,13 @@ final class VectorsHttpRules {
         ObjectNode rules = obj();
         rules.put("about", ABOUT);
         ObjectNode keys = rules.putObject("keys");
-        Map<String, KeyPair> made = new LinkedHashMap<>();
+        Map<String, SigningKey> made = new LinkedHashMap<>();
         for (String name : List.of("shop-policy", "psp-policy", "psp", "stranger-policy", "shop-ca")) {
-            KeyPair k = VectorsHttpV4Export.derive(name);
+            SigningKey k = VectorsHttpV5Export.derive(name);
             made.put(name, k);
             ObjectNode o = keys.putObject(name);
             o.put("pub", pub(k));
-            o.put("priv", Base64Url.encode(Crypto.encodePrivateKey(k.getPrivate())));
+            o.put("priv", k.text());
         }
         Fixtures base = new Fixtures(rules, http, core);
         Map<String, String> shopServices = new TreeMap<>();
@@ -396,10 +407,10 @@ final class VectorsHttpRules {
         material.set("shop-expiring", material("shop", shopRoutes, "shop-policy", made.get("shop-policy"),
                 shopServices, EXPIRES));
         material.set("shop-operations", material("shop-operations", List.of(OPERATION_ROUTE,
-                String.join("/", VectorsHttpV4Export.paymentTable().route())), "shop-policy",
+                String.join("/", VectorsHttpV5Export.paymentTable().route())), "shop-policy",
                 made.get("shop-policy"), shopServices, NOT_AFTER));
-        material.set("shop-keys", material("shop-keys", List.of(VectorsHttpV4Export.KEYED_ROUTE,
-                String.join("/", VectorsHttpV4Export.keyedTable().route())), "shop-policy",
+        material.set("shop-keys", material("shop-keys", List.of(VectorsHttpV5Export.KEYED_ROUTE,
+                String.join("/", VectorsHttpV5Export.keyedTable().route())), "shop-policy",
                 made.get("shop-policy"), shopServices, NOT_AFTER));
         material.set("psp", partnerMaterial(made.get("psp-policy"), made.get("psp"), NOT_AFTER));
         material.set("psp-expiring", partnerMaterial(made.get("psp-policy"), made.get("psp"), EXPIRES));
@@ -506,7 +517,12 @@ final class VectorsHttpRules {
         final Sent forgedBare;
         /** {@link #forgedBare}, but orders' block names influence, so its ext is not "". */
         final Sent forgedOneExt;
-        /** One origin stamp from the gateway straight to payment, a route the policy does not hold. */
+        /** {@link #clean}, but orders sent no proof and its stamp commits to none: its {@code proof} is "". */
+        final Sent unproven;
+        /**
+         * One origin stamp from the gateway straight to payment, a route the policy does not hold, sent with no proof:
+         * its {@code proof} is "".
+         */
         final Sent direct;
         /** One gateway stamp to payment with an empty signature and the empty block. */
         final Sent unsigned;
@@ -516,31 +532,38 @@ final class VectorsHttpRules {
             this.shop = fx.material("shop");
             this.toOrders = gateway(NAMED);
             List<Stamp> bareToOrders = gateway(Block.EMPTY);
-            PrivateKey ordersKey = fx.privateKey("orders");
-            PrivateKey gatewayKey = fx.privateKey("gateway");
-            this.clean = orders(toOrders, NAMED, Influence.block(List.of(), List.of()), ordersKey);
-            this.owned = orders(toOrders, NAMED, Influence.block(OWNED, List.of()), ordersKey);
-            this.steered = orders(toOrders, NAMED, Influence.block(STEERED, List.of()), ordersKey);
-            this.unnamedOrigin = orders(bareToOrders, Block.EMPTY, Influence.block(OWNED, List.of()), ordersKey);
-            this.passAlong = orders(gateway(PASS_ALONG), PASS_ALONG, Influence.block(OWNED, List.of()), ordersKey);
-            this.unread = orders(toOrders, NAMED, items("\"not an entry\""), ordersKey);
-            this.unreadList = orders(toOrders, NAMED, items("[" + OWNED.get(0).toJson() + "]"), ordersKey);
+            SigningKey ordersKey = fx.privateKey("orders");
+            SigningKey gatewayKey = fx.privateKey("gateway");
+            // orders sends the mesh route's proof with each chain, so its stamp commits to that proof.
+            ProofBundle bundle = shop.bundle("orders");
+            this.clean = orders(toOrders, NAMED, Influence.block(List.of(), List.of()), ordersKey, bundle);
+            this.owned = orders(toOrders, NAMED, Influence.block(OWNED, List.of()), ordersKey, bundle);
+            this.steered = orders(toOrders, NAMED, Influence.block(STEERED, List.of()), ordersKey, bundle);
+            this.unnamedOrigin = orders(bareToOrders, Block.EMPTY, Influence.block(OWNED, List.of()), ordersKey,
+                    bundle);
+            this.passAlong = orders(gateway(PASS_ALONG), PASS_ALONG, Influence.block(OWNED, List.of()), ordersKey,
+                    bundle);
+            this.unread = orders(toOrders, NAMED, items("\"not an entry\""), ordersKey, bundle);
+            this.unreadList = orders(toOrders, NAMED, items("[" + OWNED.get(0).toJson() + "]"), ordersKey, bundle);
             this.unreadOwner = orders(toOrders, NAMED,
                     items("{\"cls\":\"private\",\"h\":\"h-order-1\",\"owner\":\"\",\"src\":\"http:orders\"}"),
-                    ordersKey);
-            this.requiring = orders(toOrders, NAMED, Influence.block(List.of(), List.of(EXAMPLE)), ordersKey);
+                    ordersKey, bundle);
+            this.requiring = orders(toOrders, NAMED, Influence.block(List.of(), List.of(EXAMPLE)), ordersKey, bundle);
             this.requiringInfluence = orders(toOrders, NAMED, Influence.block(List.of(), List.of(Influence.NAME)),
-                    ordersKey);
-            this.forged = orders(toOrders, NAMED, Influence.block(List.of(), List.of()), gatewayKey);
-            this.forgedOwned = orders(toOrders, NAMED, Influence.block(OWNED, List.of()), gatewayKey);
-            this.forgedSteered = orders(toOrders, NAMED, Influence.block(STEERED, List.of()), gatewayKey);
-            this.forgedUnread = orders(toOrders, NAMED, items("\"not an entry\""), gatewayKey);
-            this.forgedBare = orders(bareToOrders, Block.EMPTY, Block.EMPTY, gatewayKey);
-            this.forgedOneExt = orders(bareToOrders, Block.EMPTY, Influence.block(List.of(), List.of()), gatewayKey);
+                    ordersKey, bundle);
+            this.unproven = orders(toOrders, NAMED, Influence.block(List.of(), List.of()), ordersKey, null);
+            this.forged = orders(toOrders, NAMED, Influence.block(List.of(), List.of()), gatewayKey, bundle);
+            this.forgedOwned = orders(toOrders, NAMED, Influence.block(OWNED, List.of()), gatewayKey, bundle);
+            this.forgedSteered = orders(toOrders, NAMED, Influence.block(STEERED, List.of()), gatewayKey, bundle);
+            this.forgedUnread = orders(toOrders, NAMED, items("\"not an entry\""), gatewayKey, bundle);
+            this.forgedBare = orders(bareToOrders, Block.EMPTY, Block.EMPTY, gatewayKey, bundle);
+            this.forgedOneExt = orders(bareToOrders, Block.EMPTY, Influence.block(List.of(), List.of()), gatewayKey,
+                    bundle);
             String bind = RequestBinding.compute("POST", "/pay", PAY);
             this.direct = new Sent(new Stamper("gateway", "gw-1", gatewayKey, true, () -> RID, () -> ORDERS_TS)
                     .next(List.of(), "payment", bind, NAMED, null).chain(), List.of(NAMED));
-            this.unsigned = new Sent(List.of(new Stamp("gateway", "gw-1", RID, ORDERS_TS, "", "payment", bind, "", "",
+            this.unsigned = new Sent(List.of(new Stamp("gateway", "gw-1", RID, ORDERS_TS, "", "payment", bind, "",
+                    "", "",
                     "")), List.of(Block.EMPTY));
         }
 
@@ -549,10 +572,14 @@ final class VectorsHttpRules {
                     .next(List.of(), "orders", "bind-gateway-to-orders", block, null).chain();
         }
 
-        /** orders' stamp to payment after {@code toOrders}, signed with {@code key}, committing to {@code block}. */
-        private static Sent orders(List<Stamp> toOrders, Block gatewayBlock, Block block, PrivateKey key) {
+        /**
+         * orders' stamp to payment after {@code toOrders}, signed with {@code key}, committing to {@code block} and
+         * to the proof {@code bundle} holds for the route, the one the request is sent with; to none when it is null.
+         */
+        private static Sent orders(List<Stamp> toOrders, Block gatewayBlock, Block block, SigningKey key,
+                ProofBundle bundle) {
             List<Stamp> chain = new Stamper("orders", "ord-1", key, false, () -> RID, () -> ORDERS_TS)
-                    .next(toOrders, "payment", RequestBinding.compute("POST", "/pay", PAY), block, null).chain();
+                    .next(toOrders, "payment", RequestBinding.compute("POST", "/pay", PAY), block, bundle).chain();
             return new Sent(chain, List.of(gatewayBlock, block));
         }
 
@@ -561,10 +588,20 @@ final class VectorsHttpRules {
             return Block.of(Map.of(Influence.NAME, List.of(item)), List.of());
         }
 
-        /** {@code POST /pay} with the chain, the mesh route's proof and the blocks sent beside it. */
+        /**
+         * {@code POST /pay} with the chain, the mesh route's proof, which orders' stamp commits to, and the blocks
+         * sent beside it.
+         */
         ObjectNode request(Sent sent) {
-            return request(headers(HttpWire.encodeChain(sent.chain()), shop.proofHeader(MESH_ROUTE),
-                    HttpWire.encodeBlocks(sent.blocks())), PAY);
+            return request(sent, shop.proofHeader(MESH_ROUTE));
+        }
+
+        /**
+         * {@code POST /pay} with the chain, {@code proof} as its {@code X-Path-Proof} (null for none) and the blocks.
+         */
+        ObjectNode request(Sent sent, String proof) {
+            return request(headers(HttpWire.encodeChain(sent.chain()), proof, HttpWire.encodeBlocks(sent.blocks())),
+                    PAY);
         }
 
         static ObjectNode request(ObjectNode headers, byte[] body) {
@@ -673,7 +710,7 @@ final class VectorsHttpRules {
     /** A refusal: the status and its body, with nothing handed on, nothing attested, and no handler to ask. */
     static ObjectNode refused(int status, ReasonCode reason) {
         ObjectNode e = obj();
-        e.set("refusal", VectorsHttpV4Export.refusal(status, reason));
+        e.set("refusal", VectorsHttpV5Export.refusal(status, reason));
         e.put("verified", false);
         e.putNull("handedOn");
         e.put("attests", false);
@@ -765,13 +802,7 @@ final class VectorsHttpRules {
         a.add(expect(receiverCase("a chain header that is not JSON", Service.PAYMENT, "enforce",
                 Chains.request(headers(b64("not json"), proof, blocks), PAY)),
                 refused(403, ReasonCode.CHAIN_MISSING)));
-        a.add(expect(receiverCase("no proof header", Service.PAYMENT, "enforce",
-                Chains.request(headers(chain, null, blocks), PAY)), refused(403, ReasonCode.PATH_NOT_ALLOWED)));
-        a.add(expect(receiverCase("a proof header that is not base64url is no proof", Service.PAYMENT, "enforce",
-                Chains.request(headers(chain, "not*base64url", blocks), PAY)),
-                refused(403, ReasonCode.PATH_NOT_ALLOWED)));
-        a.add(expect(receiverCase("a proof header that is not JSON is no proof", Service.PAYMENT, "enforce",
-                Chains.request(headers(chain, b64("{"), blocks), PAY)), refused(403, ReasonCode.PATH_NOT_ALLOWED)));
+        proofCases(ch, a);
         // A header that is present but does not decode is not an absent one.
         a.add(expect(receiverCase("an extensions header that is not base64url", Service.PAYMENT, "enforce",
                 Chains.request(headers(chain, proof, "not*base64url"), PAY)),
@@ -795,6 +826,110 @@ final class VectorsHttpRules {
                 Service.PAYMENT, "enforce", ch.request(ch.requiringInfluence)),
                 served(true, handed(List.of()), true, ReasonCode.OK, true)));
         return a;
+    }
+
+    /**
+     * verification.md, check 8b and HTTP requests and responses: the last stamp's {@code proof} commits to the proof
+     * in {@code X-Path-Proof}. An absent header, or one that does not decode, is no proof received: PROOF_MISMATCH
+     * where the last stamp commits to one, and PATH_NOT_ALLOWED where it holds {@code ""}. A request refused at
+     * check 8b spends no nonce key, so the request as its signer sent it, arriving after it, is served. Without a peer
+     * PROOF_MISMATCH names no one and a call's PATH_NOT_ALLOWED names its last signer; with one, each names the peer.
+     * Every answer here is written by hand from those rules.
+     */
+    private static void proofCases(Chains ch, ArrayNode a) {
+        String mesh = ch.shop.proofHeader(MESH_ROUTE);
+        // A valid proof under the same root, for another route of the policy.
+        String another = ch.shop.proofHeader(BOUNDARY_ROUTE);
+        MerkleProof genuine = ch.shop.proofs().get(MESH_ROUTE);
+        List<String> siblings = new ArrayList<>(genuine.siblings());
+        siblings.set(0, Base64Url.encode(Crypto.sha256(utf8("paztport-http-v5-vector-altered-sibling"))));
+        String altered = HttpWire.encodeProof(
+                new MerkleProof(genuine.leafSalt(), siblings, genuine.dirs(), genuine.rootId()));
+        ObjectNode refusedMismatch = refused(403, ReasonCode.PROOF_MISMATCH);
+        ObjectNode served = served(true, handed(List.of()), true, ReasonCode.OK, true);
+
+        // The last stamp commits to the mesh route's proof; what arrives beside it is something else.
+        String[][] carried = {
+            {"the proof dropped on the way", null},
+            {"the proof swapped for another route's", another},
+            {"the proof altered by one sibling", altered},
+            {"a proof header that is not base64url is no proof, where the last stamp commits to one", "not*base64url"},
+            {"a proof header that is not JSON is no proof, where the last stamp commits to one", b64("{")}};
+        for (String[] c : carried) {
+            a.add(expect(receiverCase(c[0], Service.PAYMENT, "enforce", ch.request(ch.clean, c[1])),
+                    refusedMismatch.deepCopy()));
+        }
+        for (String[] c : carried) {
+            ObjectNode then = receiverCase(c[0] + ", then the request as its signer sent it", Service.PAYMENT,
+                    "enforce", ch.request(ch.clean));
+            then.set("earlier", arr().add(ch.request(ch.clean, c[1])));
+            a.add(expect(then, served.deepCopy()));
+        }
+        // And the request as its signer sent it is served once only: the refusals before it spent nothing, it did.
+        ObjectNode twiceAfter = receiverCase("the proof dropped on the way, then the request as its signer sent it,"
+                + " twice", Service.PAYMENT, "enforce", ch.request(ch.clean));
+        twiceAfter.set("earlier", arr().add(ch.request(ch.clean, null)));
+        twiceAfter.put("uses", 2);
+        a.add(expect(twiceAfter, refused(403, ReasonCode.REPLAY)));
+
+        // The last stamp holds "": its signer sent no proof.
+        a.add(expect(receiverCase("no proof header, where the last stamp's proof is empty", Service.PAYMENT,
+                "enforce", ch.request(ch.unproven, null)), refused(403, ReasonCode.PATH_NOT_ALLOWED)));
+        a.add(expect(receiverCase("a proof header that is not base64url is no proof, where the last stamp's proof is"
+                + " empty", Service.PAYMENT, "enforce", ch.request(ch.unproven, "not*base64url")),
+                refused(403, ReasonCode.PATH_NOT_ALLOWED)));
+        a.add(expect(receiverCase("a proof header that is not JSON is no proof, where the last stamp's proof is empty",
+                Service.PAYMENT, "enforce", ch.request(ch.unproven, b64("{"))),
+                refused(403, ReasonCode.PATH_NOT_ALLOWED)));
+        a.add(expect(receiverCase("a proof sent beside a last stamp whose proof is empty", Service.PAYMENT, "enforce",
+                ch.request(ch.unproven, mesh)), refusedMismatch.deepCopy()));
+
+        // Who the service's own event names; the refusal sent to the caller carries the code alone.
+        a.add(expect(receiverCase("the proof dropped on the way, with no peer: the event names no one",
+                Service.PAYMENT, "enforce", ch.request(ch.clean, null)),
+                event(refusedMismatch.deepCopy(), ReasonCode.PROOF_MISMATCH, "", "")));
+        ObjectNode bySigner = receiverCase("the proof dropped, sent by the last signer's peer: the event names the"
+                + " peer", Service.PAYMENT, "enforce", ch.request(ch.clean, null));
+        bySigner.set("peer", peerOf("orders", "10.1.0.5"));
+        a.add(expect(bySigner, event(refusedMismatch.deepCopy(), ReasonCode.PROOF_MISMATCH, "orders", "10.1.0.5")));
+        // Check 8b comes before the peer check, so another peer's sending is a mismatch too, and names that peer.
+        ObjectNode byAnother = receiverCase("the proof dropped, sent by another peer: PROOF_MISMATCH before"
+                + " PEER_MISMATCH, and the event names that peer", Service.PAYMENT, "enforce",
+                ch.request(ch.clean, null));
+        byAnother.set("peer", peerOf("gateway", "10.1.0.9"));
+        a.add(expect(byAnother, event(refusedMismatch.deepCopy(), ReasonCode.PROOF_MISMATCH, "gateway", "10.1.0.9")));
+        // A route the policy does not list, sent with no proof by a signer whose stamp holds "": the signer sent
+        // it so, and no one on the way can have dropped a proof it committed to.
+        ObjectNode unlisted = receiverCase("no proof on a route the policy does not list, its stamp's proof empty,"
+                + " with no peer: the event names the last signer", Service.PAYMENT, "enforce",
+                ch.request(ch.direct, null));
+        a.add(expect(unlisted, event(refused(403, ReasonCode.PATH_NOT_ALLOWED), ReasonCode.PATH_NOT_ALLOWED,
+                "gateway", "gw-1")));
+        ObjectNode unlistedByPeer = receiverCase("no proof on a route the policy does not list, its stamp's proof"
+                + " empty, sent by its signer's peer: the event names the peer", Service.PAYMENT, "enforce",
+                ch.request(ch.direct, null));
+        unlistedByPeer.set("peer", peerOf("gateway", "10.1.0.4"));
+        a.add(expect(unlistedByPeer, event(refused(403, ReasonCode.PATH_NOT_ALLOWED), ReasonCode.PATH_NOT_ALLOWED,
+                "gateway", "10.1.0.4")));
+    }
+
+    private static ObjectNode peerOf(String svc, String inst) {
+        ObjectNode p = obj();
+        p.put("svc", svc);
+        p.put("inst", inst);
+        return p;
+    }
+
+    /**
+     * {@code expected} with the event the service reports for the entry: its reason and the suspect it names, which
+     * go to the service's own logs and its responder, never to the caller.
+     */
+    private static ObjectNode event(ObjectNode expected, ReasonCode reason, String suspectSvc, String suspectInst) {
+        ObjectNode e = expected.putObject("event");
+        e.put("reason", reason.name());
+        e.put("suspectSvc", suspectSvc);
+        e.put("suspectInst", suspectInst);
+        return expected;
     }
 
     /**
@@ -1012,7 +1147,8 @@ final class VectorsHttpRules {
 
     /** Runs one receiver case and answers in the shape of its {@code expected}. */
     static ObjectNode runReceiver(JsonNode c, Fixtures fx) {
-        HttpReceiver receiver = receiver(c, fx);
+        List<AttestationEvent> events = new ArrayList<>();
+        HttpReceiver receiver = receiver(c, fx, events::add);
         String svc = c.get("service").get("svc").asText();
         boolean acts = settings(c).actsOn().contains(Influence.NAME);
         JsonNode request = c.get("request");
@@ -1022,7 +1158,14 @@ final class VectorsHttpRules {
         Accepted last = null;
         String write = null;
         Boolean trusted = null;
+        // Each earlier request is entered once, in order, against the same nonce cache, by the same peer.
+        if (c.has("earlier")) {
+            for (JsonNode earlier : c.get("earlier")) {
+                RequestContext.accept(receiver, inbound(earlier), peer(c.get("peer")), mode(c.get("mode"))).close();
+            }
+        }
         for (int i = 0; i < c.get("uses").asInt(); i++) {
+            events.clear();
             try (RequestContext.Entered<Accepted> entered = RequestContext.accept(receiver, inbound(request),
                     peer(c.get("peer")), mode(c.get("mode")))) {
                 last = entered.result();
@@ -1038,7 +1181,16 @@ final class VectorsHttpRules {
                 }
             }
         }
-        return answer(last, write, trusted);
+        ObjectNode answer = answer(last, write, trusted);
+        // Where a case states the event the service reports for its last entry, the replay gives it too.
+        if (c.get("expected").has("event")) {
+            assertEquals(1, events.size(), c.get("name").asText() + ": one event for the last entry");
+            ObjectNode e = answer.putObject("event");
+            e.put("reason", events.get(0).reason());
+            e.put("suspectSvc", events.get(0).suspectSvc());
+            e.put("suspectInst", events.get(0).suspectInst());
+        }
+        return answer;
     }
 
     private static ObjectNode answer(Accepted a, String publicWrite, Boolean trusted) {
@@ -1051,7 +1203,7 @@ final class VectorsHttpRules {
             r.put("body", hex(a.refusal().json()));
         }
         e.put("verified", a != null && a.verifiedChain() != null);
-        e.set("handedOn", VectorsHttpV4Export.handOverJson(a == null ? null : a.handOver()));
+        e.set("handedOn", VectorsHttpV5Export.handOverJson(a == null ? null : a.handOver()));
         e.put("attests", a != null && a.attests());
         putAnswers(e, publicWrite, trusted);
         return e;
@@ -1062,12 +1214,17 @@ final class VectorsHttpRules {
      * over a cache holding {@code spent}, or given to the builder where it has none.
      */
     static HttpReceiver receiver(JsonNode c, Fixtures fx) {
+        return receiver(c, fx, event -> { });
+    }
+
+    /** As {@link #receiver(JsonNode, Fixtures)}, reporting its rejection events to {@code publisher}. */
+    static HttpReceiver receiver(JsonNode c, Fixtures fx, EventPublisher publisher) {
         JsonNode s = c.get("service");
         String svc = s.get("svc").asText();
         boolean origin = s.get("origin").asBoolean();
         long now = c.get("now").asLong();
         HttpReceiver.Builder b = HttpReceiver.builder(svc).origin(origin)
-                .verifyRequests(!c.get("mode").isNull()).publisher(event -> { });
+                .verifyRequests(!c.get("mode").isNull()).publisher(publisher);
         if (s.get("verifier").asBoolean()) {
             Material m = fx.material(c.get("material").asText());
             InMemoryNonceCache nonces = new InMemoryNonceCache(c.get("nonceTtlMs").asLong());
@@ -1157,7 +1314,7 @@ final class VectorsHttpRules {
         return name(rdn(attribute(O, 0x0C, utf8(organisation))), rdn(attribute(CN, 0x0C, utf8(commonName))));
     }
 
-    private static byte[] certificate(KeyPair ca, boolean version, byte[] subject) {
+    private static byte[] certificate(SigningKey ca, boolean version, byte[] subject) {
         return certificate(ca, organisation("shop", "shop CA"), version, subject);
     }
 
@@ -1165,11 +1322,12 @@ final class VectorsHttpRules {
      * A certificate from {@code issuer} for {@code subject}, both encoded exactly as given, signed with {@code ca}'s
      * Ed25519 key so that it is the same bytes on every run. No receiver rule checks the signature: the TLS layer has.
      */
-    private static byte[] certificate(KeyPair ca, byte[] issuer, boolean version, byte[] subject) {
+    private static byte[] certificate(SigningKey ca, byte[] issuer, boolean version, byte[] subject) {
         byte[] validity = tlv(0x30, tlv(0x17, utf8("260101000000Z")), tlv(0x17, utf8("360101000000Z")));
         byte[] tbs = tlv(0x30, version ? tlv(0xA0, tlv(0x02, new byte[] {2})) : new byte[0],
-                tlv(0x02, new byte[] {1}), ED25519, issuer, validity, subject, Crypto.encodePublicKey(ca.getPublic()));
-        byte[] sig = Crypto.sign(ca.getPrivate(), tbs);
+                tlv(0x02, new byte[] {1}), ED25519, issuer, validity, subject, RawEd25519.bytes(ca.verifyKey().text()));
+        // An X.509 signature is Ed25519 over the certificate's own bytes: no Paztport message, so no suite line.
+        byte[] sig = RawEd25519.sign(ca, tbs);
         byte[] bits = new byte[sig.length + 1];
         System.arraycopy(sig, 0, bits, 1, sig.length);
         return tlv(0x30, tbs, ED25519, tlv(0x03, bits));
@@ -1187,7 +1345,7 @@ final class VectorsHttpRules {
     }
 
     /** verification.md, the peer under mTLS: the subject's one common name, read from the signed bytes. */
-    private static ArrayNode peerCertificates(KeyPair ca) {
+    private static ArrayNode peerCertificates(SigningKey ca) {
         byte[] shop = rdn(attribute(O, 0x0C, utf8("shop")));
         byte[] orders = rdn(attribute(CN, 0x0C, utf8("orders")));
         ArrayNode a = arr();
@@ -1229,7 +1387,7 @@ final class VectorsHttpRules {
      * name or the service they name, or name none. None has an empty issuer: the JDK refuses to read such a
      * certificate, so a TLS layer built on it never hands one over.
      */
-    private static ObjectNode peers(KeyPair ca) {
+    private static ObjectNode peers(SigningKey ca) {
         byte[] payment = organisation("shop", "payment");
         ObjectNode p = obj();
         peer(p, "shop", certificate(ca, true, payment), "10.1.0.5");
@@ -1353,7 +1511,7 @@ final class VectorsHttpRules {
         List<Stamp> out = new ArrayList<>();
         a.forEach(s -> out.add(new Stamp(s.get("svc").asText(), s.get("inst").asText(), s.get("rid").asText(),
                 s.get("ts").asLong(), s.get("sess").asText(), s.get("rcv").asText(), s.get("bind").asText(),
-                s.get("ext").asText(), s.get("prev").asText(), s.get("sig").asText())));
+                s.get("ext").asText(), s.get("proof").asText(), s.get("prev").asText(), s.get("sig").asText())));
         return out;
     }
 
@@ -1386,12 +1544,15 @@ final class VectorsHttpRules {
 
     /**
      * The same, over what orders sent addressed to {@code rcv}: payment, or one of its operations. orders acts on
-     * influence, so its own block names it with what it added.
+     * influence, so its own block names it with what it added, and its stamp commits to the proof it sends: the
+     * shop's for the mesh route, or, where it names an operation, the {@code shop-operations} material's.
      */
     private static String attestation(Chains ch, String rcv, int status, byte[] body, Block block) {
+        ProofBundle bundle = rcv.equals("payment") ? ch.shop.bundle("orders")
+                : ch.fx.material("shop-operations").bundle("orders");
         List<Stamp> sent = new Stamper("orders", "ord-1", ch.fx.privateKey("orders"), false, () -> RID,
                 () -> ORDERS_TS).next(ch.toOrders, rcv, RequestBinding.compute("POST", "/pay", PAY),
-                Influence.block(OWNED, List.of()), null).chain();
+                Influence.block(OWNED, List.of()), bundle).chain();
         Stamp stamp = new Stamper("payment", "pay-1", ch.fx.privateKey("payment"), false, () -> RID,
                 () -> RESPONSE_TS).respond(sent, HttpWire.resultHash(status, body), RID, block);
         return HttpWire.encodeResponse(stamp, block);

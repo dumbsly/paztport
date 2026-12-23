@@ -12,15 +12,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
-import java.security.PrivateKey;
-import java.security.PublicKey;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.internal.JsonReader;
 import org.paztport.core.internal.JsonValue;
@@ -35,22 +34,22 @@ class SessionsTest {
     private static final long NOT_AFTER = 1_830_297_600_000L;
     private static final long MAX_SAFE = (1L << 53) - 1;
 
-    private final KeyPair clientPolicy = Crypto.generateEd25519KeyPair();
-    private final KeyPair serverPolicy = Crypto.generateEd25519KeyPair();
+    private final SigningKey clientPolicy = SigningKey.generate();
+    private final SigningKey serverPolicy = SigningKey.generate();
     private final String clientKey = key(clientPolicy);
     private final String serverKey = key(serverPolicy);
-    private final Map<String, String> clientRing = Map.of("session", "client-service-key");
+    private final Map<String, String> clientRing = Map.of("session", "mldsa44.AAAA");
     private final SignedRoot clientRoot =
-            SignedRoot.sign(Crypto.sha256("c".getBytes()), "v1", NOT_AFTER, clientPolicy.getPrivate());
+            SignedRoot.sign(Crypto.sha256("c".getBytes()), "v1", NOT_AFTER, clientPolicy);
     private final SignedRoot serverRoot =
-            SignedRoot.sign(Crypto.sha256("s".getBytes()), "v1", NOT_AFTER, serverPolicy.getPrivate());
+            SignedRoot.sign(Crypto.sha256("s".getBytes()), "v1", NOT_AFTER, serverPolicy);
     private final KeyringFile clientKeyring = KeyringFile.sign(clientRing, clientKey,
-            NOT_AFTER, clientPolicy.getPrivate());
-    private final KeyringFile serverKeyring = KeyringFile.sign(Map.of("pay", "server-key"), serverKey,
-            NOT_AFTER, serverPolicy.getPrivate());
+            NOT_AFTER, clientPolicy);
+    private final KeyringFile serverKeyring = KeyringFile.sign(Map.of("pay", "mldsa44.AAAB"), serverKey,
+            NOT_AFTER, serverPolicy);
 
-    private static String key(KeyPair pair) {
-        return Base64Url.encode(Crypto.encodePublicKey(pair.getPublic()));
+    private static String key(SigningKey pair) {
+        return pair.verifyKey().text();
     }
 
     private SessionRequest request(SignedRoot root) {
@@ -59,7 +58,7 @@ class SessionsTest {
 
     /** The server's status for {@code req} at {@code NOW}: its own root and keyring, the client's key pinned. */
     private String status(SessionRequest req) {
-        return Sessions.status(req, serverRoot, serverKeyring, serverPolicy.getPublic(), Set.of(clientKey), NOW);
+        return Sessions.status(req, serverRoot, serverKeyring, serverPolicy.verifyKey(), Set.of(clientKey), NOW);
     }
 
     private SessionReply reply(SessionRequest req, SignedRoot root, String status) {
@@ -71,9 +70,9 @@ class SessionsTest {
         String sess = Sessions.deriveSessionId(req.clientRoot() == null ? null : req.clientRoot().sig(),
                 root == null ? null : root.sig(), req.nonce(), nonce, req.clientPolicyKey(), req.clientKeyring());
         // The policy-key form: no keyring signature or certificate, signed by the policy key.
-        return Sessions.signReply(new SessionReply(root, serverKey, Map.of("pay", "server-key"), null, null, null,
+        return Sessions.signReply(new SessionReply(root, serverKey, Map.of("pay", "mldsa44.AAAB"), null, null, null,
                 nonce, sess, status, status.equals("attested") ? List.of() : List.of("send"), extensions, null),
-                serverPolicy.getPrivate());
+                serverPolicy);
     }
 
     /** A message's JSON value, read from its wire text as the SDK reads it, so a test can alter it. */
@@ -112,14 +111,10 @@ class SessionsTest {
             List.of("1.5", "-1", String.valueOf(MAX_SAFE + 1), NOT_AFTER + ".0", "1.8302976e12");
 
     /** {@code o}'s JCS text, signed again with {@code key} as a reply is: over every member but {@code sig}. */
-    private static String signed(JsonValue.Obj o, PrivateKey key) {
+    private static String signed(JsonValue.Obj o, SigningKey key) {
         JsonValue.Obj body = without(o, "sig");
-        byte[] prefix = "paztport-session-reply\n".getBytes(StandardCharsets.UTF_8);
-        byte[] json = JsonWriter.wire(body);
-        byte[] bytes = new byte[prefix.length + json.length];
-        System.arraycopy(prefix, 0, bytes, 0, prefix.length);
-        System.arraycopy(json, 0, bytes, prefix.length, json.length);
-        return JsonWriter.text(with(body, "sig", new JsonValue.Str(Base64Url.encode(Crypto.sign(key, bytes)))));
+        return JsonWriter.text(with(body, "sig", new JsonValue.Str(Base64Url.encode(
+                key.sign("paztport-session-reply\n", JsonWriter.wire(body))))));
     }
 
     /** The client's check of a reply held as a value, so a test can alter it first. */
@@ -157,7 +152,7 @@ class SessionsTest {
     @Test
     void unsafeWhen() {
         Set<String> pinned = Set.of(clientKey);
-        PublicKey own = serverPolicy.getPublic();
+        VerifyKey own = serverPolicy.verifyKey();
         assertEquals("unsafe", status(request(null)), "null client root");
         assertEquals("unsafe", Sessions.status(request(clientRoot), serverRoot, serverKeyring, own,
                 Set.of(key(serverPolicy)), NOW), "unpinned");
@@ -217,9 +212,9 @@ class SessionsTest {
     @Test
     void aKeyringNameThatIsNotARouteNodeIsMalformed() {
         SessionRequest req = request(clientRoot);
-        JsonValue.Obj reply = entryKeyReply(req, Crypto.generateEd25519KeyPair(), NOW + 1000);
+        JsonValue.Obj reply = entryKeyReply(req, SigningKey.generate(), NOW + 1000);
         for (String name : new String[] {"", ".", "..", "a/b", "a\\b", "a|b"}) {
-            JsonValue.Obj ring = new JsonValue.Obj(Map.of(name, new JsonValue.Str("k")));
+            JsonValue.Obj ring = new JsonValue.Obj(Map.of(name, new JsonValue.Str("mldsa44.AAAA")));
             assertEquals("member clientKeyring holds a name that is not a route node",
                     assertThrows(IllegalArgumentException.class,
                             () -> parse(with(tree(req.toJson()), "clientKeyring", ring)), name).getMessage());
@@ -238,17 +233,17 @@ class SessionsTest {
     @Test
     void aReplyWithAnExtraMemberIsMalformed() {
         SessionRequest req = request(clientRoot);
-        KeyPair entry = Crypto.generateEd25519KeyPair();
+        SigningKey entry = SigningKey.generate();
         JsonValue.Obj reply = entryKeyReply(req, entry, NOW + 1000);
-        assertEquals(ReplyCheck.ATTESTED, check(tree(signed(reply, entry.getPrivate())), req, serverKey, "pay", NOW));
+        assertEquals(ReplyCheck.ATTESTED, check(tree(signed(reply, entry)), req, serverKey, "pay", NOW));
 
-        String extra = signed(with(reply, "serverEntry", new JsonValue.Str("pay")), entry.getPrivate());
+        String extra = signed(with(reply, "serverEntry", new JsonValue.Str("pay")), entry);
         assertEquals(ReplyCheck.MALFORMED_REPLY, check(extra, req, serverKey, "pay", NOW));
         String extraInCert = signed(with(reply, "serverReplyCert",
-                with(member(reply, "serverReplyCert"), "note", new JsonValue.Str("added"))), entry.getPrivate());
+                with(member(reply, "serverReplyCert"), "note", new JsonValue.Str("added"))), entry);
         assertEquals(ReplyCheck.MALFORMED_REPLY, check(extraInCert, req, serverKey, "pay", NOW));
         String extraInRoot = signed(with(reply, "serverRoot",
-                with(member(reply, "serverRoot"), "note", new JsonValue.Str("added"))), entry.getPrivate());
+                with(member(reply, "serverRoot"), "note", new JsonValue.Str("added"))), entry);
         assertEquals(ReplyCheck.MALFORMED_REPLY, check(extraInRoot, req, serverKey, "pay", NOW));
     }
 
@@ -260,10 +255,10 @@ class SessionsTest {
      */
     @Test
     void entryKeyForm() {
-        KeyPair entry = Crypto.generateEd25519KeyPair();
-        Map<String, String> ring = Map.of("pay", key(entry), "ledger", "ledger-key");
-        KeyringFile signedRing = KeyringFile.sign(ring, serverKey, NOT_AFTER, serverPolicy.getPrivate());
-        ReplyCert cert = ReplyCert.issue(serverKey, "pay", key(entry), NOW + 1000, serverPolicy.getPrivate());
+        SigningKey entry = SigningKey.generate();
+        Map<String, String> ring = Map.of("pay", key(entry), "ledger", "mldsa44.AAAC");
+        KeyringFile signedRing = KeyringFile.sign(ring, serverKey, NOT_AFTER, serverPolicy);
+        ReplyCert cert = ReplyCert.issue(serverKey, "pay", key(entry), NOW + 1000, serverPolicy);
         SessionRequest req = request(clientRoot);
         String nonce = Sessions.newNonce();
         String sess = Sessions.deriveSessionId(clientRoot.sig(), serverRoot.sig(), req.nonce(), nonce, clientKey,
@@ -271,13 +266,13 @@ class SessionsTest {
         SessionReply unsigned = new SessionReply(serverRoot, serverKey, ring, signedRing.sig(), NOT_AFTER, cert, nonce,
                 sess, "attested", List.of(), List.of(), null);
 
-        JsonValue.Obj byEntry = wire(Sessions.signReply(unsigned, entry.getPrivate()));
+        JsonValue.Obj byEntry = wire(Sessions.signReply(unsigned, entry));
         assertEquals(tree(cert.toJson()), byEntry.get("serverReplyCert"));
         assertEquals(ReplyCheck.ATTESTED, check(byEntry, req, serverKey, "pay", NOW + 1000));
         assertEquals(ReplyCheck.BAD_SIGNATURE, check(byEntry, req, serverKey, "pay", NOW + 1001));
         assertEquals(ReplyCheck.BAD_SIGNATURE, check(byEntry, req, serverKey, "ledger", NOW));
 
-        JsonValue.Obj byPolicy = wire(Sessions.signReply(unsigned, serverPolicy.getPrivate()));
+        JsonValue.Obj byPolicy = wire(Sessions.signReply(unsigned, serverPolicy));
         assertEquals(ReplyCheck.BAD_SIGNATURE, check(byPolicy, req, serverKey, "pay", NOW));
 
         JsonValue.Obj noCert = without(without(byEntry, "serverReplyCert"), "serverKeyringSig");
@@ -291,16 +286,16 @@ class SessionsTest {
     @Test
     void aCertificateNotAfterWrittenAnyOtherWayIsMalformed() {
         long notAfter = 1_798_761_600_000L;
-        KeyPair entry = Crypto.generateEd25519KeyPair();
+        SigningKey entry = SigningKey.generate();
         Map<String, String> ring = Map.of("pay", key(entry));
-        KeyringFile signedRing = KeyringFile.sign(ring, serverKey, NOT_AFTER, serverPolicy.getPrivate());
-        ReplyCert cert = ReplyCert.issue(serverKey, "pay", key(entry), notAfter, serverPolicy.getPrivate());
+        KeyringFile signedRing = KeyringFile.sign(ring, serverKey, NOT_AFTER, serverPolicy);
+        ReplyCert cert = ReplyCert.issue(serverKey, "pay", key(entry), notAfter, serverPolicy);
         SessionRequest req = request(clientRoot);
         String nonce = Sessions.newNonce();
         String sess = Sessions.deriveSessionId(clientRoot.sig(), serverRoot.sig(), req.nonce(), nonce, clientKey,
                 clientRing);
         String text = Sessions.signReply(new SessionReply(serverRoot, serverKey, ring, signedRing.sig(),
-                NOT_AFTER, cert, nonce, sess, "attested", List.of(), List.of(), null), entry.getPrivate()).toJson();
+                NOT_AFTER, cert, nonce, sess, "attested", List.of(), List.of(), null), entry).toJson();
         String digits = "\"notAfter\":" + notAfter;
         assertTrue(text.contains(digits));
 
@@ -400,7 +395,7 @@ class SessionsTest {
 
         // The same root and nonce with the keyring signed until two windows, each as the server parses it off the
         // wire: the two differ in the keyring's signature and window, and in nothing the session id binds.
-        KeyringFile laterRing = KeyringFile.sign(clientRing, clientKey, NOT_AFTER + 1, clientPolicy.getPrivate());
+        KeyringFile laterRing = KeyringFile.sign(clientRing, clientKey, NOT_AFTER + 1, clientPolicy);
         String cn = Sessions.newNonce();
         SessionRequest one = SessionRequest.parse(
                 SessionRequest.of(clientRoot, clientKey, clientKeyring, cn).toJson());
@@ -428,11 +423,11 @@ class SessionsTest {
     @Test
     void anExpiredClientRootOrKeyringIsUnsafe() {
         byte[] rootBytes = Crypto.sha256("c".getBytes());
-        SignedRoot untilNow = SignedRoot.sign(rootBytes, "v1", NOW, clientPolicy.getPrivate());
-        KeyringFile ringUntilNow = KeyringFile.sign(clientRing, clientKey, NOW, clientPolicy.getPrivate());
+        SignedRoot untilNow = SignedRoot.sign(rootBytes, "v1", NOW, clientPolicy);
+        KeyringFile ringUntilNow = KeyringFile.sign(clientRing, clientKey, NOW, clientPolicy);
         SessionRequest rootReq = SessionRequest.of(untilNow, clientKey, clientKeyring, Sessions.newNonce());
         SessionRequest ringReq = SessionRequest.of(clientRoot, clientKey, ringUntilNow, Sessions.newNonce());
-        PublicKey own = serverPolicy.getPublic();
+        VerifyKey own = serverPolicy.verifyKey();
         Set<String> pinned = Set.of(clientKey);
         assertEquals("attested", status(rootReq), "root at notAfter");
         assertEquals("unsafe", Sessions.status(rootReq, serverRoot, serverKeyring, own, pinned, NOW + 1), "root past");
@@ -440,14 +435,14 @@ class SessionsTest {
         assertEquals("unsafe", Sessions.status(ringReq, serverRoot, serverKeyring, own, pinned, NOW + 1),
                 "keyring past");
 
-        SignedRoot expired = SignedRoot.sign(rootBytes, "v1", NOW - 1, clientPolicy.getPrivate());
+        SignedRoot expired = SignedRoot.sign(rootBytes, "v1", NOW - 1, clientPolicy);
         SignedRoot moved = new SignedRoot(expired.rootId(), expired.root(), expired.sig(), NOT_AFTER);
         assertTrue(moved.isCurrent(NOW));
-        assertFalse(moved.verify(clientPolicy.getPublic()));
+        assertFalse(moved.verify(clientPolicy.verifyKey()));
         assertEquals("unsafe", status(SessionRequest.parse(
                 SessionRequest.of(moved, clientKey, clientKeyring, Sessions.newNonce()).toJson())), "root moved");
 
-        KeyringFile expiredRing = KeyringFile.sign(clientRing, clientKey, NOW - 1, clientPolicy.getPrivate());
+        KeyringFile expiredRing = KeyringFile.sign(clientRing, clientKey, NOW - 1, clientPolicy);
         JsonValue.Obj ringMoved = with(tree(
                 SessionRequest.of(clientRoot, clientKey, expiredRing, Sessions.newNonce()).toJson()),
                 "clientKeyringNotAfter", new JsonValue.Int(NOT_AFTER));
@@ -462,12 +457,12 @@ class SessionsTest {
     @Test
     void aServerWhoseOwnRootOrKeyringIsNotCurrentOpensEverySessionUnsafe() {
         SessionRequest req = request(clientRoot);
-        PublicKey own = serverPolicy.getPublic();
+        VerifyKey own = serverPolicy.verifyKey();
         Set<String> pinned = Set.of(clientKey);
         byte[] rootBytes = Crypto.sha256("s".getBytes());
-        SignedRoot rootUntilNow = SignedRoot.sign(rootBytes, "v1", NOW, serverPolicy.getPrivate());
+        SignedRoot rootUntilNow = SignedRoot.sign(rootBytes, "v1", NOW, serverPolicy);
         KeyringFile ringUntilNow = KeyringFile.sign(serverKeyring.services(), serverKey, NOW,
-                serverPolicy.getPrivate());
+                serverPolicy);
         assertEquals("attested", Sessions.status(req, rootUntilNow, ringUntilNow, own, pinned, NOW));
         assertEquals("unsafe", Sessions.status(req, rootUntilNow, serverKeyring, own, pinned, NOW + 1), "root past");
         assertEquals("unsafe", Sessions.status(req, serverRoot, ringUntilNow, own, pinned, NOW + 1), "keyring past");
@@ -487,7 +482,7 @@ class SessionsTest {
     void theServersRootAndKeyringAreJudgedInTheReply() {
         SessionRequest req = request(clientRoot);
         byte[] rootBytes = Crypto.sha256("s".getBytes());
-        SignedRoot rootUntilNow = SignedRoot.sign(rootBytes, "v1", NOW, serverPolicy.getPrivate());
+        SignedRoot rootUntilNow = SignedRoot.sign(rootBytes, "v1", NOW, serverPolicy);
         JsonValue.Obj policyForm = wire(reply(req, rootUntilNow, "attested"));
         assertEquals(ReplyCheck.ATTESTED, check(policyForm, req, serverKey, "pay", NOW));
         assertEquals(ReplyCheck.BAD_SIGNATURE, check(policyForm, req, serverKey, "pay", NOW + 1));
@@ -495,7 +490,7 @@ class SessionsTest {
         assertEquals(ReplyCheck.UNSAFE, check(unsafe, req, serverKey, "pay", NOW));
         assertEquals(ReplyCheck.BAD_SIGNATURE, check(unsafe, req, serverKey, "pay", NOW + 1));
 
-        KeyPair entry = Crypto.generateEd25519KeyPair();
+        SigningKey entry = SigningKey.generate();
         long certNotAfter = NOW + 1000;
         assertEquals(ReplyCheck.ATTESTED, check(entryKeyReply(req, entry, certNotAfter, rootUntilNow,
                 NOT_AFTER), req, serverKey, "pay", NOW));
@@ -506,10 +501,10 @@ class SessionsTest {
         assertEquals(ReplyCheck.BAD_SIGNATURE, check(ringUntilNow, req, serverKey, "pay", NOW + 1),
                 "keyring past");
 
-        SignedRoot expired = SignedRoot.sign(rootBytes, "v1", NOW - 1, serverPolicy.getPrivate());
+        SignedRoot expired = SignedRoot.sign(rootBytes, "v1", NOW - 1, serverPolicy);
         SignedRoot extended = new SignedRoot(expired.rootId(), expired.root(), expired.sig(), NOT_AFTER);
         assertTrue(extended.isCurrent(NOW));
-        assertFalse(extended.verify(serverPolicy.getPublic()));
+        assertFalse(extended.verify(serverPolicy.verifyKey()));
         JsonValue.Obj byEntry = entryKeyReply(req, entry, certNotAfter, extended, NOT_AFTER);
         assertEquals(new JsonValue.Int(NOT_AFTER), member(byEntry, "serverRoot").get("notAfter"));
         assertEquals(ReplyCheck.BAD_SIGNATURE, check(byEntry, req, serverKey, "pay", NOW));
@@ -517,12 +512,12 @@ class SessionsTest {
         String pn = Sessions.newNonce();
         String ps = Sessions.deriveSessionId(clientRoot.sig(), serverRoot.sig(), req.nonce(), pn, clientKey,
                 clientRing);
-        Map<String, String> ring = Map.of("pay", "server-key");
+        Map<String, String> ring = Map.of("pay", "mldsa44.AAAB");
         JsonValue.Obj withoutWindow = wire(Sessions.signReply(new SessionReply(serverRoot, serverKey, ring, null,
-                null, null, pn, ps, "attested", List.of(), List.of(), null), serverPolicy.getPrivate()));
+                null, null, pn, ps, "attested", List.of(), List.of(), null), serverPolicy));
         assertEquals(ReplyCheck.ATTESTED, check(withoutWindow, req, serverKey, "pay", NOW));
         JsonValue.Obj withWindow = wire(Sessions.signReply(new SessionReply(serverRoot, serverKey, ring, null,
-                NOT_AFTER, null, pn, ps, "attested", List.of(), List.of(), null), serverPolicy.getPrivate()));
+                NOT_AFTER, null, pn, ps, "attested", List.of(), List.of(), null), serverPolicy));
         assertNotNull(withWindow.get("serverKeyringNotAfter"));
         assertEquals(ReplyCheck.BAD_SIGNATURE, check(withWindow, req, serverKey, "pay", NOW));
 
@@ -535,21 +530,21 @@ class SessionsTest {
     }
 
     /** An entry-key reply: server root and keyring, the keyring's window beside it as on the request. */
-    private JsonValue.Obj entryKeyReply(SessionRequest req, KeyPair entry, long certNotAfter) {
+    private JsonValue.Obj entryKeyReply(SessionRequest req, SigningKey entry, long certNotAfter) {
         return entryKeyReply(req, entry, certNotAfter, serverRoot, NOT_AFTER);
     }
 
     /** An entry-key reply carrying {@code root} and a keyring signed until {@code ringNotAfter}. */
-    private JsonValue.Obj entryKeyReply(SessionRequest req, KeyPair entry, long certNotAfter, SignedRoot root,
+    private JsonValue.Obj entryKeyReply(SessionRequest req, SigningKey entry, long certNotAfter, SignedRoot root,
             long ringNotAfter) {
         Map<String, String> ring = Map.of("pay", key(entry));
-        KeyringFile signedRing = KeyringFile.sign(ring, serverKey, ringNotAfter, serverPolicy.getPrivate());
-        ReplyCert cert = ReplyCert.issue(serverKey, "pay", key(entry), certNotAfter, serverPolicy.getPrivate());
+        KeyringFile signedRing = KeyringFile.sign(ring, serverKey, ringNotAfter, serverPolicy);
+        ReplyCert cert = ReplyCert.issue(serverKey, "pay", key(entry), certNotAfter, serverPolicy);
         String nonce = Sessions.newNonce();
         String sess = Sessions.deriveSessionId(clientRoot.sig(), root.sig(), req.nonce(), nonce, clientKey,
                 clientRing);
         return wire(Sessions.signReply(new SessionReply(root, serverKey, ring, signedRing.sig(), ringNotAfter, cert,
-                nonce, sess, "attested", List.of(), List.of(), null), entry.getPrivate()));
+                nonce, sess, "attested", List.of(), List.of(), null), entry));
     }
 
     /**
@@ -560,7 +555,7 @@ class SessionsTest {
     @Test
     void replyNotAftersAreCarriedAndChecked() {
         SessionRequest req = request(clientRoot);
-        JsonValue.Obj reply = entryKeyReply(req, Crypto.generateEd25519KeyPair(), NOW + 1000);
+        JsonValue.Obj reply = entryKeyReply(req, SigningKey.generate(), NOW + 1000);
         assertEquals(new JsonValue.Int(NOT_AFTER), reply.get("serverKeyringNotAfter"));
         assertEquals(new JsonValue.Int(NOT_AFTER), member(reply, "serverRoot").get("notAfter"));
         assertEquals(ReplyCheck.ATTESTED, check(reply, req, serverKey, "pay", NOW));
@@ -587,17 +582,70 @@ class SessionsTest {
         }
     }
 
+    /**
+     * sessions.md, The request: no session opens when the nonce is not 16 bytes or the client root's sig is not
+     * canonical base64url. The length of that sig is not looked at: one of the wrong length for its key's suite is a
+     * signature that does not verify, so the session opens, unsafe.
+     */
     @Test
     void opensSessionFalse() {
         SessionRequest ok = request(clientRoot);
         assertTrue(Sessions.opensSession(ok));
-        SessionRequest shortNonce = new SessionRequest(clientRoot, clientKey, clientRing, ok.clientKeyringSig(),
-                NOT_AFTER, Base64Url.encode(new byte[15]));
-        assertFalse(Sessions.opensSession(shortNonce));
-        SessionRequest shortSig = new SessionRequest(
-                new SignedRoot("v1", clientRoot.root(), Base64Url.encode(new byte[63]), NOT_AFTER), clientKey,
-                clientRing, ok.clientKeyringSig(), NOT_AFTER, ok.nonce());
-        assertFalse(Sessions.opensSession(shortSig));
+        for (int length : new int[] {0, 15, 17}) {
+            SessionRequest badNonce = new SessionRequest(clientRoot, clientKey, clientRing, ok.clientKeyringSig(),
+                    NOT_AFTER, Base64Url.encode(new byte[length]));
+            assertFalse(Sessions.opensSession(badNonce), "a nonce of " + length + " bytes");
+        }
+        for (String notCanonical : new String[] {"AB", clientRoot.sig() + "=", "not base64url!"}) {
+            SessionRequest badSig = new SessionRequest(new SignedRoot("v1", clientRoot.root(), notCanonical,
+                    NOT_AFTER), clientKey, clientRing, ok.clientKeyringSig(), NOT_AFTER, ok.nonce());
+            assertFalse(Sessions.opensSession(badSig), notCanonical);
+            assertNull(Sessions.deriveSessionId(notCanonical, serverRoot.sig(), ok.nonce(), ok.nonce(), clientKey,
+                    clientRing), "no bytes to hash, so no session id");
+        }
+        for (int length : new int[] {0, 63, 65, 2420}) {
+            String sig = Base64Url.encode(new byte[length]);
+            SessionRequest oddSig = new SessionRequest(new SignedRoot("v1", clientRoot.root(), sig, NOT_AFTER),
+                    clientKey, clientRing, ok.clientKeyringSig(), NOT_AFTER, ok.nonce());
+            assertTrue(Sessions.opensSession(oddSig), "a root signature of " + length + " bytes");
+            assertEquals("unsafe", status(oddSig), "which does not verify, so the session is unsafe");
+            assertEquals(43, Sessions.deriveSessionId(sig, serverRoot.sig(), ok.nonce(), ok.nonce(), clientKey,
+                    clientRing).length(), "and has a session id, of the one length");
+        }
+    }
+
+    /** sessions.md, The session id: the id takes the hash of each root signature, and a null root none. */
+    @Test
+    void theSessionIdHashesEachRootSignature() {
+        byte[] clientSig = new byte[64];
+        byte[] serverSig = new byte[63];
+        java.util.Arrays.fill(clientSig, (byte) 1);
+        java.util.Arrays.fill(serverSig, (byte) 2);
+        byte[] cn = new byte[16];
+        byte[] sn = new byte[16];
+        sn[0] = 9;
+        byte[] keysHash = Crypto.sha256(("{\"clientKeyring\":{\"session\":\"mldsa44.AAAA\"},\"clientPolicyKey\":\""
+                + clientKey + "\"}").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        java.io.ByteArrayOutputStream both = new java.io.ByteArrayOutputStream();
+        both.write(0x02);
+        both.write(0x03);
+        both.writeBytes(Crypto.sha256(clientSig));
+        both.writeBytes(Crypto.sha256(serverSig));
+        both.writeBytes(cn);
+        both.writeBytes(sn);
+        both.writeBytes(keysHash);
+        assertEquals(Base64Url.encode(Crypto.sha256(both.toByteArray())), Sessions.deriveSessionId(
+                Base64Url.encode(clientSig), Base64Url.encode(serverSig), Base64Url.encode(cn), Base64Url.encode(sn),
+                clientKey, clientRing));
+        java.io.ByteArrayOutputStream serverOnly = new java.io.ByteArrayOutputStream();
+        serverOnly.write(0x02);
+        serverOnly.write(0x02);
+        serverOnly.writeBytes(Crypto.sha256(serverSig));
+        serverOnly.writeBytes(cn);
+        serverOnly.writeBytes(sn);
+        serverOnly.writeBytes(keysHash);
+        assertEquals(Base64Url.encode(Crypto.sha256(serverOnly.toByteArray())), Sessions.deriveSessionId(null,
+                Base64Url.encode(serverSig), Base64Url.encode(cn), Base64Url.encode(sn), clientKey, clientRing));
     }
 
     /** An attested reply listing {@code listed}, signed by the policy key. */
@@ -611,13 +659,13 @@ class SessionsTest {
 
     /** {@code reply}'s wire form with its {@code extensions} replaced, signed again so only the shape is at fault. */
     private String signedWith(SessionReply reply, JsonValue extensions) {
-        return signed(with(wire(reply), "extensions", extensions), serverPolicy.getPrivate());
+        return signed(with(wire(reply), "extensions", extensions), serverPolicy);
     }
 
     @Test
     void aNullRequirementIsAProgrammingErrorNotABadSignature() {
         SessionRequest req = request(clientRoot);
-        String text = signed(wire(replyListing(req)), serverPolicy.getPrivate());
+        String text = signed(wire(replyListing(req)), serverPolicy);
         assertThrows(NullPointerException.class, () -> Sessions.checkReply(text, req, serverKey, "pay", NOW, null));
         byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         assertThrows(NullPointerException.class, () -> Sessions.checkReply(bytes, req, serverKey, "pay", NOW, null));
@@ -626,13 +674,13 @@ class SessionsTest {
     @Test
     void aReplyWithoutExtensionsDoesNotRead() {
         SessionRequest req = request(clientRoot);
-        String text = signed(without(wire(replyListing(req)), "extensions"), serverPolicy.getPrivate());
+        String text = signed(without(wire(replyListing(req)), "extensions"), serverPolicy);
         assertThrows(IllegalArgumentException.class, () -> SessionReply.parse(text));
         assertEquals(ReplyCheck.MALFORMED_REPLY, Sessions.checkReply(text, req, serverKey, "pay", NOW,
                 Requirement.NONE));
         // In either status: the unsafe reply needs the member as much as the attested one.
         String unsafe = signed(without(wire(reply(req, serverRoot, "unsafe")), "extensions"),
-                serverPolicy.getPrivate());
+                serverPolicy);
         assertEquals(ReplyCheck.MALFORMED_REPLY, Sessions.checkReply(unsafe, req, serverKey, "pay", NOW,
                 Requirement.NONE));
     }
@@ -700,7 +748,8 @@ class SessionsTest {
         assertEquals(List.of("example", "influence"), parsed.extensions());
         assertThrows(UnsupportedOperationException.class, () -> parsed.extensions().add("x"));
         List<String> mine = new java.util.ArrayList<>(List.of("example"));
-        SessionReply built = new SessionReply(serverRoot, serverKey, Map.of("pay", "k"), null, null, null, "n", "s",
+        SessionReply built = new SessionReply(serverRoot, serverKey, Map.of("pay", "mldsa44.AAAA"), null, null, null,
+                "n", "s",
                 "attested", List.of(), mine, null);
         mine.add("later");
         assertEquals(List.of("example"), built.extensions());

@@ -3,7 +3,6 @@
 
 package org.paztport.keygen;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -11,8 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.policy.KeyringFile;
 
 class KeyGeneratorTest {
@@ -40,8 +38,9 @@ class KeyGeneratorTest {
 
         for (String svc : SERVICES) {
             var kp = result.services().get(svc);
-            byte[] sig = Crypto.sign(kp.getPrivate(), msg);
-            assertTrue(Crypto.verify(kp.getPublic(), msg, sig), "key mismatch for " + svc);
+            byte[] sig = kp.sign("paztport-stamp\n", msg);
+            assertTrue(kp.verifyKey().verify("paztport-stamp\n", msg, sig), "key mismatch for " + svc);
+            assertEquals("ed25519", kp.suite(), "each key is made in the one suite built");
         }
     }
 
@@ -60,13 +59,16 @@ class KeyGeneratorTest {
     }
 
     @Test
-    void keyringPublicKeysDecodeBackToTheGeneratedKeys() {
+    void keyringPublicKeysAreTheGeneratedKeysAsKeyText() {
         KeyGenerator.Result result = KeyGenerator.generate(SERVICES);
         KeyringFile keyring = KeyGenerator.toKeyring(result, NOT_AFTER);
 
-        byte[] fromKeyring = Crypto.encodePublicKey(
-                Crypto.decodePublicKey(Base64Url.decode(keyring.services().get("gateway"))));
-        byte[] original = Crypto.encodePublicKey(result.services().get("gateway").getPublic());
-        assertArrayEquals(original, fromKeyring);
+        for (String svc : SERVICES) {
+            String text = keyring.services().get(svc);
+            assertTrue(text.startsWith("ed25519.MCowBQYDK2VwAyEA"), "a key text in the suite ed25519");
+            assertEquals(result.services().get(svc).verifyKey(), VerifyKey.parse(text));
+        }
+        assertEquals(result.policy().verifyKey().text(), keyring.policy());
+        assertEquals(keyring.policy(), KeyGenerator.policyPublicKey(result));
     }
 }

@@ -30,8 +30,9 @@ import org.paztport.core.stamp.Stamp;
  * <ol>
  * <li>the chain reads, as stamps each of {@link Stamp#VERSION} with exactly a stamp's members (CHAIN_MISSING);
  * <li>the origin's service is allowed (BAD_ORIGIN);
- * <li>each stamp is signed under one of the keys the current keyrings give its service, by its own name, and links
- *     to the one before (BAD_SIGNATURE, BROKEN_LINK);
+ * <li>each stamp is signed under one of the keys the current keyrings give its service, by its own name and by the
+ *     key's suite, and links to the one before (BAD_SIGNATURE, BROKEN_LINK); a key that cannot be used verifies
+ *     nothing;
  * <li>only then, each {@code rcv} but the last addresses the next stamp's service (bare, or {@code #} and an
  *     operation name) and the last names the receiver exactly (BINDING_MISMATCH);
  * <li>every stamp carries the origin's rid (RID_MISMATCH);
@@ -40,6 +41,9 @@ import org.paztport.core.stamp.Stamp;
  * <li>the last stamp binds {@code expectedBind} (BINDING_MISMATCH);
  * </ol>
  * <ul>
+ * <li>8b: the stamp whose {@code rcv} ends the route, the last when {@code receiverInRoute} and otherwise the one
+ *     before it, commits to the proof received, or holds {@code ""} when none was (PROOF_MISMATCH); so a request
+ *     whose proof was dropped or altered on the way is refused before the peer check and spends no nonce key;
  * <li>9a: the blocks read, one per stamp, each matching its stamp's {@code ext}; none received is one empty block
  *     per stamp (EXTENSION_MISMATCH);
  * <li>9b: with an allowed list, every name in any block is in it (EXTENSION_NOT_ALLOWED);
@@ -57,9 +61,11 @@ import org.paztport.core.stamp.Stamp;
  * per stamp. A refusal hands nothing over.
  *
  * <p>Attribution: with a peer, every result of checks 1 to 12 names it, because the transport authenticated that
- * sender whatever the chain says. Without one, only OK names the last stamp, since by then every check held; any
- * earlier name would be unsigned, or belong to a replayed or forwarded capture, and PATH_NOT_ALLOWED names no one
- * because no stamp covers the proof: whoever carried the request could have dropped or altered it.
+ * sender whatever the chain says. Without one, only OK and a call's PATH_NOT_ALLOWED name the last stamp: by then
+ * every check before it held, the proof commitment among them, so that service's key signed this request for this
+ * receiver with this proof. Any earlier name would be unsigned, or belong to a replayed or forwarded capture. A
+ * response's PATH_NOT_ALLOWED names no one, since its last signer signed for no proof, and PROOF_MISMATCH names no
+ * one, since whoever carried the request could have dropped or altered the proof.
  */
 public final class Verifier {
 
@@ -142,6 +148,12 @@ public final class Verifier {
             return VerifyResult.reject(bound);
         }
 
+        // 8b. The proof received is the one its stamp signed for, before the blocks, the peer and the nonce.
+        ChainChecks.ProofCheck proof = ChainChecks.checkProof(stamps, in.receiverInRoute(), in.proof());
+        if (proof.failure() != null) {
+            return VerifyResult.reject(proof.failure());
+        }
+
         // 9a-9c. The blocks; 9c only live.
         ChainChecks.BlocksCheck blocks = ChainChecks.checkBlocks(stamps, in.blocks(), cfg.extensions(), requires);
         if (blocks.failure() != null) {
@@ -163,7 +175,7 @@ public final class Verifier {
 
         // 12. Route built from the stamps' rcv and proven against a current root; the receiver ends it only when it
         // is on the route. On OK, the hand-over.
-        return ChainChecks.checkRoute(stamps, in.receiverInRoute(), in.proof(), roots, blocks.blocks(),
+        return ChainChecks.checkRoute(stamps, in.receiverInRoute(), proof.proof(), roots, blocks.blocks(),
                 cfg.extensions());
     }
 

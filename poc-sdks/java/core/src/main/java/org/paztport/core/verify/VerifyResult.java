@@ -17,10 +17,12 @@ package org.paztport.core.verify;
  * <p>Without a peer, they name the last service that provably sent this
  * request, proven by its key, and the instance that service reported in its
  * stamp; the instance is the key holder's own claim, not something the verifier
- * can check. Then they are set only for {@code OK}; every rejection leaves
- * them empty, because the name would be unsigned, the genuine stamp would
- * belong to another request, or, for {@code PATH_NOT_ALLOWED}, no stamp covers
- * the proof, which whoever carried the request could have dropped or altered.
+ * can check. Then they are set only for {@code OK} and for a call's
+ * {@code PATH_NOT_ALLOWED}, whose last stamp committed to the proof received;
+ * every other rejection leaves them empty, because the name would be unsigned,
+ * the genuine stamp would belong to another request, the proof is not the one
+ * its stamp signed for ({@code PROOF_MISMATCH}), or the unproven route is a
+ * response's, whose last signer signed for no proof.
  *
  * <p>{@code handOver} is what the service is handed for the extensions it acts on (spec verification.md, The live
  * order): non-null exactly when the reason is {@code OK}, and then verified. A refusal hands nothing over.

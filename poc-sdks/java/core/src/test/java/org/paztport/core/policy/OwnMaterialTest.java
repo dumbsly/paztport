@@ -6,12 +6,10 @@ package org.paztport.core.policy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.security.KeyPair;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.OwnMaterial.Kind;
 import org.paztport.core.policy.OwnMaterial.Problem;
 import org.paztport.core.policy.OwnMaterial.Subject;
@@ -21,16 +19,16 @@ class OwnMaterialTest {
 
     private static final long NOW = 1_800_000_000_000L;
     private static final long HOUR = 3_600_000L;
-    private static final KeyPair POLICY = Crypto.generateEd25519KeyPair();
-    private static final String PIN = Base64Url.encode(Crypto.encodePublicKey(POLICY.getPublic()));
+    private static final SigningKey POLICY = SigningKey.generate();
+    private static final String PIN = POLICY.verifyKey().text();
     private static final Map<String, String> SERVICES = Map.of("session", PIN);
 
     private static KeyringFile ring(long notAfter) {
-        return KeyringFile.sign(SERVICES, PIN, notAfter, POLICY.getPrivate());
+        return KeyringFile.sign(SERVICES, PIN, notAfter, POLICY);
     }
 
     private static SignedRoot root(long notAfter) {
-        return SignedRoot.sign(new byte[32], "v1", notAfter, POLICY.getPrivate());
+        return SignedRoot.sign(new byte[32], "v1", notAfter, POLICY);
     }
 
     @Test
@@ -40,9 +38,9 @@ class OwnMaterialTest {
 
     @Test
     void reportsEachProblemInTheOrderACallerShouldRaiseThem() {
-        KeyPair stranger = Crypto.generateEd25519KeyPair();
-        KeyringFile forged = KeyringFile.sign(SERVICES, PIN, NOW - 1, stranger.getPrivate());
-        SignedRoot forgedRoot = SignedRoot.sign(new byte[32], "v1", NOW - 2, stranger.getPrivate());
+        SigningKey stranger = SigningKey.generate();
+        KeyringFile forged = KeyringFile.sign(SERVICES, PIN, NOW - 1, stranger);
+        SignedRoot forgedRoot = SignedRoot.sign(new byte[32], "v1", NOW - 2, stranger);
         assertEquals(List.of(
                 new Problem(Subject.KEYRING, Kind.DOES_NOT_VERIFY, null),
                 new Problem(Subject.ROOT, Kind.DOES_NOT_VERIFY, null),
@@ -55,7 +53,7 @@ class OwnMaterialTest {
     void aRootThatDoesNotVerifyIsAProblemEvenWithAGarbagePin() {
         assertEquals(List.of(new Problem(Subject.ROOT, Kind.DOES_NOT_VERIFY, null)),
                 OwnMaterial.check(ring(NOW + HOUR), SignedRoot.sign(new byte[32], "v1", NOW + HOUR,
-                        Crypto.generateEd25519KeyPair().getPrivate()), PIN, NOW));
+                        SigningKey.generate()), PIN, NOW));
         assertTrue(OwnMaterial.check(ring(NOW + HOUR), root(NOW + HOUR), "!", NOW).stream()
                 .anyMatch(p -> p.subject() == Subject.ROOT && p.kind() == Kind.DOES_NOT_VERIFY));
     }

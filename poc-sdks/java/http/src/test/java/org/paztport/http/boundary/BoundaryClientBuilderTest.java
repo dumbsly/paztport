@@ -4,19 +4,19 @@
 package org.paztport.http.boundary;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
 import java.net.http.HttpClient;
-import java.security.KeyPair;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.BoundaryInfluence;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.PolicyBuilder;
@@ -36,10 +36,10 @@ class BoundaryClientBuilderTest {
     /** A validity window long past: 1970, one second in. */
     private static final long EXPIRED = 1_000L;
 
-    private final KeyPair payment = Crypto.generateEd25519KeyPair();
-    private final KeyPair policy = Crypto.generateEd25519KeyPair();
+    private final SigningKey payment = SigningKey.generate();
+    private final SigningKey policy = SigningKey.generate();
     private final PolicyBuilder.Result built = PolicyBuilder.build(List.of(List.of("payment", "psp")), 4, NOT_AFTER,
-            policy.getPrivate());
+            policy);
     private final HttpClient http = HttpClient.newHttpClient();
 
     @AfterEach
@@ -47,23 +47,23 @@ class BoundaryClientBuilderTest {
         http.close();
     }
 
-    private static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    private static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 
     /** Everything an egress needs, all of it sound, against {@code https://psp:8443}. */
     private BoundaryClient.Builder sound() {
         return BoundaryClient.builder()
-                .stamper(new Stamper("payment", "payment-1", payment.getPrivate(), false, () -> "unused",
+                .stamper(new Stamper("payment", "payment-1", payment, false, () -> "unused",
                         System::currentTimeMillis))
                 .bundle(built.bundles().get("payment"))
                 .ownRoot(built.signedRoot())
                 .ownKeyring(KeyringFile.sign(Map.of("payment", pub(payment)), pub(policy), NOT_AFTER,
-                        policy.getPrivate()))
+                        policy))
                 .ownPolicyKey(pub(policy))
                 .partner("psp")
                 .partnerUrl(URI.create("https://psp:8443"))
-                .pinnedPartnerKey(pub(Crypto.generateEd25519KeyPair()))
+                .pinnedPartnerKey(pub(SigningKey.generate()))
                 .blindingKey(new byte[BoundaryInfluence.KEY_LENGTH])
                 .http(http)
                 .sessionIdleMs(600_000);
@@ -71,6 +71,30 @@ class BoundaryClientBuilderTest {
 
     private static BoundaryClient.Fault fault(BoundaryClient.Builder builder) {
         return assertThrows(BoundaryClient.InvalidSetting.class, builder::build).fault();
+    }
+
+    /**
+     * wire.md, Suites: nothing is accepted under a pin that cannot be used, so an egress is refused at construction
+     * over its own policy key, or the partner's pinned one, when it is not a key text, is in a suite this SDK does
+     * not implement, or holds bytes that are not a key. The message names the setting and never the key.
+     */
+    @Test
+    void aPolicyKeyThatCannotBeUsedIsRefusedNamingTheSetting() {
+        String bare = pub(policy).substring("ed25519.".length());
+        for (String unusable : List.of("mldsa44." + bare, "ed25519.AAAA", bare)) {
+            BoundaryClient.InvalidSetting own = assertThrows(BoundaryClient.InvalidSetting.class,
+                    () -> sound().ownPolicyKey(unusable).build());
+            assertEquals(BoundaryClient.Fault.POLICY_KEY_UNUSABLE, own.fault());
+            assertTrue(own.getMessage().startsWith("the policy key (ownPolicyKey) cannot be used: "),
+                    own.getMessage());
+            assertFalse(own.getMessage().contains("MCow"));
+            BoundaryClient.InvalidSetting partner = assertThrows(BoundaryClient.InvalidSetting.class,
+                    () -> sound().pinnedPartnerKey(unusable).build());
+            assertEquals(BoundaryClient.Fault.PARTNER_KEY_UNUSABLE, partner.fault());
+            assertTrue(partner.getMessage().startsWith(
+                    "the pinned partner policy key (pinnedPartnerKey) cannot be used: "), partner.getMessage());
+            assertFalse(partner.getMessage().contains("MCow"));
+        }
     }
 
     @Test
@@ -108,17 +132,17 @@ class BoundaryClientBuilderTest {
         assertEquals(BoundaryClient.Fault.UNNAMED_PARTNER, fault(sound().partner("")));
         for (String svc : Arrays.asList("", null)) {
             assertEquals(BoundaryClient.Fault.UNNAMED_EGRESS, fault(sound().stamper(new Stamper(svc, "payment-1",
-                    payment.getPrivate(), false, () -> "unused", System::currentTimeMillis))), svc);
+                    payment, false, () -> "unused", System::currentTimeMillis))), svc);
         }
         // A name no verifier could take a key or a route for would only fail at the first call, so it fails here.
         for (String name : Arrays.asList("ps/p", "ps|p", ".", "..", "ps\\p")) {
             assertEquals(BoundaryClient.Fault.PARTNER_NOT_A_NODE, fault(sound().partner(name)), name);
             assertEquals(BoundaryClient.Fault.EGRESS_NOT_A_NODE, fault(sound().stamper(new Stamper(name, "payment-1",
-                    payment.getPrivate(), false, () -> "unused", System::currentTimeMillis))), name);
+                    payment, false, () -> "unused", System::currentTimeMillis))), name);
         }
         assertEquals(BoundaryClient.Fault.IDLE_PERIOD, fault(sound().sessionIdleMs(0)));
         assertEquals(BoundaryClient.Fault.OWN_UNVERIFIED,
-                fault(sound().ownPolicyKey(pub(Crypto.generateEd25519KeyPair()))));
+                fault(sound().ownPolicyKey(pub(SigningKey.generate()))));
         // The URL comes first: a plain one is refused as such whatever else is wrong.
         assertEquals(BoundaryClient.Fault.NOT_HTTPS,
                 fault(sound().partnerUrl(URI.create("http://psp")).sessionIdleMs(0).blindingKey(null)));
@@ -132,9 +156,9 @@ class BoundaryClientBuilderTest {
         Map<String, String> services = Map.of("payment", pub(payment));
 
         assertEquals(BoundaryClient.Fault.OWN_EXPIRED, fault(sound().ownRoot(
-                SignedRoot.sign(root.rootBytes(), root.rootId(), EXPIRED, policy.getPrivate()))));
+                SignedRoot.sign(root.rootBytes(), root.rootId(), EXPIRED, policy))));
         assertEquals(BoundaryClient.Fault.OWN_EXPIRED, fault(sound().ownKeyring(
-                KeyringFile.sign(services, pub(policy), EXPIRED, policy.getPrivate()))));
+                KeyringFile.sign(services, pub(policy), EXPIRED, policy))));
     }
 
     @Test

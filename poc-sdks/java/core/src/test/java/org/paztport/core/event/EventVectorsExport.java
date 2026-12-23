@@ -5,6 +5,7 @@ package org.paztport.core.event;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -17,16 +18,8 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.GeneralSecurityException;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.PrivateKey;
-import java.security.PublicKey;
-import java.security.SecureRandom;
-import java.security.spec.NamedParameterSpec;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -37,29 +30,39 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.paztport.core.RawEd25519;
 import org.paztport.core.Vectors;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.policy.Keyring;
 
 /**
  * Builds {@code spec/vectors/events.json} and replays it. It is deterministic: the times and ids are fixed, the
- * keys are derived by {@code v4.json}'s rule, and Ed25519 signs deterministically, so {@link #build} reproduces the
+ * keys are derived by {@code v5.json}'s rule, and Ed25519 signs deterministically, so {@link #build} reproduces the
  * committed bytes and {@code EventVectorsTest} pins them. The writer is opt-in, and this class is not matched by
  * Surefire's default includes, so name it: {@code (cd poc-sdks/java && mvn -q -pl core test
  * -Dtest=EventVectorsExport -Dpaztport.exportEventVectors=true
  * -Dvectors.out=<repo>/poc-sdks/spec/vectors/events.json -Dsurefire.failIfNoSpecifiedTests=false)}. Each recorded
  * answer is the verifier's own, and {@link #build} replays every case read back from the text it is written as, so
- * the recorded answer always matches a replay of the written text.
+ * the recorded answer always matches a replay of the written text. The cases wire version 5 added (the suites, and
+ * {@code PROOF_MISMATCH} among the attributable reasons) have their answers written here by hand, from the spec
+ * ({@link #pinned}), and the build fails where the verifier gives another.
  */
 class EventVectorsExport {
 
     private static final String ABOUT = "Paztport event conformance vectors: the signed events a verifying service"
             + " sends its responder. Each key's private key is the PKCS#8 DER 302e020100300506032b657004220420 || seed,"
             + " where seed = SHA-256(utf8(\"paztport-v3-vector-key:\" + name)), and its public key is the SPKI DER"
-            + " export, both base64url: v4.json's rule, so `payment` is the key http-v4.json names `payment`. An"
+            + " export, each written as its key text, `ed25519.` then the base64url: v5.json's rule, so `payment` is"
+            + " the key http-v5.json names `payment`. A key in `keys` with no `priv` is not one of the file's own keys:"
+            + " `payment-mldsa44` holds payment's public key bytes under `mldsa44`, a suite no implementation builds,"
+            + " and `payment-short` is `ed25519.` over the first 43 of them, which are not a key. Each reads as a key"
+            + " text and verifies nothing, so a signer whose only key it is is known and its signature fails"
+            + " (BAD_SIGNATURE, not UNKNOWN_SIGNER). An"
             + " envelope case signs `eventJson`, the JCS text of `event`, as `signer` with that signer's key: `payload`"
-            + " is the base64url of its UTF-8 bytes, `signingBytes` (base64url) the bytes signed and `sig` the"
+            + " is the base64url of its UTF-8 bytes, `signingBytes` (base64url) the bytes signed, which are"
+            + " utf8(\"paztport-event\\n\") || utf8(\"ed25519\") || 0x0A || utf8(payload), and `sig` the"
             + " signature. Each verify case runs against a fresh `responder`, with its `keyring` (service to public"
             + " key, or, when the case has `keyrings`, those instead: a list of maps from service to the name of a key"
             + " in `keys`, which the responder holds together), its `allowedSigners` and an empty memory of event ids:"
@@ -76,30 +79,13 @@ class EventVectorsExport {
 
     private static final long NOW = 1_767_225_600_000L;
     private static final long WINDOW_MS = 30_000;
-    private static final String KEY_PREFIX = "302e020100300506032b657004220420";
     private static final String DOMAIN = "paztport-event\n";
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** The key v4.json's rule gives {@code name}: the seed is a hash of the name, the public key follows from it. */
-    static KeyPair derive(String name) {
-        byte[] seed = Crypto.sha256(("paztport-v3-vector-key:" + name).getBytes(StandardCharsets.UTF_8));
-        SecureRandom fixed = new SecureRandom() {
-            @Override
-            public void nextBytes(byte[] bytes) {
-                System.arraycopy(seed, 0, bytes, 0, bytes.length);
-            }
-        };
-        try {
-            KeyPairGenerator gen = KeyPairGenerator.getInstance("Ed25519");
-            gen.initialize(NamedParameterSpec.ED25519, fixed);
-            KeyPair pair = gen.generateKeyPair();
-            assertEquals(KEY_PREFIX + HexFormat.of().formatHex(seed),
-                    HexFormat.of().formatHex(Crypto.encodePrivateKey(pair.getPrivate())), "derived key " + name);
-            return pair;
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException(e);
-        }
+    /** The key v5.json's rule gives {@code name}: the seed is a hash of the name, the public key follows from it. */
+    static SigningKey derive(String name) {
+        return RawEd25519.derive(name);
     }
 
     /** The event a verifier sends for a refusal it attributes, at {@code ts} with id {@code eventId}. */
@@ -107,17 +93,17 @@ class EventVectorsExport {
         return new ResponderEvent("PATH_NOT_ALLOWED", "search", "search-1", "rid-event-1", false, ts, eventId);
     }
 
-    private static String signed(String signer, PrivateKey key, String eventJson) {
+    private static String signed(String signer, SigningKey key, String eventJson) {
         return EventEnvelope.sign(signer, eventJson.getBytes(StandardCharsets.UTF_8), key).toJson();
     }
 
-    private static String signed(String signer, PrivateKey key, ResponderEvent event) {
+    private static String signed(String signer, SigningKey key, ResponderEvent event) {
         return signed(signer, key, event.toJson());
     }
 
     /** An envelope over {@code payload} as given, signed with the prefix, whatever the payload decodes to. */
-    private static String overPayload(String signer, PrivateKey key, String payload) {
-        String sig = Base64Url.encode(Crypto.sign(key, EventEnvelope.signingBytes(payload)));
+    private static String overPayload(String signer, SigningKey key, String payload) {
+        String sig = Base64Url.encode(RawEd25519.sign(key, EventEnvelope.signingBytes("ed25519", payload)));
         return new EventEnvelope(signer, payload, sig).toJson();
     }
 
@@ -134,23 +120,29 @@ class EventVectorsExport {
     }
 
     static ObjectNode build() throws IOException {
-        KeyPair payment = derive("payment");
-        KeyPair search = derive("search");
-        KeyPair paymentNext = derive("payment-next");
-        PrivateKey pay = payment.getPrivate();
+        SigningKey payment = derive("payment");
+        SigningKey search = derive("search");
+        SigningKey paymentNext = derive("payment-next");
+        SigningKey pay = payment;
 
         ObjectNode out = JsonNodeFactory.instance.objectNode();
         out.put("about", ABOUT);
         ObjectNode keys = out.putObject("keys");
-        Map<String, KeyPair> pairs = new LinkedHashMap<>();
+        Map<String, SigningKey> pairs = new LinkedHashMap<>();
         pairs.put("payment", payment);
         pairs.put("search", search);
         pairs.put("payment-next", paymentNext);
-        for (Map.Entry<String, KeyPair> k : pairs.entrySet()) {
+        for (Map.Entry<String, SigningKey> k : pairs.entrySet()) {
             ObjectNode o = keys.putObject(k.getKey());
-            o.put("pub", Base64Url.encode(Crypto.encodePublicKey(k.getValue().getPublic())));
-            o.put("priv", Base64Url.encode(Crypto.encodePrivateKey(k.getValue().getPrivate())));
+            o.put("pub", k.getValue().verifyKey().text());
+            o.put("priv", k.getValue().text());
         }
+        // Key texts that are not the file's keys, and so have no private key: payment's bytes under another suite's
+        // name, and ed25519 over bytes one short of a key.
+        String paymentSpki = payment.verifyKey().text().substring("ed25519.".length());
+        keys.putObject("payment-mldsa44").put("pub", "mldsa44." + paymentSpki);
+        keys.putObject("payment-short").put("pub", "ed25519." + Base64Url.encode(
+                Arrays.copyOf(Base64Url.decode(paymentSpki), 43)));
 
         ArrayNode envelopes = out.putArray("envelope");
         envelopes.add(envelopeCase("attributed refusal", "payment", pay, event(NOW, "event-1")));
@@ -170,7 +162,14 @@ class EventVectorsExport {
         ResponderEvent prefixless = event(NOW, "event-1");
         String prefixlessPayload = b64(prefixless.toJson());
         String bare = new EventEnvelope("payment", prefixlessPayload,
-                Base64Url.encode(Crypto.sign(pay, prefixlessPayload.getBytes(StandardCharsets.UTF_8)))).toJson();
+                Base64Url.encode(RawEd25519.sign(pay, prefixlessPayload.getBytes(StandardCharsets.UTF_8)))).toJson();
+        // The suites. Each signature here is payment's own Ed25519 signature, so only the bytes signed, or the key
+        // the responder holds, is at fault.
+        String goodPayload = b64(event(NOW, "event-1").toJson());
+        String overVersion4 = new EventEnvelope("payment", goodPayload, Base64Url.encode(RawEd25519.sign(pay,
+                (DOMAIN + goodPayload).getBytes(StandardCharsets.UTF_8)))).toJson();
+        String overMldsa44 = new EventEnvelope("payment", goodPayload, Base64Url.encode(RawEd25519.sign(pay,
+                EventEnvelope.signingBytes("mldsa44", goodPayload)))).toJson();
         EventEnvelope a = EventEnvelope.sign("payment", event(NOW, "event-1").toJson()
                 .getBytes(StandardCharsets.UTF_8), pay);
         EventEnvelope b = EventEnvelope.sign("payment", event(NOW, "event-2").toJson()
@@ -214,19 +213,19 @@ class EventVectorsExport {
         verify.add(verifyCase("null signer", out, List.of(),
                 "{\"payload\":\"" + a.payload() + "\",\"sig\":\"" + a.sig() + "\",\"signer\":null}", NOW, 1));
         verify.add(verifyCase("signer not allowed", out, List.of(),
-                signed("search", search.getPrivate(), event(NOW, "event-1")), NOW, 1));
+                signed("search", search, event(NOW, "event-1")), NOW, 1));
         verify.add(verifyCase("signer not allowed, before its signature", out, List.of(),
                 new EventEnvelope("search", a.payload(), "AAAA").toJson(), NOW, 1));
         verify.add(verifyCase("allowed signer with no key", out, List.of(),
                 signed("orders", pay, event(NOW, "event-1")), NOW, 1));
         verify.add(verifyCase("wrong signer", out, List.of(),
-                signed("payment", search.getPrivate(), event(NOW, "event-1")), NOW, 1));
+                signed("payment", search, event(NOW, "event-1")), NOW, 1));
         verify.add(verifyCase("tampered payload", out, List.of(), tampered, NOW, 1));
         verify.add(verifyCase("signed without the prefix", out, List.of(), bare, NOW, 1));
         verify.add(verifyCase("sig not base64url", out, List.of(),
                 new EventEnvelope("payment", a.payload(), "!!").toJson(), NOW, 1));
         verify.add(verifyCase("bad signature, before the window", out, List.of(),
-                signed("payment", search.getPrivate(), event(NOW - WINDOW_MS - 1, "event-1")), NOW, 1));
+                signed("payment", search, event(NOW - WINDOW_MS - 1, "event-1")), NOW, 1));
         verify.add(verifyCase("payload not base64url", out, List.of(), overPayload("payment", pay, "!!"),
                 NOW, 1));
         verify.add(verifyCase("payload not JSON", out, List.of(),
@@ -339,13 +338,33 @@ class EventVectorsExport {
 
         // A responder may hold several keyrings: a case's `keyrings` replace the file's one, naming keys in `keys`.
         verify.add(verifyCase("a signer known only to the second keyring", out, List.of(),
-                signed("payment", paymentNext.getPrivate(), event(NOW, "event-1")), NOW, 1,
+                signed("payment", paymentNext, event(NOW, "event-1")), NOW, 1,
                 List.of(Map.of("search", "search"), Map.of("payment", "payment-next"))));
         verify.add(verifyCase("a signer whose key is the second of two keyrings naming it", out, List.of(),
-                signed("payment", paymentNext.getPrivate(), event(NOW, "event-1")), NOW, 1,
+                signed("payment", paymentNext, event(NOW, "event-1")), NOW, 1,
                 List.of(Map.of("payment", "payment"), Map.of("payment", "payment-next"))));
         verify.add(verifyCase("a signer in no keyring", out, List.of(), good, NOW, 1,
                 List.of(Map.of("search", "search"), Map.of("orders", "payment-next"))));
+
+        // wire.md, Suites, and verification.md, Receiving an event, checks 3 and 4: answers written by hand.
+        verify.add(pinned("BAD_SIGNATURE", verifyCase("signed over version 4's bytes, with no suite line", out,
+                List.of(), overVersion4, NOW, 1)));
+        verify.add(pinned("BAD_SIGNATURE", verifyCase(
+                "a signer whose only key is in a suite the responder does not implement", out, List.of(),
+                overMldsa44, NOW, 1, List.of(Map.of("payment", "payment-mldsa44")))));
+        verify.add(pinned("BAD_SIGNATURE", verifyCase(
+                "a signer whose only key is in a suite the responder does not implement, signed as ed25519", out,
+                List.of(), good, NOW, 1, List.of(Map.of("payment", "payment-mldsa44")))));
+        verify.add(pinned("BAD_SIGNATURE", verifyCase("a signer whose only key is ed25519 bytes that are not a key",
+                out, List.of(), good, NOW, 1, List.of(Map.of("payment", "payment-short")))));
+        verify.add(pinned(null, verifyCase("a signer with one unusable and one good key across two keyrings", out,
+                List.of(), good, NOW, 1,
+                List.of(Map.of("payment", "payment-mldsa44"), Map.of("payment", "payment")))));
+        verify.add(pinned(null, verifyCase("a keyring holding a key the responder cannot use still verifies its"
+                + " other signers", out, List.of(), good, NOW, 1,
+                List.of(ordered("payment", "payment", "search", "payment-mldsa44", "orders", "payment-short")))));
+        verify.add(pinned("UNKNOWN_SIGNER", verifyCase("a signer in no keyring, beside a key the responder cannot"
+                + " use", out, List.of(), good, NOW, 1, List.of(Map.of("search", "payment-mldsa44")))));
 
         ArrayNode attributable = out.putArray("attributable");
         for (String reason : List.of("CHAIN_MISSING", "BAD_ORIGIN", "BAD_SIGNATURE", "BROKEN_LINK", "EXPIRED",
@@ -353,6 +372,14 @@ class EventVectorsExport {
                 "CLIENT_PATH_NOT_ALLOWED", "EXTENSION_MISMATCH", "PEER_MISMATCH")) {
             attributable.add(attributableCase(reason, reason, "search", "search-1", false, true));
         }
+        // wire.md, The event: PROOF_MISMATCH reports what the sender did, so it is attributable when it names one.
+        ObjectNode proofMismatch = attributableCase("PROOF_MISMATCH", "PROOF_MISMATCH", "search", "search-1", false,
+                true);
+        assertTrue(proofMismatch.get("expected").asBoolean() && new ResponderEvent("PROOF_MISMATCH", "search",
+                "search-1", "rid-event-1", false, NOW, "event-1").attributable(), "PROOF_MISMATCH is attributable");
+        attributable.add(proofMismatch);
+        attributable.add(attributableCase("excluded: PROOF_MISMATCH naming no one", "PROOF_MISMATCH", "", "", false,
+                false));
         for (String reason : List.of("OK", "INFLUENCE_DENIED", "UNSAFE_SESSION",
                 "INFLUENCE_MISMATCH", "EXTENSION_NOT_ALLOWED", "EXTENSION_REQUIRED", "POLICY_EXPIRED", "SCOPE_DENIED",
                 "UNCHECKABLE", "TIME_MISMATCH", "OUTSIDE_SESSION", "NOT_A_CODE", "")) {
@@ -385,6 +412,25 @@ class EventVectorsExport {
     private record Earlier(String body, long now) {
     }
 
+    /** A keyring of more than one service, in the order given, so the file is the same on every run. */
+    private static Map<String, String> ordered(String... servicesAndKeys) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (int i = 0; i < servicesAndKeys.length; i += 2) {
+            out.put(servicesAndKeys[i], servicesAndKeys[i + 1]);
+        }
+        return out;
+    }
+
+    /**
+     * {@code c}, a verify case whose answer was written by hand from the spec: {@code refusal}, or null for an
+     * accepted event. The build fails where the verifier gave another.
+     */
+    private static ObjectNode pinned(String refusal, ObjectNode c) {
+        JsonNode got = c.get("expected").get("refusal");
+        assertEquals(refusal, got.isNull() ? null : got.asText(), c.get("name").asText());
+        return c;
+    }
+
     /** {@code text}'s UTF-8 bytes with the first {@code target} replaced by raw {@code bytes}, valid or not. */
     private static byte[] splice(String text, String target, byte[] bytes) {
         byte[] before = text.substring(0, text.indexOf(target)).getBytes(StandardCharsets.UTF_8);
@@ -396,7 +442,7 @@ class EventVectorsExport {
         return out;
     }
 
-    private static ObjectNode envelopeCase(String name, String signer, PrivateKey key, ResponderEvent event) {
+    private static ObjectNode envelopeCase(String name, String signer, SigningKey key, ResponderEvent event) {
         String eventJson = event.toJson();
         EventEnvelope env = EventEnvelope.sign(signer, eventJson.getBytes(StandardCharsets.UTF_8), key);
         ObjectNode c = JsonNodeFactory.instance.objectNode();
@@ -405,7 +451,7 @@ class EventVectorsExport {
         c.set("event", tree(eventJson));
         c.put("eventJson", eventJson);
         c.put("payload", env.payload());
-        c.put("signingBytes", Base64Url.encode(EventEnvelope.signingBytes(env.payload())));
+        c.put("signingBytes", Base64Url.encode(EventEnvelope.signingBytes("ed25519", env.payload())));
         c.put("sig", env.sig());
         return c;
     }
@@ -479,9 +525,9 @@ class EventVectorsExport {
 
     /** A keyring of {@code services}, each value giving its service's public key text by {@code pub}. */
     private static Keyring keyring(JsonNode services, UnaryOperator<JsonNode> pub) {
-        Map<String, PublicKey> keys = new TreeMap<>();
+        Map<String, VerifyKey> keys = new TreeMap<>();
         services.properties().forEach(f -> keys.put(f.getKey(),
-                Crypto.decodePublicKey(Base64Url.decode(pub.apply(f.getValue()).asText()))));
+                VerifyKey.parse(pub.apply(f.getValue()).asText())));
         return Keyring.of(keys);
     }
 
@@ -489,8 +535,7 @@ class EventVectorsExport {
     static void assertAll(JsonNode vectors) {
         for (JsonNode c : vectors.get("envelope")) {
             String name = c.get("name").asText();
-            PrivateKey key = Crypto.decodePrivateKey(
-                    Base64Url.decode(vectors.get("keys").get(c.get("signer").asText()).get("priv").asText()));
+            SigningKey key = SigningKey.parse(vectors.get("keys").get(c.get("signer").asText()).get("priv").asText());
             String eventJson = c.get("eventJson").asText();
             JsonNode e = c.get("event");
             ResponderEvent fields = new ResponderEvent(e.get("reason").asText(), e.get("suspectSvc").asText(),
@@ -500,9 +545,9 @@ class EventVectorsExport {
             EventEnvelope env = EventEnvelope.sign(c.get("signer").asText(),
                     eventJson.getBytes(StandardCharsets.UTF_8), key);
             assertEquals(c.get("payload").asText(), env.payload(), name);
-            byte[] signing = EventEnvelope.signingBytes(env.payload());
+            byte[] signing = EventEnvelope.signingBytes("ed25519", env.payload());
             assertEquals(c.get("signingBytes").asText(), Base64Url.encode(signing), name);
-            assertEquals(DOMAIN + env.payload(), new String(signing, StandardCharsets.UTF_8), name);
+            assertEquals(DOMAIN + "ed25519\n" + env.payload(), new String(signing, StandardCharsets.UTF_8), name);
             assertEquals(c.get("sig").asText(), env.sig(), name);
         }
         for (JsonNode c : vectors.get("attributable")) {

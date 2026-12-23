@@ -13,8 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
-import java.security.PublicKey;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,7 +23,10 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.paztport.core.Vectors;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.internal.ChainChecks;
 import org.paztport.core.internal.JsonIntegers;
 import org.paztport.core.policy.Keyring;
 import org.paztport.core.policy.KeyringFile;
@@ -51,7 +53,7 @@ class VerifierTest {
 
     @BeforeAll
     static void load() throws IOException {
-        vectors = Vectors.load("v4.json");
+        vectors = Vectors.load("v5.json");
         for (JsonNode c : vectors.get("verify")) {
             if (c.get("name").asText().equals("peer ok")) {
                 peerOk = c;
@@ -62,9 +64,9 @@ class VerifierTest {
     private static Verifier verifier() {
         JsonNode c = peerOk;
         JsonNode policy = vectors.get("policies").get(c.get("policy").asText());
-        Map<String, PublicKey> keys = new LinkedHashMap<>();
-        c.get("keyring").properties().forEach(e -> keys.put(e.getKey(), Crypto.decodePublicKey(
-                Base64Url.decode(vectors.get("keys").get(e.getValue().asText()).get("pub").asText()))));
+        Map<String, VerifyKey> keys = new LinkedHashMap<>();
+        c.get("keyring").properties().forEach(e -> keys.put(e.getKey(),
+                VerifyKey.parse(vectors.get("keys").get(e.getValue().asText()).get("pub").asText())));
         long now = c.get("now").asLong();
         return new Verifier(new VerifierConfig(List.of(new PinnedKeyring(Keyring.of(keys), NOT_AFTER)),
                 List.of(new PinnedRoot(Base64Url.decode(policy.get("root").asText()), policy.get("rootId").asText(),
@@ -93,14 +95,15 @@ class VerifierTest {
         assertEquals(ReasonCode.CHAIN_MISSING, verifier().verify(input(null, bind(), infl, null, null)).reason());
         assertEquals(ReasonCode.EXTENSION_MISMATCH,
                 verifier().verify(input(chain, bind(), "{}", null, null)).reason());
-        assertEquals(ReasonCode.PATH_NOT_ALLOWED,
+        // A proof that does not read is none received, and the vector's last stamp commits to one (check 8b).
+        assertEquals(ReasonCode.PROOF_MISMATCH,
                 verifier().verify(input(chain, bind(), infl, "\"x\"", null)).reason());
         // Text that is not JSON at all fails at the check that reads it, as a wrong type does.
         assertEquals(ReasonCode.CHAIN_MISSING, verifier().verify(input(chain + "]", bind(), infl, null, null))
                 .reason());
         assertEquals(ReasonCode.EXTENSION_MISMATCH,
                 verifier().verify(input(chain, bind(), "[", null, null)).reason());
-        assertEquals(ReasonCode.PATH_NOT_ALLOWED,
+        assertEquals(ReasonCode.PROOF_MISMATCH,
                 verifier().verify(input(chain, bind(), infl, "{", null)).reason());
         assertEquals(ReasonCode.BINDING_MISMATCH, verifier().verify(input(chain, null, infl, null, null)).reason());
     }
@@ -116,20 +119,20 @@ class VerifierTest {
 
     @Test
     void pinnedRefusesUnsignedKeyring() {
-        KeyPair policy = Crypto.generateEd25519KeyPair();
-        String pin = Base64Url.encode(Crypto.encodePublicKey(policy.getPublic()));
+        SigningKey policy = SigningKey.generate();
+        String pin = policy.verifyKey().text();
         byte[] root = new byte[32];
-        SignedRoot signed = SignedRoot.sign(root, "v1", NOT_AFTER, policy.getPrivate());
+        SignedRoot signed = SignedRoot.sign(root, "v1", NOT_AFTER, policy);
         KeyringFile unsigned = new KeyringFile(Map.of(), pin, null, NOT_AFTER);
         assertThrows(IllegalArgumentException.class, () -> VerifierConfig.pinned(List.of(unsigned),
                 List.of(signed), pin, 0L, Set.of("session"), "s", new InMemoryNonceCache(), () -> 0L, 5000, 5000,
                 ExtensionSettings.NONE));
-        KeyringFile good = KeyringFile.sign(Map.of(), pin, NOT_AFTER, policy.getPrivate());
+        KeyringFile good = KeyringFile.sign(Map.of(), pin, NOT_AFTER, policy);
         VerifierConfig cfg = VerifierConfig.pinned(List.of(good), List.of(signed), pin, 0L, Set.of("session"), "s",
                 new InMemoryNonceCache(), () -> 0L, 5000, 5000, ExtensionSettings.NONE);
         assertEquals("v1", cfg.roots().get(0).rootId());
-        KeyPair other = Crypto.generateEd25519KeyPair();
-        SignedRoot forged = SignedRoot.sign(root, "v1", NOT_AFTER, other.getPrivate());
+        SigningKey other = SigningKey.generate();
+        SignedRoot forged = SignedRoot.sign(root, "v1", NOT_AFTER, other);
         assertThrows(IllegalArgumentException.class, () -> VerifierConfig.pinned(List.of(good), List.of(forged),
                 pin, 0L, Set.of("session"), "s", new InMemoryNonceCache(), () -> 0L, 5000, 5000,
                 ExtensionSettings.NONE));
@@ -145,7 +148,7 @@ class VerifierTest {
                 good.proof(), null, true, good.nonceKey(), null)).reason());
         assertEquals(ReasonCode.REPLAY, verifier().verify(new VerifyInput(chain, bind(), infl, good.proof(),
                 good.receiver(), true, null, null)).reason());
-        assertEquals(ReasonCode.PATH_NOT_ALLOWED, verifier().verify(new VerifyInput(chain, bind(), infl, null,
+        assertEquals(ReasonCode.PROOF_MISMATCH, verifier().verify(new VerifyInput(chain, bind(), infl, null,
                 good.receiver(), true, good.nonceKey(), null)).reason());
     }
 
@@ -160,52 +163,58 @@ class VerifierTest {
     private static final long CALL = 5000;
     private static final long RUN = 60_000;
 
-    private static final KeyPair SESSION = Crypto.generateEd25519KeyPair();
-    private static final KeyPair PI = Crypto.generateEd25519KeyPair();
+    private static final SigningKey SESSION = SigningKey.generate();
+    private static final SigningKey PI = SigningKey.generate();
     private static final MerkleTree TREE = MerkleTree.build(
             List.of(new MerkleLeaf(new byte[16], "session/pi/target")), 1, "vtest");
     private static final String PROOF = TREE.proofFor("session/pi/target").toJson();
 
     /**
      * A two-stamp chain, session then pi, its fields and its blocks; {@code ext} null signs the last stamp's
-     * commitment to {@code last}, and anything else signs that text as its ext.
+     * commitment to {@code last}, and anything else signs that text as its ext. {@code commit} null signs the last
+     * stamp's commitment to the proof the chain is sent with, as a signer does, and anything else signs that text as
+     * its proof.
      */
     private record Case(String origin, String rid, String sess, String prev, long originTs, long lastTs, Block first,
-            Block last, String ext) {
+            Block last, String ext, String commit) {
         Case() {
-            this("session", "r", "s", null, NOW - 100, NOW - 50, Block.EMPTY, Block.EMPTY, null);
+            this("session", "r", "s", null, NOW - 100, NOW - 50, Block.EMPTY, Block.EMPTY, null, null);
         }
 
         Case origin(String o) {
-            return new Case(o, rid, sess, prev, originTs, lastTs, first, last, ext);
+            return new Case(o, rid, sess, prev, originTs, lastTs, first, last, ext, commit);
         }
 
         Case rid(String r) {
-            return new Case(origin, r, sess, prev, originTs, lastTs, first, last, ext);
+            return new Case(origin, r, sess, prev, originTs, lastTs, first, last, ext, commit);
         }
 
         Case sess(String s) {
-            return new Case(origin, rid, s, prev, originTs, lastTs, first, last, ext);
+            return new Case(origin, rid, s, prev, originTs, lastTs, first, last, ext, commit);
         }
 
         Case prev(String p) {
-            return new Case(origin, rid, sess, p, originTs, lastTs, first, last, ext);
+            return new Case(origin, rid, sess, p, originTs, lastTs, first, last, ext, commit);
         }
 
         Case originTs(long t) {
-            return new Case(origin, rid, sess, prev, t, lastTs, first, last, ext);
+            return new Case(origin, rid, sess, prev, t, lastTs, first, last, ext, commit);
         }
 
         Case lastTs(long t) {
-            return new Case(origin, rid, sess, prev, originTs, t, first, last, ext);
+            return new Case(origin, rid, sess, prev, originTs, t, first, last, ext, commit);
         }
 
         Case blocks(Block f, Block l) {
-            return new Case(origin, rid, sess, prev, originTs, lastTs, f, l, ext);
+            return new Case(origin, rid, sess, prev, originTs, lastTs, f, l, ext, commit);
         }
 
         Case ext(String e) {
-            return new Case(origin, rid, sess, prev, originTs, lastTs, first, last, e);
+            return new Case(origin, rid, sess, prev, originTs, lastTs, first, last, e, commit);
+        }
+
+        Case commit(String p) {
+            return new Case(origin, rid, sess, prev, originTs, lastTs, first, last, ext, p);
         }
 
         /** The blocks as their sender writes them. */
@@ -214,11 +223,18 @@ class VerifierTest {
         }
     }
 
-    private static String chain(Case c) {
-        Stamp a = Stamp.sign(c.origin(), "i", "r", c.originTs(), "s", "pi", "b", c.first().commit(), "",
-                SESSION.getPrivate());
+    /** The commitment to {@code proof}, a proof's JCS text as it is sent, or to none for null. */
+    private static String commitTo(String proof) {
+        return MerkleProof.commit(proof == null ? null : MerkleProof.parse(proof));
+    }
+
+    /** The case's chain as its signer sends it with {@code proof}, null for none: the last stamp commits to it. */
+    private static String chain(Case c, String proof) {
+        Stamp a = Stamp.sign(c.origin(), "i", "r", c.originTs(), "s", "pi", "b", c.first().commit(), "", "",
+                SESSION);
         Stamp b = Stamp.sign("pi", "i", c.rid(), c.lastTs(), c.sess(), "target", "b",
-                c.ext() == null ? c.last().commit() : c.ext(), c.prev() == null ? a.sig() : c.prev(), PI.getPrivate());
+                c.ext() == null ? c.last().commit() : c.ext(), c.commit() == null ? commitTo(proof) : c.commit(),
+                c.prev() == null ? Stamp.prevOf(a.sig()) : c.prev(), PI);
         return Chains.toJson(List.of(a, b));
     }
 
@@ -227,8 +243,8 @@ class VerifierTest {
     }
 
     private static Verifier boundary(NonceCache cache, long callMax, long runMax, ExtensionSettings settings) {
-        Keyring ring = Keyring.of(Map.of("session", SESSION.getPublic(), "pi", PI.getPublic(),
-                "other", Crypto.generateEd25519KeyPair().getPublic()));
+        Keyring ring = Keyring.of(Map.of("session", SESSION.verifyKey(), "pi", PI.verifyKey(),
+                "other", SigningKey.generate().verifyKey()));
         return new Verifier(new VerifierConfig(List.of(new PinnedKeyring(ring, NOT_AFTER)),
                 List.of(root(TREE, NOT_AFTER)), NOT_AFTER, Set.of("session"), "s", cache, () -> NOW, callMax, runMax,
                 settings));
@@ -239,7 +255,7 @@ class VerifierTest {
     }
 
     private static ReasonCode run(Case c, NonceCache cache) {
-        return boundary(cache, CALL, RUN).verify(new VerifyInput(chain(c), "b", null, PROOF, "target", true,
+        return boundary(cache, CALL, RUN).verify(new VerifyInput(chain(c, PROOF), "b", null, PROOF, "target", true,
                 "r|target|req", null)).reason();
     }
 
@@ -285,6 +301,14 @@ class VerifierTest {
     void earlyChecksEachFailWithTheirOwnCode() {
         assertEquals(ReasonCode.BAD_ORIGIN, run(new Case().origin("other")));
         assertEquals(ReasonCode.BROKEN_LINK, run(new Case().prev("wrong")));
+        // The link is the hash of the earlier signature under its prefix: the signature itself, as version 4
+        // wrote it, its bare hash and an empty link are each another text.
+        String originSig = Chains.parse(chain(new Case(), PROOF)).stamps().get(0).sig();
+        assertEquals(ReasonCode.BROKEN_LINK, run(new Case().prev(originSig)));
+        assertEquals(ReasonCode.BROKEN_LINK,
+                run(new Case().prev(Base64Url.encode(Crypto.sha256(Base64Url.decode(originSig))))));
+        assertEquals(ReasonCode.BROKEN_LINK, run(new Case().prev("")));
+        assertEquals(ReasonCode.OK, run(new Case().prev(Stamp.prevOf(originSig))));
         assertEquals(ReasonCode.RID_MISMATCH, run(new Case().rid("r2")));
         assertEquals(ReasonCode.SESSION_UNKNOWN, run(new Case().sess("s2")));
     }
@@ -302,7 +326,7 @@ class VerifierTest {
     private static final Peer SOMEONE = new Peer("search", "10.0.0.9");
 
     private static VerifyInput signed(Case c, String blocks, String proof, String receiver, String bind, Peer peer) {
-        return new VerifyInput(chain(c), bind, blocks, proof, receiver, true, "r|target|req", peer);
+        return new VerifyInput(chain(c, proof), bind, blocks, proof, receiver, true, "r|target|req", peer);
     }
 
     private static VerifyInput signed(Case c, String blocks) {
@@ -380,7 +404,7 @@ class VerifierTest {
     @Test
     void anExtThatIsNotBase64UrlIsExtensionMismatchNotChainMissing() {
         Case c = new Case().ext("not base64url!");
-        assertTrue(Chains.parse(chain(c)).ok(), "the chain reads");
+        assertTrue(Chains.parse(chain(c, PROOF)).ok(), "the chain reads");
         assertEquals(ReasonCode.EXTENSION_MISMATCH, verify(c, null, EXAMPLE));
         assertEquals(ReasonCode.EXTENSION_MISMATCH, verify(c, c.blocksText(), EXAMPLE));
     }
@@ -511,7 +535,7 @@ class VerifierTest {
                 with(EXAMPLE).verify(signed(c, null, PROOF, "target", "b", SOMEONE)));
     }
 
-    // The order among checks 1 to 8, which v4.json does not pin: each input fails both checks, and the earlier
+    // The order among checks 1 to 8, which v5.json does not pin: each input fails both checks, and the earlier
     // check's code is the result; each check alone gives its own code, so the test fails if the two are swapped.
 
     @Test
@@ -519,8 +543,8 @@ class VerifierTest {
         // "other" has a key, but not SESSION's, which signed its stamp.
         Case c = new Case().origin("other");
         assertEquals(ReasonCode.BAD_ORIGIN, run(c));
-        Keyring ring = Keyring.of(Map.of("session", SESSION.getPublic(), "pi", PI.getPublic(),
-                "other", Crypto.generateEd25519KeyPair().getPublic()));
+        Keyring ring = Keyring.of(Map.of("session", SESSION.verifyKey(), "pi", PI.verifyKey(),
+                "other", SigningKey.generate().verifyKey()));
         Verifier allowingOther = new Verifier(new VerifierConfig(List.of(new PinnedKeyring(ring, NOT_AFTER)),
                 List.of(root(TREE, NOT_AFTER)), NOT_AFTER, Set.of("session", "other"), "s",
                 new InMemoryNonceCache(RUN + CALL), () -> NOW, CALL, RUN, ExtensionSettings.NONE));
@@ -604,7 +628,7 @@ class VerifierTest {
     @Test
     void clockFaultStillPropagatesUnwrapped() {
         IllegalStateException broken = new IllegalStateException("clock down");
-        Keyring ring = Keyring.of(Map.of("session", SESSION.getPublic(), "pi", PI.getPublic()));
+        Keyring ring = Keyring.of(Map.of("session", SESSION.verifyKey(), "pi", PI.verifyKey()));
         Verifier v = new Verifier(new VerifierConfig(List.of(new PinnedKeyring(ring, NOT_AFTER)),
                 List.of(root(TREE, NOT_AFTER)), NOT_AFTER, Set.of("session"), "s", new InMemoryNonceCache(RUN + CALL),
                 () -> {
@@ -618,16 +642,229 @@ class VerifierTest {
     // The pinned policy's own window: checked before anything about the request, and blaming no one.
 
     private static VerifyInput boundaryInput(String nonceKey, Peer peer) {
-        return new VerifyInput(chain(new Case()), "b", null, PROOF, "target", true, nonceKey, peer);
+        return new VerifyInput(chain(new Case(), PROOF), "b", null, PROOF, "target", true, nonceKey, peer);
     }
 
-    /** No stamp covers the proof, so an unproven route names the last signer only when the transport says it sent. */
+    /**
+     * verification.md, Attribution: a call reaches check 12 only with exactly the proof, or the absence of one, that
+     * its last stamp committed to, so without a peer its unproven route names the last signer; with one, the peer.
+     */
     @Test
-    void anUnprovenRouteNamesNoOneWithoutAPeer() {
-        assertEquals(new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, "", "", null),
+    void aCallsUnprovenRouteNamesItsLastSignerWithoutAPeer() {
+        assertEquals(new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, "pi", "i", null),
                 with(EXAMPLE).verify(signed(new Case(), null, null, "target", "b", null)));
         assertEquals(new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, SIGNER.svc(), SIGNER.inst(), null),
                 with(EXAMPLE).verify(signed(new Case(), null, null, "target", "b", SIGNER)));
+        // a proof the signer committed to, for a tree no root pins
+        assertEquals(new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, "pi", "i", null),
+                with(EXAMPLE).verify(signed(new Case(), null, proofOf(UNPINNED), "target", "b", null)));
+    }
+
+    /**
+     * wire.md, Suites: a verifier that finds one key for a service in two keyrings tries it once, comparing the key
+     * text, so the same bytes under two suite names are two keys; a key it cannot use is among a service's keys.
+     */
+    @Test
+    void keysAreComparedAsTextWhenTwoKeyringsHoldOne() {
+        VerifyKey pi = PI.verifyKey();
+        VerifyKey relabelled = VerifyKey.parse("mldsa44" + pi.text().substring(7));
+        Keyring one = Keyring.of(Map.of("pi", pi));
+        Keyring same = Keyring.of(Map.of("pi", VerifyKey.parse(pi.text())));
+        Keyring other = Keyring.of(Map.of("pi", relabelled));
+        assertEquals(List.of(pi), ChainChecks.keysFor(List.of(one, same), "pi"));
+        assertEquals(List.of(pi, relabelled), ChainChecks.keysFor(List.of(one, other, same), "pi"));
+        assertEquals(List.of(), ChainChecks.keysFor(List.of(one), "session"));
+        // one unusable and one good key across two keyrings: the stamp verifies under the good one
+        assertEquals(OK_PI, keyedBy(ring(Map.of("session", SESSION.verifyKey(), "pi", relabelled)),
+                ring(Map.of("pi", pi))));
+        // a service whose only key cannot be used is known, and its signature fails
+        assertEquals(new VerifyResult(ReasonCode.BAD_SIGNATURE, "", "", null),
+                keyedBy(ring(Map.of("session", SESSION.verifyKey(), "pi", relabelled))));
+    }
+
+    // Check 8b: the proof received is the one its stamp signed for.
+
+    /** The proof for another route of the same tree shape: valid in itself, and not the one the stamp signed for. */
+    private static final String OTHER_PROOF = MerkleTree.build(
+            List.of(new MerkleLeaf(new byte[16], "session/pi/elsewhere")), 1, "vtest")
+            .proofFor("session/pi/elsewhere").toJson();
+    private static final VerifyResult MISMATCH = new VerifyResult(ReasonCode.PROOF_MISMATCH, "", "", null);
+
+    /** A request as its signer sent it with PROOF, received with {@code received} in its place. */
+    private static VerifyInput carried(String received, Peer peer) {
+        return new VerifyInput(chain(new Case(), PROOF), "b", null, received, "target", true, "r|target|req", peer);
+    }
+
+    @Test
+    void aProofDroppedSwappedOrAlteredOnTheWayIsProofMismatchAndNamesNoOne() {
+        assertEquals(MISMATCH, with(EXAMPLE).verify(carried(null, null)), "dropped");
+        assertEquals(MISMATCH, with(EXAMPLE).verify(carried(OTHER_PROOF, null)), "swapped for another route's");
+        MerkleProof p = MerkleProof.parse(PROOF);
+        List<String> siblings = new ArrayList<>(p.siblings());
+        siblings.set(0, Base64Url.encode(new byte[32]));
+        assertEquals(MISMATCH, with(EXAMPLE).verify(carried(
+                new MerkleProof(p.leafSalt(), siblings, p.dirs(), p.rootId()).toJson(), null)), "one sibling altered");
+        assertEquals(MISMATCH, with(EXAMPLE).verify(carried("{", null)), "a proof that does not read is none");
+        assertEquals(MISMATCH, with(EXAMPLE).verify(carried(" " + PROOF, null)), "nor do bytes that are not JCS");
+        assertEquals(ReasonCode.OK, with(EXAMPLE).verify(carried(PROOF, null)).reason(), "the control");
+    }
+
+    @Test
+    void aStampThatCommitsToAnotherTextThanTheProofReceivedIsProofMismatch() {
+        // no proof sent, though the stamp holds a commitment; a proof sent, though the stamp holds none
+        assertEquals(MISMATCH, with(EXAMPLE).verify(signed(new Case().commit(commitTo(PROOF)), null, null, "target",
+                "b", null)));
+        assertEquals(MISMATCH, with(EXAMPLE).verify(signed(new Case().commit(""), null, PROOF, "target", "b", null)));
+        // the proof's own text or token is not its commitment, and the comparison is of text, never decoded
+        assertEquals(MISMATCH, with(EXAMPLE).verify(signed(new Case().commit(MerkleProof.parse(PROOF).encode()),
+                null, PROOF, "target", "b", null)));
+        assertEquals(MISMATCH, with(EXAMPLE).verify(signed(new Case().commit(commitTo(PROOF) + "="), null, PROOF,
+                "target", "b", null)));
+    }
+
+    /** With a peer the transport says who sent the request as it arrived, proof included: the result names it. */
+    @Test
+    void aProofMismatchNamesThePeerWhoeverItIs() {
+        assertEquals(new VerifyResult(ReasonCode.PROOF_MISMATCH, "pi", "10.0.0.7", null),
+                with(EXAMPLE).verify(carried(null, SIGNER)));
+        // check 8b before check 10: another peer's sending is a mismatch too, not PEER_MISMATCH
+        assertEquals(new VerifyResult(ReasonCode.PROOF_MISMATCH, "search", "10.0.0.9", null),
+                with(EXAMPLE).verify(carried(null, SOMEONE)));
+        assertEquals(ReasonCode.PEER_MISMATCH, with(EXAMPLE).verify(carried(PROOF, SOMEONE)).reason(),
+                "the control: with its proof, the wrong peer alone is found");
+    }
+
+    /**
+     * Check 8b before check 11: a request whose proof was dropped or swapped on the way spends no nonce key, so the
+     * genuine request arriving after it is not REPLAY. Under version 4 the first spent the key at check 11 and was
+     * refused at check 12.
+     */
+    @Test
+    void aRequestWithADroppedProofSpendsNoKeySoTheGenuineOneAfterItIsServed() {
+        for (String carried : Arrays.asList(null, OTHER_PROOF)) {
+            int[] asked = {0};
+            NonceCache counting = new NonceCache() {
+                private final InMemoryNonceCache inner = new InMemoryNonceCache(RUN + CALL);
+
+                @Override
+                public boolean seenBefore(String key, long now) {
+                    asked[0]++;
+                    return inner.seenBefore(key, now);
+                }
+
+                @Override
+                public long ttlMs() {
+                    return inner.ttlMs();
+                }
+            };
+            Verifier v = boundary(counting, CALL, RUN, EXAMPLE);
+            assertEquals(ReasonCode.PROOF_MISMATCH, v.verify(carried(carried, null)).reason());
+            assertEquals(0, asked[0], "the cache was not asked");
+            assertEquals(ReasonCode.OK, v.verify(carried(PROOF, null)).reason());
+            assertEquals(ReasonCode.REPLAY, v.verify(carried(PROOF, null)).reason());
+        }
+    }
+
+    /** Check 8 before 8b, and 8b before 9a: each input fails both, and the earlier check's code is the result. */
+    @Test
+    void theProofCommitmentIsCheckedAfterTheBindingAndBeforeTheBlocks() {
+        VerifyInput bindingToo = new VerifyInput(chain(new Case(), PROOF), "other", null, null, "target", true,
+                "r|target|req", null);
+        assertEquals(ReasonCode.BINDING_MISMATCH, with(EXAMPLE).verify(bindingToo).reason());
+        Case blocked = new Case().blocks(Block.EMPTY, NOTED);
+        VerifyInput blocksToo = new VerifyInput(chain(blocked, PROOF), "b", null, null, "target", true,
+                "r|target|req", null);
+        assertEquals(ReasonCode.PROOF_MISMATCH, with(EXAMPLE).verify(blocksToo).reason());
+        // each alone gives its own code
+        assertEquals(ReasonCode.EXTENSION_MISMATCH, with(EXAMPLE).verify(signed(blocked, null)).reason());
+    }
+
+    /** A proof reads on step 1 alone: wrong lengths read, are committed to, and prove nothing. */
+    @Test
+    void aProofThatReadsAndProvesNothingIsPathNotAllowedNotProofMismatch() {
+        MerkleProof p = MerkleProof.parse(PROOF);
+        String shortSalt = new MerkleProof(Base64Url.encode(new byte[15]), p.siblings(), p.dirs(), p.rootId())
+                .toJson();
+        String shortSibling = new MerkleProof(p.leafSalt(), List.of(Base64Url.encode(new byte[31])), p.dirs(),
+                p.rootId()).toJson();
+        String notBase64 = new MerkleProof("not base64url!", p.siblings(), p.dirs(), p.rootId()).toJson();
+        for (String proof : List.of(shortSalt, shortSibling, notBase64)) {
+            assertEquals(new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, "pi", "i", null),
+                    with(EXAMPLE).verify(signed(new Case(), null, proof, "target", "b", null)));
+        }
+    }
+
+    /** Only the stamp whose rcv ends the route is compared: an earlier stamp committed to a shorter route's proof. */
+    @Test
+    void anEarlierStampsProofIsNotCompared() {
+        Stamp a = Stamp.sign("session", "i", "r", NOW - 100, "s", "pi", "b", "", "anything at all", "", SESSION);
+        Stamp b = Stamp.sign("pi", "i", "r", NOW - 50, "s", "target", "b", "", commitTo(PROOF),
+                Stamp.prevOf(a.sig()), PI);
+        assertEquals(ReasonCode.OK, with(EXAMPLE).verify(new VerifyInput(Chains.toJson(List.of(a, b)), "b", null,
+                PROOF, "target", true, "k", null)).reason());
+    }
+
+    // Check 8b on a response: the route leaves the receiver off, so the stamp before the last commits.
+
+    /**
+     * A response chain over session/pi/target: session, pi, then target's answer to pi, each stamp's proof as given.
+     */
+    private static VerifyResult response(String originProof, String callerProof, String responseProof,
+            String received, Peer peer) {
+        SigningKey target = SigningKey.generate();
+        Stamp a = Stamp.sign("session", "i", "r", NOW - 100, "s", "pi", "b", "", originProof, "", SESSION);
+        Stamp b = Stamp.sign("pi", "i", "r", NOW - 50, "s", "target", "b", "", callerProof, Stamp.prevOf(a.sig()), PI);
+        Stamp c = Stamp.sign("target", "i", "r", NOW - 10, "s", "pi", "resp", "", responseProof,
+                Stamp.prevOf(b.sig()), target);
+        Keyring ring = Keyring.of(Map.of("session", SESSION.verifyKey(), "pi", PI.verifyKey(), "target",
+                target.verifyKey()));
+        Verifier v = new Verifier(new VerifierConfig(List.of(new PinnedKeyring(ring, NOT_AFTER)),
+                List.of(root(TREE, NOT_AFTER)), NOT_AFTER, Set.of("session"), "s", new InMemoryNonceCache(RUN + CALL),
+                () -> NOW, CALL, RUN, ExtensionSettings.NONE));
+        return v.verify(new VerifyInput(Chains.toJson(List.of(a, b, c)), "resp", null, received, "pi", false, "k",
+                peer));
+    }
+
+    @Test
+    void onAResponseTheStampBeforeTheLastCommitsAndTheResponseStampsProofIsNotCompared() {
+        String commit = commitTo(PROOF);
+        assertEquals(ReasonCode.OK, response("", commit, "", PROOF, null).reason());
+        assertEquals(ReasonCode.OK, response("", commit, commit, PROOF, null).reason(),
+                "the response stamp's own proof is not compared");
+        assertEquals(ReasonCode.OK, response("x", commit, "y", PROOF, null).reason());
+        // only the first committing, or only the last, is no commitment by the stamp that hands to the last signer
+        assertEquals(MISMATCH, response(commit, "", "", PROOF, null));
+        assertEquals(MISMATCH, response("", "", commit, PROOF, null));
+        assertEquals(MISMATCH, response("", commit, "", null, null), "the proof dropped");
+        assertEquals(MISMATCH, response("", commit, "", OTHER_PROOF, null), "the proof swapped");
+    }
+
+    /** A response's last signer signed for no proof, so its unproven route names no one without a peer. */
+    @Test
+    void aResponsesUnprovenRouteNamesNoOneWithoutAPeer() {
+        assertEquals(new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, "", "", null),
+                response("", commitTo(OTHER_PROOF), "", OTHER_PROOF, null));
+        assertEquals(new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, "", "", null), response("", "", "", null, null));
+        Peer answering = new Peer("target", "10.0.0.8");
+        assertEquals(new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, "target", "10.0.0.8", null),
+                response("", "", "", null, answering));
+        assertEquals(new VerifyResult(ReasonCode.PROOF_MISMATCH, "target", "10.0.0.8", null),
+                response("", "", "", PROOF, answering));
+    }
+
+    /** A response chain of one stamp has no stamp whose rcv ends the route, so none signed for the proof. */
+    @Test
+    void aResponseChainOfOneStampFailsTheProofCheck() {
+        Stamp only = Stamp.sign("session", "i", "r", NOW - 50, "s", "pi", "resp", "", "", "", SESSION);
+        Verifier v = with(EXAMPLE);
+        for (String received : Arrays.asList(null, PROOF)) {
+            assertEquals(MISMATCH, v.verify(new VerifyInput(Chains.toJson(List.of(only)), "resp", null, received, "pi",
+                    false, "k", null)));
+        }
+        Stamp committing = Stamp.sign("session", "i", "r", NOW - 50, "s", "pi", "resp", "", commitTo(PROOF), "",
+                SESSION);
+        assertEquals(MISMATCH, v.verify(new VerifyInput(Chains.toJson(List.of(committing)), "resp", null, PROOF, "pi",
+                false, "k", null)));
     }
 
     /**
@@ -637,7 +874,7 @@ class VerifierTest {
     @Test
     void aKeyStaysSpentForTheOriginsLife() {
         long[] clock = {NOW};
-        Keyring ring = Keyring.of(Map.of("session", SESSION.getPublic(), "pi", PI.getPublic()));
+        Keyring ring = Keyring.of(Map.of("session", SESSION.verifyKey(), "pi", PI.verifyKey()));
         Verifier v = new Verifier(new VerifierConfig(List.of(new PinnedKeyring(ring, NOT_AFTER)),
                 List.of(root(TREE, NOT_AFTER)), NOT_AFTER, Set.of("session"), "s",
                 new InMemoryNonceCache(VerifierConfig.nonceTtlFor(CALL, RUN)), () -> clock[0], CALL, RUN,
@@ -653,13 +890,13 @@ class VerifierTest {
 
     /** A verifier pinned to a keyring valid until {@code ringNotAfter} and a root until {@code rootNotAfter}. */
     private static Verifier pinnedAt(long[] clock, long ringNotAfter, long rootNotAfter) {
-        KeyPair policy = Crypto.generateEd25519KeyPair();
-        String pin = Base64Url.encode(Crypto.encodePublicKey(policy.getPublic()));
+        SigningKey policy = SigningKey.generate();
+        String pin = policy.verifyKey().text();
         Map<String, String> services = Map.of(
-                "session", Base64Url.encode(Crypto.encodePublicKey(SESSION.getPublic())),
-                "pi", Base64Url.encode(Crypto.encodePublicKey(PI.getPublic())));
-        KeyringFile ring = KeyringFile.sign(services, pin, ringNotAfter, policy.getPrivate());
-        SignedRoot root = SignedRoot.sign(TREE.root(), "vtest", rootNotAfter, policy.getPrivate());
+                "session", SESSION.verifyKey().text(),
+                "pi", PI.verifyKey().text());
+        KeyringFile ring = KeyringFile.sign(services, pin, ringNotAfter, policy);
+        SignedRoot root = SignedRoot.sign(TREE.root(), "vtest", rootNotAfter, policy);
         return new Verifier(VerifierConfig.pinned(List.of(ring), List.of(root), pin, clock[0], Set.of("session"), "s",
                 new InMemoryNonceCache(RUN + CALL), () -> clock[0], CALL, RUN, ExtensionSettings.NONE));
     }
@@ -722,14 +959,14 @@ class VerifierTest {
     @Test
     void aWindowOutOfRangeIsPolicyExpired() {
         for (long window : new long[] {JsonIntegers.MAX_SAFE + 1, Long.MAX_VALUE, -1, Long.MIN_VALUE}) {
-            Keyring ring = Keyring.of(Map.of("session", SESSION.getPublic(), "pi", PI.getPublic()));
+            Keyring ring = Keyring.of(Map.of("session", SESSION.verifyKey(), "pi", PI.verifyKey()));
             Verifier v = new Verifier(new VerifierConfig(List.of(new PinnedKeyring(ring, NOT_AFTER)),
                     List.of(root(TREE, NOT_AFTER)), window, Set.of("session"), "s", new InMemoryNonceCache(RUN + CALL),
                     () -> NOW, CALL, RUN, ExtensionSettings.NONE));
             assertEquals(new VerifyResult(ReasonCode.POLICY_EXPIRED, "", "", null), v.verify(boundaryInput("k1", null)),
                     String.valueOf(window));
         }
-        Keyring ring = Keyring.of(Map.of("session", SESSION.getPublic(), "pi", PI.getPublic()));
+        Keyring ring = Keyring.of(Map.of("session", SESSION.verifyKey(), "pi", PI.verifyKey()));
         Verifier largest = new Verifier(new VerifierConfig(List.of(new PinnedKeyring(ring, NOT_AFTER)),
                 List.of(root(TREE, NOT_AFTER)), JsonIntegers.MAX_SAFE, Set.of("session"), "s",
                 new InMemoryNonceCache(RUN + CALL), () -> NOW, CALL, RUN, ExtensionSettings.NONE));
@@ -738,7 +975,7 @@ class VerifierTest {
 
     // Several pinned keyrings and roots, as while a rollover is under way: only those current at now are used.
 
-    private static final KeyPair OLD_PI = Crypto.generateEd25519KeyPair();
+    private static final SigningKey OLD_PI = SigningKey.generate();
     /** The same route under a second policy, the first tree renewed under its rootId, and a tree pinned nowhere. */
     private static final MerkleTree SECOND = tree("v2", 1);
     private static final MerkleTree RENEWED = tree("vtest", 2);
@@ -747,7 +984,8 @@ class VerifierTest {
     private static final HandOver NOTHING = new HandOver(true, List.of(), List.of(), ExtensionSettings.NONE);
     private static final VerifyResult OK_PI = new VerifyResult(ReasonCode.OK, "pi", "i", NOTHING);
     /** With no peer an unproven route names no one: no stamp covers the proof. */
-    private static final VerifyResult DENIED = new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, "", "", null);
+    /** A call's unproven route, with no peer: it names the last signer, whose stamp committed to the proof. */
+    private static final VerifyResult DENIED = new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, "pi", "i", null);
     private static final VerifyResult UNSIGNED = new VerifyResult(ReasonCode.BAD_SIGNATURE, "", "", null);
 
     /** A one-leaf tree for the boundary route, its salt filled with {@code salt} so each tree has its own root. */
@@ -757,11 +995,11 @@ class VerifierTest {
         return MerkleTree.build(List.of(new MerkleLeaf(bytes, "session/pi/target")), 1, rootId);
     }
 
-    private static PinnedKeyring ring(Map<String, PublicKey> keys, long notAfter) {
+    private static PinnedKeyring ring(Map<String, VerifyKey> keys, long notAfter) {
         return new PinnedKeyring(Keyring.of(keys), notAfter);
     }
 
-    private static PinnedKeyring ring(Map<String, PublicKey> keys) {
+    private static PinnedKeyring ring(Map<String, VerifyKey> keys) {
         return ring(keys, NOT_AFTER);
     }
 
@@ -787,7 +1025,7 @@ class VerifierTest {
     private static VerifyResult under(List<PinnedKeyring> keyrings, List<PinnedRoot> roots, String proof) {
         Verifier v = new Verifier(new VerifierConfig(keyrings, roots, NOT_AFTER, Set.of("session"), "s",
                 new InMemoryNonceCache(RUN + CALL), () -> NOW, CALL, RUN, ExtensionSettings.NONE));
-        return v.verify(new VerifyInput(chain(new Case()), "b", null, proof, "target", true, "k", null));
+        return v.verify(new VerifyInput(chain(new Case(), proof), "b", null, proof, "target", true, "k", null));
     }
 
     private static VerifyResult keyedBy(PinnedKeyring... keyrings) {
@@ -795,40 +1033,40 @@ class VerifierTest {
     }
 
     private static VerifyResult provenBy(String proof, PinnedRoot... roots) {
-        return under(List.of(ring(Map.of("session", SESSION.getPublic(), "pi", PI.getPublic()))), List.of(roots),
+        return under(List.of(ring(Map.of("session", SESSION.verifyKey(), "pi", PI.verifyKey()))), List.of(roots),
                 proof);
     }
 
     @Test
     void aStampVerifiesUnderAKeyOnlyInTheSecondKeyring() {
         // The first keyring has pi's old key, or none: each key the current keyrings give pi is tried.
-        assertEquals(OK_PI, keyedBy(ring(Map.of("session", SESSION.getPublic(), "pi", OLD_PI.getPublic())),
-                ring(Map.of("pi", PI.getPublic()))));
-        assertEquals(OK_PI, keyedBy(ring(Map.of("session", SESSION.getPublic())),
-                ring(Map.of("session", SESSION.getPublic(), "pi", PI.getPublic()))));
+        assertEquals(OK_PI, keyedBy(ring(Map.of("session", SESSION.verifyKey(), "pi", OLD_PI.verifyKey())),
+                ring(Map.of("pi", PI.verifyKey()))));
+        assertEquals(OK_PI, keyedBy(ring(Map.of("session", SESSION.verifyKey())),
+                ring(Map.of("session", SESSION.verifyKey(), "pi", PI.verifyKey()))));
     }
 
     @Test
     void aChainMayTakeItsKeysFromTwoKeyrings() {
-        assertEquals(OK_PI, keyedBy(ring(Map.of("session", SESSION.getPublic())), ring(Map.of("pi", PI.getPublic()))));
-        assertEquals(OK_PI, keyedBy(ring(Map.of("pi", PI.getPublic())), ring(Map.of("session", SESSION.getPublic()))));
+        assertEquals(OK_PI, keyedBy(ring(Map.of("session", SESSION.verifyKey())), ring(Map.of("pi", PI.verifyKey()))));
+        assertEquals(OK_PI, keyedBy(ring(Map.of("pi", PI.verifyKey())), ring(Map.of("session", SESSION.verifyKey()))));
     }
 
     @Test
     void aKeyOnlyInAnExpiredKeyringIsBadSignature() {
-        assertEquals(UNSIGNED, keyedBy(ring(Map.of("session", SESSION.getPublic(), "pi", OLD_PI.getPublic())),
-                ring(Map.of("pi", PI.getPublic()), NOW - 1)));
-        assertEquals(UNSIGNED, keyedBy(ring(Map.of("session", SESSION.getPublic())),
-                ring(Map.of("pi", PI.getPublic()), NOW - 1)));
+        assertEquals(UNSIGNED, keyedBy(ring(Map.of("session", SESSION.verifyKey(), "pi", OLD_PI.verifyKey())),
+                ring(Map.of("pi", PI.verifyKey()), NOW - 1)));
+        assertEquals(UNSIGNED, keyedBy(ring(Map.of("session", SESSION.verifyKey())),
+                ring(Map.of("pi", PI.verifyKey()), NOW - 1)));
     }
 
     /** A key is looked up by the stamp's own service name: pi's key filed under another name signs nothing. */
     @Test
     void aKeyUnderAnotherNameIsBadSignature() {
-        assertEquals(OK_PI, keyedBy(ring(Map.of("session", SESSION.getPublic(), "pi", PI.getPublic()))));
-        assertEquals(UNSIGNED, keyedBy(ring(Map.of("session", SESSION.getPublic(), "other", PI.getPublic()))));
-        assertEquals(UNSIGNED, keyedBy(ring(Map.of("session", SESSION.getPublic(), "pi", OLD_PI.getPublic())),
-                ring(Map.of("Pi", PI.getPublic(), "pi-1", PI.getPublic(), "session", PI.getPublic()))));
+        assertEquals(OK_PI, keyedBy(ring(Map.of("session", SESSION.verifyKey(), "pi", PI.verifyKey()))));
+        assertEquals(UNSIGNED, keyedBy(ring(Map.of("session", SESSION.verifyKey(), "other", PI.verifyKey()))));
+        assertEquals(UNSIGNED, keyedBy(ring(Map.of("session", SESSION.verifyKey(), "pi", OLD_PI.verifyKey())),
+                ring(Map.of("Pi", PI.verifyKey(), "pi-1", PI.verifyKey(), "session", PI.verifyKey()))));
     }
 
     @Test
@@ -869,9 +1107,9 @@ class VerifierTest {
 
     @Test
     void aMemberAtNowIsCurrentAndOneMsPastIsNot() {
-        PinnedKeyring session = ring(Map.of("session", SESSION.getPublic()));
-        assertEquals(OK_PI, keyedBy(session, ring(Map.of("pi", PI.getPublic()), NOW)));
-        assertEquals(UNSIGNED, keyedBy(session, ring(Map.of("pi", PI.getPublic()), NOW - 1)));
+        PinnedKeyring session = ring(Map.of("session", SESSION.verifyKey()));
+        assertEquals(OK_PI, keyedBy(session, ring(Map.of("pi", PI.verifyKey()), NOW)));
+        assertEquals(UNSIGNED, keyedBy(session, ring(Map.of("pi", PI.verifyKey()), NOW - 1)));
         assertEquals(OK_PI, provenBy(PROOF, root(TREE, NOW)));
         assertEquals(DENIED, provenBy(PROOF, root(TREE, NOW - 1)));
     }
@@ -882,20 +1120,20 @@ class VerifierTest {
      */
     @Test
     void aMemberWindowOutOfRangeIsNeverCurrent() {
-        PinnedKeyring session = ring(Map.of("session", SESSION.getPublic()));
-        assertEquals(OK_PI, keyedBy(session, ring(Map.of("pi", PI.getPublic()), JsonIntegers.MAX_SAFE)));
-        assertEquals(OK_PI, keyedBy(session, ring(Map.of("pi", PI.getPublic()), Long.MAX_VALUE)));
+        PinnedKeyring session = ring(Map.of("session", SESSION.verifyKey()));
+        assertEquals(OK_PI, keyedBy(session, ring(Map.of("pi", PI.verifyKey()), JsonIntegers.MAX_SAFE)));
+        assertEquals(OK_PI, keyedBy(session, ring(Map.of("pi", PI.verifyKey()), Long.MAX_VALUE)));
         assertEquals(OK_PI, provenBy(PROOF, root(TREE, Long.MAX_VALUE)));
         for (long window : new long[] {JsonIntegers.MAX_SAFE + 1, Long.MAX_VALUE - 1, -1, Long.MIN_VALUE}) {
             String at = String.valueOf(window);
-            assertEquals(UNSIGNED, keyedBy(session, ring(Map.of("pi", PI.getPublic()), window)), at);
+            assertEquals(UNSIGNED, keyedBy(session, ring(Map.of("pi", PI.verifyKey()), window)), at);
             assertEquals(DENIED, provenBy(PROOF, root(TREE, window)), at);
         }
     }
 
-    private static final KeyPair GW = Crypto.generateEd25519KeyPair();
-    private static final KeyPair ORD = Crypto.generateEd25519KeyPair();
-    private static final KeyPair POL = Crypto.generateEd25519KeyPair();
+    private static final SigningKey GW = SigningKey.generate();
+    private static final SigningKey ORD = SigningKey.generate();
+    private static final SigningKey POL = SigningKey.generate();
     private static final long OP_NOW = 1_000_000L;
     private static final String OP_ROUTE = "gateway/orders#createOrder/payment#charge";
 
@@ -903,11 +1141,11 @@ class VerifierTest {
             PolicyBuilder.build(
                     List.of(List.of("gateway", "orders#createOrder", "payment#charge"),
                             List.of("gateway", "orders#getOrder", "payment#charge")),
-                    4, NOT_AFTER, POL.getPrivate());
+                    4, NOT_AFTER, POL);
 
     private static Verifier opVerifier() {
         return new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", GW.getPublic(), "orders", ORD.getPublic())),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", GW.verifyKey(), "orders", ORD.verifyKey())),
                         NOT_AFTER)),
                 List.of(new PinnedRoot(OP_POLICY.signedRoot().rootBytes(), OP_POLICY.signedRoot().rootId(),
                         NOT_AFTER)),
@@ -923,9 +1161,9 @@ class VerifierTest {
 
     /** A gateway to orders chain: the gateway's rcv is {@code gatewayRcv}, orders' is {@code payment#charge}. */
     private static String opChain(String gatewayRcv) {
-        Stamp g = Stamp.sign("gateway", "g-1", "rid-1", OP_NOW, "", gatewayRcv, "b", "", "", GW.getPrivate());
-        Stamp o = Stamp.sign("orders", "o-1", "rid-1", OP_NOW, "", "payment#charge", "b2", "", g.sig(),
-                ORD.getPrivate());
+        Stamp g = Stamp.sign("gateway", "g-1", "rid-1", OP_NOW, "", gatewayRcv, "b", "", "", "", GW);
+        Stamp o = Stamp.sign("orders", "o-1", "rid-1", OP_NOW, "", "payment#charge", "b2", "",
+                commitTo(opProof(OP_ROUTE)), Stamp.prevOf(g.sig()), ORD);
         return Chains.toJson(List.of(g, o));
     }
 

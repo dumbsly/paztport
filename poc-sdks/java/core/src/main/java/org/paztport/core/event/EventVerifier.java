@@ -3,12 +3,12 @@
 
 package org.paztport.core.event;
 
-import java.security.PublicKey;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.LongSupplier;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.internal.ChainChecks;
 import org.paztport.core.internal.JsonFields;
 import org.paztport.core.internal.JsonReader;
@@ -97,7 +97,8 @@ public final class EventVerifier {
         if (!allowedSigners.contains(envelope.signer())) {
             return refuse(Refusal.SIGNER_NOT_ALLOWED, null);
         }
-        List<PublicKey> keys = ChainChecks.keysFor(keyrings, envelope.signer());
+        // A signer whose only keys cannot be used is known: its signature fails, it is not an unknown signer.
+        List<VerifyKey> keys = ChainChecks.keysFor(keyrings, envelope.signer());
         if (keys.isEmpty()) {
             return refuse(Refusal.UNKNOWN_SIGNER, envelope.signer());
         }

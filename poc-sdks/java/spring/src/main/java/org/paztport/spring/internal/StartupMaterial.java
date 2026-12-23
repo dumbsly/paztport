@@ -5,6 +5,7 @@ package org.paztport.spring.internal;
 
 import java.nio.file.Path;
 import java.util.List;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.OperationTable;
 import org.paztport.core.policy.OwnMaterial;
@@ -46,6 +47,7 @@ public final class StartupMaterial {
 
     private static final String FIX = "re-sign with the policy tool (PAZTPORT_RENEW=true renews it without rebuilding)";
 
+    private static final String POLICY_KEY = "paztport.policy-key-path";
     private static final String KEYRING = "paztport.keyring-path";
     private static final String ROOT = "paztport.root-path";
     private static final String OVERLAP_KEYRINGS = "paztport.overlap.keyring-paths";
@@ -123,10 +125,16 @@ public final class StartupMaterial {
     /**
      * Refuses unless {@code keyring} and {@code root} both verify under {@code policyPin} and are current at
      * {@code nowMs}, throwing {@link IllegalStateException} that names the property and the fix; then warns once for
-     * each that has {@link #WARN_WITHIN_MS} or less left. Never prints key material.
+     * each that has {@link #WARN_WITHIN_MS} or less left. A pin that cannot be used, one in a signature suite this
+     * SDK does not implement or whose bytes are not a key of its suite, is refused first, naming its own property:
+     * nothing verifies under it, and re-signing would not help. Never prints key material.
      */
     public static void require(KeyringFile keyring, Path keyringFile, SignedRoot root, Path rootFile, String policyPin,
             long nowMs) {
+        if (!VerifyKey.isKeyText(policyPin) || !VerifyKey.parse(policyPin).usable()) {
+            throw new IllegalStateException(POLICY_KEY + " holds a key that cannot be used: it is in a signature suite"
+                    + " this SDK does not implement, or its bytes are not a key of its suite");
+        }
         List<Problem> problems = OwnMaterial.check(keyring, root, policyPin, nowMs);
         List<Subject> soon = OwnMaterial.expiringSoon(keyring, root, nowMs);
         // A file's warning is logged as its own window is checked, which comes after both signatures and before the

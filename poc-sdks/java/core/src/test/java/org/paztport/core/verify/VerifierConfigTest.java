@@ -5,18 +5,17 @@ package org.paztport.core.verify;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.Keyring;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.SignedRoot;
@@ -28,18 +27,18 @@ import org.paztport.core.policy.SignedRoot;
 class VerifierConfigTest {
 
     private static final long NOW = 1_800_000_000_000L;
-    private static final KeyPair POLICY = Crypto.generateEd25519KeyPair();
-    private static final String PIN = Base64Url.encode(Crypto.encodePublicKey(POLICY.getPublic()));
+    private static final SigningKey POLICY = SigningKey.generate();
+    private static final String PIN = POLICY.verifyKey().text();
     private static final Map<String, String> SERVICES = Map.of("session",
-            Base64Url.encode(Crypto.encodePublicKey(Crypto.generateEd25519KeyPair().getPublic())));
+            SigningKey.generate().verifyKey().text());
     private static final byte[] ROOT = new byte[32];
 
     private static KeyringFile ring(long notAfter) {
-        return KeyringFile.sign(SERVICES, PIN, notAfter, POLICY.getPrivate());
+        return KeyringFile.sign(SERVICES, PIN, notAfter, POLICY);
     }
 
     private static SignedRoot root(long notAfter) {
-        return SignedRoot.sign(ROOT, "v1", notAfter, POLICY.getPrivate());
+        return SignedRoot.sign(ROOT, "v1", notAfter, POLICY);
     }
 
     private static VerifierConfig pinned(List<KeyringFile> keyrings, List<SignedRoot> roots, long now) {
@@ -100,16 +99,38 @@ class VerifierConfigTest {
         assertEquals(NOW, pinned(ring(NOW + 1000), root(NOW), NOW).policyNotAfter());
     }
 
+    /**
+     * wire.md, Suites: a process must not accept anything under a pin it cannot use. A pin in another suite, though
+     * it holds the policy key's own bytes, or one that is no key text, pins nothing: every member is refused.
+     */
+    @Test
+    void nothingIsPinnedUnderAPinThatCannotBeUsed() {
+        String relabelled = "mldsa44" + PIN.substring("ed25519".length());
+        // each signed by the policy key, the keyring naming the relabelled pin so that only the pin is at fault
+        KeyringFile ring = KeyringFile.sign(SERVICES, relabelled, NOW + 1000, POLICY);
+        SignedRoot root = root(NOW + 1000);
+        for (String pin : new String[] {relabelled, "ed25519.AAAA", PIN.substring("ed25519.".length()), ""}) {
+            KeyringFile named = new KeyringFile(ring.services(), pin, ring.sig(), ring.notAfter());
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                    () -> VerifierConfig.pinned(List.of(named), List.of(root), pin, NOW, Set.of("session"), "s",
+                            new InMemoryNonceCache(), () -> NOW, 5000, 5000, ExtensionSettings.NONE), pin);
+            assertTrue(e.getMessage().contains("does not verify under the pinned policy key"), e.getMessage());
+            assertFalse(e.getMessage().contains("MCow"));
+        }
+        // the control: the same root and a keyring naming the genuine pin are pinned under it
+        assertEquals(1, pinned(ring(NOW + 1000), root, NOW).roots().size());
+    }
+
     @Test
     void aBadSignatureIsStillReportedAsOne() {
-        KeyringFile forged = KeyringFile.sign(SERVICES, PIN, NOW - 1, Crypto.generateEd25519KeyPair().getPrivate());
+        KeyringFile forged = KeyringFile.sign(SERVICES, PIN, NOW - 1, SigningKey.generate());
         refused(forged, root(NOW + 1000), "keyring", "does not verify");
     }
 
     @Test
     void pinnedRefusesAnyMemberThatDoesNotVerifyOrIsNotCurrent() {
-        KeyringFile forged = KeyringFile.sign(SERVICES, PIN, NOW + 1000, Crypto.generateEd25519KeyPair().getPrivate());
-        SignedRoot forgedRoot = SignedRoot.sign(ROOT, "v1", NOW + 1000, Crypto.generateEd25519KeyPair().getPrivate());
+        KeyringFile forged = KeyringFile.sign(SERVICES, PIN, NOW + 1000, SigningKey.generate());
+        SignedRoot forgedRoot = SignedRoot.sign(ROOT, "v1", NOW + 1000, SigningKey.generate());
         List<SignedRoot> good = List.of(root(NOW + 1000));
         refused(List.of(ring(NOW + 1000), forged), good, "keyrings[1]", "does not verify");
         refused(List.of(ring(NOW + 1000), ring(NOW - 1)), good, "keyrings[1]", "expired", Long.toString(NOW - 1));

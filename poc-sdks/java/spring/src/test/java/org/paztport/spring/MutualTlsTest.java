@@ -18,7 +18,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -29,8 +28,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.PolicyBuilder;
 import org.paztport.core.stamp.Block;
@@ -90,22 +88,22 @@ class MutualTlsTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final byte[] TO_PAYMENT = "{\"amount\":100}".getBytes(StandardCharsets.UTF_8);
-    private static final KeyPair GATEWAY = Crypto.generateEd25519KeyPair();
-    private static final KeyPair ORDERS = Crypto.generateEd25519KeyPair();
-    private static final KeyPair POLICY = Crypto.generateEd25519KeyPair();
+    private static final SigningKey GATEWAY = SigningKey.generate();
+    private static final SigningKey ORDERS = SigningKey.generate();
+    private static final SigningKey POLICY = SigningKey.generate();
     private static final PolicyBuilder.Result BUILT =
-            PolicyBuilder.build(List.of(List.of("gateway", "orders", "payment")), 4, NOT_AFTER, POLICY.getPrivate());
+            PolicyBuilder.build(List.of(List.of("gateway", "orders", "payment")), 4, NOT_AFTER, POLICY);
     private static Path trust;
 
     @DynamicPropertySource
     static void trustFiles(DynamicPropertyRegistry registry) throws IOException {
         trust = Files.createTempDirectory("paztport-mtls");
-        String policyPub = Base64Url.encode(Crypto.encodePublicKey(POLICY.getPublic()));
+        String policyPub = POLICY.verifyKey().text();
         Files.writeString(trust.resolve("policy.pub"), policyPub);
         JSON.writeValue(trust.resolve("keyring.json").toFile(), KeyringFile.sign(Map.of(
-                "gateway", Base64Url.encode(Crypto.encodePublicKey(GATEWAY.getPublic())),
-                "orders", Base64Url.encode(Crypto.encodePublicKey(ORDERS.getPublic()))), policyPub, NOT_AFTER,
-                POLICY.getPrivate()));
+                "gateway", GATEWAY.verifyKey().text(),
+                "orders", ORDERS.verifyKey().text()), policyPub, NOT_AFTER,
+                POLICY));
         JSON.writeValue(trust.resolve("root.json").toFile(), BUILT.signedRoot());
 
         registry.add("paztport.service-name", () -> "payment");
@@ -233,11 +231,11 @@ class MutualTlsTest {
     /** Sends a chain stamped gateway, then orders, for payment, over {@code client}. */
     private Answer sendOrdersChain(RestClient client) {
         String rid = UUID.randomUUID().toString();
-        Stamper.Stamped gw = new Stamper("gateway", "gw-1", GATEWAY.getPrivate(), true, () -> rid,
+        Stamper.Stamped gw = new Stamper("gateway", "gw-1", GATEWAY, true, () -> rid,
                 System::currentTimeMillis)
                 .next(null, "orders", RequestBinding.compute("POST", "/orders", "{}".getBytes()), Block.EMPTY,
                         BUILT.bundles().get("gateway"));
-        Stamper.Stamped ord = new Stamper("orders", "ord-1", ORDERS.getPrivate(), false, () -> "x",
+        Stamper.Stamped ord = new Stamper("orders", "ord-1", ORDERS, false, () -> "x",
                 System::currentTimeMillis)
                 .next(gw.chain(), "payment", RequestBinding.compute("POST", "/pay", TO_PAYMENT), Block.EMPTY,
                         BUILT.bundles().get("orders"));
@@ -304,7 +302,7 @@ class MutualTlsTest {
         for (RestClient client : List.of(client("gateway"), urlConnectionClient("gateway"))) {
             RestClient stamping = client.mutate()
                     .requestInterceptor(new OutboundInterceptor(new Stamper("gateway", "gw-1",
-                            GATEWAY.getPrivate(), true, () -> UUID.randomUUID().toString(), System::currentTimeMillis),
+                            GATEWAY, true, () -> UUID.randomUUID().toString(), System::currentTimeMillis),
                             BUILT.bundles().get("gateway"), null, "gateway", ExtensionSettings.NONE,
                             ObservationRegistry.NOOP))
                     .build();

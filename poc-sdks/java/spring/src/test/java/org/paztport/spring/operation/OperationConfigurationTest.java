@@ -229,7 +229,7 @@ class OperationConfigurationTest {
     /** Gateway's first hop of {@code method uri} with {@code body}, naming {@code rcv}. */
     private static String[] firstHop(OperationWorld world, PolicyBuilder.Result built, String rcv, String method,
             String uri, byte[] body, String rid) {
-        Stamper.Stamped sent = new Stamper("gateway", "gw-1", world.gateway.getPrivate(), true, () -> rid,
+        Stamper.Stamped sent = new Stamper("gateway", "gw-1", world.gateway, true, () -> rid,
                 System::currentTimeMillis).next(null, rcv, RequestBinding.compute(method, uri, body), Block.EMPTY,
                 built.bundles().get("gateway"));
         return new String[] {HttpWire.encodeChain(sent.chain()),

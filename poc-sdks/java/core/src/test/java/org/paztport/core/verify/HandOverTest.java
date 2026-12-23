@@ -21,7 +21,7 @@ import org.paztport.core.stamp.Stamp;
 class HandOverTest {
 
     private static Stamp stamp(String svc) {
-        return new Stamp(svc, "i", "r", 1L, "s", "rcv", "b", "", "", "sig");
+        return new Stamp(svc, "i", "r", 1L, "s", "rcv", "b", "", "", "", "sig");
     }
 
     private static HandOver handOver(boolean verified) {

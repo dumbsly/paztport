@@ -11,15 +11,15 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.security.PrivateKey;
 import java.util.Set;
-import org.paztport.core.encoding.Base64Url;
 
 /**
- * Reads, and writes, the key files keygen writes: a private key as base64url of the PKCS#8 encoding, the policy
- * pin as base64url of the SPKI, with the surrounding JSON whitespace (space, tab, line feed and carriage return)
- * ignored and nothing else. The Spring starter and the tools load their keys through here, so the Java SDK has one
- * reader of the format; an embedder that loads keys itself can do the same.
+ * Reads, and writes, the key files keygen writes: a private key and the policy pin, each as its key text (spec
+ * wire.md, Suites; for the suite {@code ed25519}, {@code ed25519.} then the base64url of the PKCS#8 or the SPKI
+ * encoding), with the surrounding JSON whitespace (space, tab, line feed and carriage return) ignored and nothing
+ * else. A file whose value is not key text is refused, and the refusal names the file: one written for an earlier
+ * wire version, whose key names no suite, is such a file. The Spring starter and the tools load their keys through
+ * here, so the Java SDK has one reader of the format; an embedder that loads keys itself can do the same.
  */
 public final class KeyFiles {
 
@@ -54,25 +54,53 @@ public final class KeyFiles {
         return c == ' ' || c == '\t' || c == '\n' || c == '\r';
     }
 
-    public static PrivateKey loadPrivateKey(Path file) {
-        return Crypto.decodePrivateKey(Base64Url.decode(text(file)));
+    /** What a refusal says of a value that is not key text; it follows the file's name and quotes nothing. */
+    private static final String NOT_KEY_TEXT = ": not a key text (<suite>.<base64url>): a key that names no signature"
+            + " suite was written for an earlier wire version, so make new keys";
+
+    /**
+     * The private key a key file holds, as its key text without the surrounding JSON whitespace.
+     *
+     * @throws IllegalArgumentException when the value is not key text, names a suite this SDK does not implement or
+     *     holds bytes that are not a private key of its suite; the message names the file and never quotes the value
+     * @throws UncheckedIOException when the file cannot be read
+     */
+    public static SigningKey loadPrivateKey(Path file) {
+        String text = text(file);
+        if (!VerifyKey.isKeyText(text)) {
+            throw new IllegalArgumentException(file + NOT_KEY_TEXT);
+        }
+        try {
+            return SigningKey.parse(text);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(file + ": " + e.getMessage());
+        }
     }
 
     /**
-     * The pinned policy key: the text of {@code policy.pub} without its surrounding JSON whitespace, a base64url
-     * SPKI string. It comes from its own file, never from the keyring it vouches for.
+     * The pinned policy key: the text of {@code policy.pub} without its surrounding JSON whitespace, a key text. It
+     * comes from its own file, never from the keyring it vouches for. A pin in a suite this SDK does not implement
+     * reads, and nothing verifies under it.
+     *
+     * @throws IllegalArgumentException when the value is not key text; the message names the file and never quotes
+     *     the value
+     * @throws UncheckedIOException when the file cannot be read
      */
     public static String loadPolicyPin(Path file) {
-        return text(file);
+        String text = text(file);
+        if (!VerifyKey.isKeyText(text)) {
+            throw new IllegalArgumentException(file + NOT_KEY_TEXT);
+        }
+        return text;
     }
 
     /**
-     * Writes {@code key} as keygen does: base64url of its PKCS#8 encoding, readable by {@link #loadPrivateKey}. It
+     * Writes {@code key} as keygen does: its key text, readable by {@link #loadPrivateKey}. It
      * overwrites as {@link #writeSecret} does, so it is for a fresh directory; {@link #createPrivateKey} never
      * replaces a file.
      */
-    public static void writePrivateKey(Path file, PrivateKey key) throws IOException {
-        writeSecret(file, Base64Url.encode(Crypto.encodePrivateKey(key)));
+    public static void writePrivateKey(Path file, SigningKey key) throws IOException {
+        writeSecret(file, key.text());
     }
 
     /**
@@ -105,8 +133,8 @@ public final class KeyFiles {
      * @throws FileAlreadyExistsException when {@code file} exists, even if it appeared an instant ago
      * @throws IOException when it cannot be created or written; a file this call created is then removed again
      */
-    public static void createPrivateKey(Path file, PrivateKey key) throws IOException {
-        create(file, Base64Url.encode(Crypto.encodePrivateKey(key)), true);
+    public static void createPrivateKey(Path file, SigningKey key) throws IOException {
+        create(file, key.text(), true);
     }
 
     /**

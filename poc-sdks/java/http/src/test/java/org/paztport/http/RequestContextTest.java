@@ -20,7 +20,6 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -30,7 +29,7 @@ import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.ContentLabel;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.influence.InfluenceClass;
@@ -59,8 +58,8 @@ class RequestContextTest {
     private static final InfluenceEntry WEB = new InfluenceEntry(InfluenceClass.THIRD_PARTY, "web:a", "h1", null, null);
     private static final InfluenceEntry MINE = new InfluenceEntry(InfluenceClass.PRIVATE, "db:a", "h2", null, "alice");
 
-    private final List<Stamp> chain = List.of(Stamp.sign("gateway", "gw-1", "rid-1", 1L, "", "orders", "b", "",
-            "", Crypto.generateEd25519KeyPair().getPrivate()));
+    private final List<Stamp> chain = List.of(Stamp.sign("gateway", "gw-1", "rid-1", 1L, "", "orders", "b", "", "",
+            "", SigningKey.generate()));
 
     @AfterEach
     void cleanup() {
@@ -126,11 +125,11 @@ class RequestContextTest {
     @Test
     void aChainSetWithItsBlocksIsForwardedWithThem() {
         Block held = Influence.block(List.of(WEB), List.of());
-        List<Stamp> inbound = List.of(Stamp.sign("gateway", "gw-1", "rid-1", 1L, "", "orders", "b", held.commit(),
-                "", Crypto.generateEd25519KeyPair().getPrivate()));
-        KeyPair orders = Crypto.generateEd25519KeyPair();
+        List<Stamp> inbound = List.of(Stamp.sign("gateway", "gw-1", "rid-1", 1L, "", "orders", "b", held.commit(), "",
+                "", SigningKey.generate()));
+        SigningKey orders = SigningKey.generate();
         HttpCaller caller = HttpCaller.builder("orders",
-                new Stamper("orders", "ord-1", orders.getPrivate(), false, () -> "x", () -> 2000L)).build();
+                new Stamper("orders", "ord-1", orders, false, () -> "x", () -> 2000L)).build();
 
         HttpCaller.Outbound sent;
         try (RequestContext.Scope scope = RequestContext.open()) {
@@ -283,9 +282,9 @@ class RequestContextTest {
     private static final long NOT_AFTER = 4_102_444_800_000L;
     private static final byte[] BODY = "{}".getBytes(StandardCharsets.UTF_8);
 
-    private final KeyPair gateway = Crypto.generateEd25519KeyPair();
+    private final SigningKey gateway = SigningKey.generate();
     private final PolicyBuilder.Result policy = PolicyBuilder.build(List.of(List.of("gateway", "orders")), 4,
-            NOT_AFTER, Crypto.generateEd25519KeyPair().getPrivate());
+            NOT_AFTER, SigningKey.generate());
 
     /** Gateway's block for a request carrying {@code influence}: it names influence with those entries, if any. */
     private static Block block(List<InfluenceEntry> influence) {
@@ -294,7 +293,7 @@ class RequestContextTest {
 
     /** A request from {@code gateway} to {@code orders}, stamped, proven, its block holding {@code influence}. */
     private InboundRequest request(List<InfluenceEntry> influence) {
-        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> "rid-1",
+        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway, true, () -> "rid-1",
                 System::currentTimeMillis).next(null, "orders", RequestBinding.compute("POST", "/x", BODY),
                 block(influence), policy.bundles().get("gateway"));
         Map<String, String> headers = new HashMap<>();
@@ -308,7 +307,7 @@ class RequestContextTest {
     private HttpReceiver orders(ReceivedRequestListener listener) {
         long notAfter = policy.signedRoot().notAfter();
         Verifier verifier = new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.getPublic())), notAfter)),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.verifyKey())), notAfter)),
                 List.of(new PinnedRoot(policy.signedRoot().rootBytes(), policy.signedRoot().rootId(), notAfter)),
                 notAfter, Set.of("gateway"), "", new InMemoryNonceCache(), System::currentTimeMillis, 5000, 5000,
                 ExtensionSettings.of(Set.of(Influence.NAME), null)));

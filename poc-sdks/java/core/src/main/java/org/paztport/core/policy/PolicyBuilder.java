@@ -3,13 +3,13 @@
 
 package org.paztport.core.policy;
 
-import java.security.PrivateKey;
 import java.security.SecureRandom;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 
 /**
  * Turns a list of allowed routes into a signed Merkle root and per-service proof bundles. Pure logic; reading
@@ -43,7 +43,7 @@ public final class PolicyBuilder {
      * nothing, for a node {@link Routes#requireValidNode} refuses, and for a node before the last whose service part
      * ({@link Routes#requireValidService}) or operation part ({@link Routes#requireValidOperation}) is invalid.
      */
-    public static Result build(List<List<String>> routes, int depth, long notAfter, PrivateKey policyKey) {
+    public static Result build(List<List<String>> routes, int depth, long notAfter, SigningKey policyKey) {
         for (List<String> route : routes) {
             for (int i = 0; i < route.size(); i++) {
                 requireValidNodeAt(route.get(i), i == route.size() - 1);

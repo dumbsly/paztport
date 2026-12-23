@@ -26,7 +26,7 @@ class IntentTest {
     private static final String WITHOUT_AMOUNT = "{\"facts\":{\"order\":\"123\"}}";
 
     private static Stamp stamp(String svc) {
-        return new Stamp(svc, "i", "r", 1L, "s", "rcv", "b", "", "", "sig");
+        return new Stamp(svc, "i", "r", 1L, "s", "rcv", "b", "", "", "", "sig");
     }
 
     /** A block naming intent with these items; null items is a block that does not name it. */

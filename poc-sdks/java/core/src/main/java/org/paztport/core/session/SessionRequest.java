@@ -54,7 +54,8 @@ public record SessionRequest(SignedRoot clientRoot, String clientPolicyKey, Map<
      * does not read (the spec's Invalid params): a {@link MalformedJsonException} for text that is not exactly the
      * canonical bytes of one value, and otherwise a refusal naming the member. A request has exactly its six members:
      * {@code clientRoot} {@code null} or a root, whole and with exactly its own members, string
-     * {@code clientPolicyKey} and {@code nonce}, a {@code clientKeyring} of strings under route-node names, a
+     * {@code clientPolicyKey} and {@code nonce}, a {@code clientKeyring} of key texts under route-node names, as
+     * {@code clientPolicyKey} is one (a key in a suite this SDK does not implement reads, a malformed one does not), a
      * non-empty string {@code clientKeyringSig}, and an integer {@code clientKeyringNotAfter}.
      */
     public static SessionRequest parse(String json) {
@@ -81,10 +82,10 @@ public record SessionRequest(SignedRoot clientRoot, String clientPolicyKey, Map<
         if (ringSig.isEmpty()) {
             throw new IllegalArgumentException("member clientKeyringSig is empty");
         }
-        Map<String, String> keyring = JsonFields.stringMap(o, "clientKeyring");
+        Map<String, String> keyring = JsonFields.keyTextMap(o, "clientKeyring");
         KeyringNames.requireRouteNodes(keyring, "clientKeyring");
         return new SessionRequest(root instanceof JsonValue.Null ? null : RootJson.read(root),
-                JsonFields.string(o, "clientPolicyKey"), keyring, ringSig,
+                JsonFields.keyText(o, "clientPolicyKey"), keyring, ringSig,
                 JsonFields.integer(o, "clientKeyringNotAfter"), JsonFields.string(o, "nonce"));
     }
 

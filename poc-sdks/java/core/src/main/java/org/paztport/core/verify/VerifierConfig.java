@@ -3,15 +3,13 @@
 
 package org.paztport.core.verify;
 
-import java.security.PublicKey;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.LongSupplier;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.internal.ChainChecks;
 import org.paztport.core.policy.Keyring;
 import org.paztport.core.policy.KeyringFile;
@@ -98,8 +96,10 @@ public record VerifierConfig(
     }
 
     /**
-     * Pins the policy key, a base64url SPKI string (the {@code policy.pub} text): every keyring file must name it and
-     * verify under it, and so must every signed root. Each must also be current at {@code at}, the time it is judged
+     * Pins the policy key, a key text (the {@code policy.pub} text): every keyring file must name it and
+     * verify under it, and so must every signed root. Nothing verifies under a pin that is not a key text, or that
+     * this SDK cannot use, so such a pin is refused here with every member. Each must also be current at {@code at},
+     * the time it is judged
      * (milliseconds since the epoch): the policy owner no longer vouches for an expired one. The verifier keeps
      * {@code clock}, which it reads live for every request, so {@code at} is a reading taken once, as at startup, and
      * never the clock itself. Throws {@link IllegalArgumentException} otherwise, naming the member by its
@@ -127,12 +127,7 @@ public record VerifierConfig(
         for (int i = 0; i < keyrings.size(); i++) {
             pinnedKeyrings.add(keyring(keyrings.get(i), "keyrings[" + i + "]", pinnedPolicyKey, at));
         }
-        PublicKey pin;
-        try {
-            pin = Crypto.decodePublicKey(Base64Url.decode(pinnedPolicyKey));
-        } catch (RuntimeException e) {
-            pin = null;
-        }
+        VerifyKey pin = VerifyKey.isKeyText(pinnedPolicyKey) ? VerifyKey.parse(pinnedPolicyKey) : null;
         List<PinnedRoot> pinnedRoots = new ArrayList<>();
         for (int i = 0; i < roots.size(); i++) {
             pinnedRoots.add(root(roots.get(i), "roots[" + i + "]", pin, at));
@@ -153,7 +148,7 @@ public record VerifierConfig(
     }
 
     /** {@code root}, named {@code name}, once it verifies under {@code pin}, null for none, and is current. */
-    private static PinnedRoot root(SignedRoot root, String name, PublicKey pin, long now) {
+    private static PinnedRoot root(SignedRoot root, String name, VerifyKey pin, long now) {
         boolean rootOk;
         try {
             rootOk = pin != null && root.verify(pin);

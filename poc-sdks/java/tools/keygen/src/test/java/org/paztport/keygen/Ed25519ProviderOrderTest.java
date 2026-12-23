@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.PublicKey;
 import java.security.Security;
 import java.util.ArrayList;
 import java.util.List;
@@ -17,6 +16,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.internal.JsonFields;
 import org.paztport.core.internal.JsonReader;
@@ -62,16 +62,23 @@ class Ed25519ProviderOrderTest {
         assertEquals(List.of(), wrong);
     }
 
-    /** As the core replay: a key that does not decode is a key that does not verify. */
+    /** As the core replay: the suite's raw check, the key as the bytes the case gives and the message whole. */
     private static boolean verifies(JsonValue.Obj c) {
-        PublicKey key;
-        try {
-            key = Crypto.decodePublicKey(Base64Url.decode(JsonFields.string(c, "publicKey")));
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
-        return Crypto.verify(key, Base64Url.decode(JsonFields.string(c, "message")),
+        return Crypto.verifyEd25519(Base64Url.decode(JsonFields.string(c, "publicKey")),
+                Base64Url.decode(JsonFields.string(c, "message")),
                 Base64Url.decode(JsonFields.string(c, "signature")));
+    }
+
+    /** A signature made and checked through the key types names SunEC too, whatever provider sorts first. */
+    @Test
+    void theKeyTypesSignAndVerifyWithAnotherProviderFirst() {
+        assertEquals(BouncyCastleProvider.PROVIDER_NAME, Security.getProviders()[0].getName());
+        SigningKey key = SigningKey.generate();
+        byte[] body = "hop".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] sig = key.sign("paztport-stamp\n", body);
+        assertTrue(key.verifyKey().verify("paztport-stamp\n", body, sig));
+        assertEquals(key.verifyKey(), SigningKey.parse(key.text()).verifyKey(),
+                "the public key is derived under SunEC");
     }
 
     /** Walks up from the working directory, so the test does not depend on where Maven was started. */

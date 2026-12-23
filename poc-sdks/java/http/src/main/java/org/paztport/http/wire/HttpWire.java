@@ -31,7 +31,7 @@ import org.paztport.core.verify.VerifyResult;
 import org.paztport.http.internal.VerifyInputs;
 
 /**
- * Everything a transport needs to carry version 4 over HTTP, with no web framework: the header encodings, the
+ * Everything a transport needs to carry version 5 over HTTP, with no web framework: the header encodings, the
  * request's verify input, and the check of a response's attestation (spec wire.md, HTTP).
  *
  * <p>Every header holds the base64url of a value's JCS bytes, and a decoder hands on the text of the JSON it holds
@@ -39,12 +39,15 @@ import org.paztport.http.internal.VerifyInputs;
  * that reads it (spec verification.md, HTTP requests and responses): an unreadable chain decodes to the JSON string
  * {@code "malformed"}, which check 1 refuses ({@code CHAIN_MISSING}); unreadable blocks decode to text that does not
  * read as JSON, which check 9a refuses ({@code EXTENSION_MISMATCH}), never to {@code null}, which would be no blocks
- * at all; and an unreadable proof decodes to {@code null}, no proof ({@code PATH_NOT_ALLOWED}).
+ * at all; and an unreadable proof decodes to {@code null}, no proof: {@code PROOF_MISMATCH} at check 8b where the
+ * last stamp commits to one, and {@code PATH_NOT_ALLOWED} where it holds {@code ""}.
  *
  * <p>A response is attested by one more stamp on the request chain the responder received, naming the caller as
  * receiver, binding the result hash and the request's {@code rid}, and committing to the response's own block, which
  * travels beside it. The caller already holds the route's proof and the blocks it sent, so the response carries
- * neither. Nonce keys are the JCS text of an array of strings (spec verification.md, Freshness and replay):
+ * neither, and its stamp commits to no proof: the stamp that committed to the route's proof is the caller's own
+ * request stamp, which check 8b compares with the proof the caller sent. Nonce keys are the JCS text of an array of
+ * strings (spec verification.md, Freshness and replay):
  * {@code [rid, lastSvc, lastRcv, "req"]} for a request and {@code [rid, lastRcv, "resp"]} for a response,
  * {@code lastRcv} being the receiver the request chain's last stamp names, with the operation when it names one; a
  * service calls a given receiver, or a given operation of it, at most once per request tree. Where that operation
@@ -108,12 +111,18 @@ public final class HttpWire {
         return json == null ? MALFORMED : json;
     }
 
-    /** The {@code X-Path-Proof} header for {@code proof}, or {@code null} for none. */
+    /**
+     * The {@code X-Path-Proof} header for {@code proof}, or {@code null} for none. A caller sends the proof its last
+     * stamp committed to ({@code Stamper.Stamped}'s), and no other.
+     */
     public static String encodeProof(MerkleProof proof) {
         return proof == null ? null : proof.encode();
     }
 
-    /** The proof's JSON text: absent or unreadable gives {@code null}, which the verifier answers as no proof. */
+    /**
+     * The proof's JSON text: absent or unreadable gives {@code null}, which the verifier takes as no proof received
+     * (check 8b).
+     */
     public static String decodeProof(String header) {
         String value = headerValue(header);
         return value == null ? null : decodeJson(value);
@@ -224,7 +233,9 @@ public final class HttpWire {
     /**
      * Verifies a response by the live order on the chain the caller sent plus the response stamp, with the blocks it
      * sent plus the response's own (spec verification.md, A response, at the caller): the receiver is the caller, the
-     * route is the request's own (so {@code sentProof} is the proof the caller sent), and there is no peer. Never
+     * route is the request's own (so {@code sentProof} is the proof the caller sent, the one its own request stamp,
+     * the last of {@code sent}, committed to, which check 8b holds it to; the response stamp's own {@code proof} is
+     * not compared), and there is no peer. Never
      * throws on what the response holds: a header that does not read as exactly {@code {block, stamp}}, a block that
      * does not read as a block included, is {@code CHAIN_MISSING}, and a {@code rid} the binding cannot carry is
      * {@code BINDING_MISMATCH}, as the spec asks of a verifier that cannot compute a binding.

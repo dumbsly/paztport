@@ -24,7 +24,7 @@ class ReasonCodeTest {
 
     /** The codes only the MCP profile and the client's local gate give. */
     private static final Set<String> PROFILE = Set.of("CLIENT_PATH_NOT_ALLOWED", "SCOPE_DENIED", "UNCHECKABLE",
-            "PROOF_MISMATCH", "RULES_MISMATCH", "VERDICT_MISMATCH");
+            "RULES_MISMATCH", "VERDICT_MISMATCH");
 
     private static final Pattern ROW = Pattern.compile("^\\| `([A-Z_]+)` \\|", Pattern.MULTILINE);
 
@@ -41,7 +41,7 @@ class ReasonCodeTest {
         Set<String> names = new TreeSet<>();
         Arrays.stream(ReasonCode.values()).forEach(c -> names.add(c.name()));
         assertEquals(expected, names);
-        // the six are in the table, so a rename in the spec cannot leave a stale exception here
+        // the five are in the table, so a rename in the spec cannot leave a stale exception here
         Set<String> profileRows = new TreeSet<>(rows);
         profileRows.retainAll(PROFILE);
         assertEquals(new TreeSet<>(PROFILE), profileRows);

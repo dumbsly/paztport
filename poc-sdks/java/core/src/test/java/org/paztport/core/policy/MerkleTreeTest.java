@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.paztport.core.crypto.Crypto;
 import org.paztport.core.encoding.Base64Url;
@@ -202,26 +203,68 @@ class MerkleTreeTest {
         }
     }
 
-    /** The checks the TypeScript SDK's readProof makes, in its order, so both SDKs refuse the same proofs. */
+    /**
+     * wire.md, Proof object: a proof reads when it passes step 1, which holds {@code dirs} to one L or R per sibling.
+     * Step 3, the lengths of the salt and the siblings, decides only whether it proves: such a proof reads, proves
+     * nothing, and is refused by a proof bundle's reader, which makes the checks that need no root.
+     */
     @Test
-    void aProofsLengthsAreCheckedWhenItIsRead() {
-        MerkleProof proof = MerkleTree.build(saltedLeaves(), DEPTH, "v1").proofFor("gateway/orders/payment");
+    void aProofReadsOnStepOneAndItsLengthsDecideOnlyWhetherItProves() {
+        MerkleTree tree = MerkleTree.build(saltedLeaves(), DEPTH, "v1");
+        MerkleProof proof = tree.proofFor("gateway/orders/payment");
         List<String> rest = proof.siblings().subList(1, proof.siblings().size());
         assertRefused("member dirs is not one L or R per sibling",
                 new MerkleProof(proof.leafSalt(), proof.siblings(), proof.dirs().substring(1), proof.rootId()));
         assertRefused("member dirs is not one L or R per sibling",
                 new MerkleProof(proof.leafSalt(), rest, proof.dirs(), proof.rootId()));
-        assertRefused("member leafSalt is not 16 bytes of base64url", new MerkleProof(
-                Base64Url.encode(Crypto.randomBytes(8)), proof.siblings(), proof.dirs(), proof.rootId()));
-        assertRefused("member leafSalt is not 16 bytes of base64url",
+        assertRefused("member dirs is not one L or R per sibling",
+                new MerkleProof(proof.leafSalt(), proof.siblings(), "X" + proof.dirs().substring(1), proof.rootId()));
+        assertReadsAndProvesNothing("member leafSalt is not 16 bytes of base64url", tree, new MerkleProof(
+                Base64Url.encode(Crypto.randomBytes(15)), proof.siblings(), proof.dirs(), proof.rootId()));
+        assertReadsAndProvesNothing("member leafSalt is not 16 bytes of base64url", tree,
                 new MerkleProof(proof.leafSalt() + "A", proof.siblings(), proof.dirs(), proof.rootId()));
         for (int n : new int[] {31, 33}) {
             List<String> siblings = new ArrayList<>(List.of(Base64Url.encode(Crypto.randomBytes(n))));
             siblings.addAll(rest);
-            assertRefused("member siblings holds a value that is not 32 bytes of base64url",
+            assertReadsAndProvesNothing("member siblings holds a value that is not 32 bytes of base64url", tree,
                     new MerkleProof(proof.leafSalt(), siblings, proof.dirs(), proof.rootId()));
         }
         assertEquals(proof, MerkleProof.decode(proof.encode()));
+        assertTrue(proof.verify("gateway/orders/payment", tree.root()));
+        assertEquals(proof, ProofBundle.parse(bundleOf(proof)).proofFor("gateway/orders/payment"));
+    }
+
+    /** A bundle file holding {@code proof} for one route. */
+    private static String bundleOf(MerkleProof proof) {
+        return new ProofBundle("orders", proof.rootId(), Map.of("gateway/orders/payment", proof)).toFile();
+    }
+
+    /**
+     * {@code proof} reads from its JCS text and from its token, as it was written; it proves nothing; and a proof
+     * bundle holding it is refused with {@code message}.
+     */
+    private static void assertReadsAndProvesNothing(String message, MerkleTree tree, MerkleProof proof) {
+        assertEquals(proof, MerkleProof.parse(proof.toJson()));
+        assertEquals(proof, MerkleProof.decode(proof.encode()));
+        assertFalse(proof.verify("gateway/orders/payment", tree.root()));
+        assertEquals(message, assertThrows(IllegalArgumentException.class,
+                () -> ProofBundle.parse(bundleOf(proof))).getMessage());
+    }
+
+    /** wire.md, The proof commitment: the hash of the proof's JCS bytes, the bytes its token carries; none is "". */
+    @Test
+    void theCommitmentIsTheHashOfTheProofsJcsBytesAndEmptyForNone() {
+        MerkleProof proof = MerkleTree.build(saltedLeaves(), DEPTH, "v1").proofFor("gateway/orders/payment");
+        assertEquals("", MerkleProof.commit(null));
+        String commitment = MerkleProof.commit(proof);
+        assertEquals(Base64Url.encode(Crypto.sha256(proof.toJson().getBytes(StandardCharsets.UTF_8))), commitment);
+        assertEquals(Base64Url.encode(Crypto.sha256(Base64Url.decode(proof.encode()))), commitment);
+        assertEquals(43, commitment.length());
+        assertTrue(proof.toJson().startsWith("{\"dirs\":"), "the four members in JCS order");
+        // a proof read off the wire commits as the one written did, and any other proof to another text
+        assertEquals(commitment, MerkleProof.commit(MerkleProof.decode(proof.encode())));
+        assertFalse(commitment.equals(MerkleProof.commit(
+                new MerkleProof(proof.leafSalt(), proof.siblings(), proof.dirs(), "v2"))));
     }
 
     /** {@code proof}'s JCS text and its token are both refused, with {@code message}. */

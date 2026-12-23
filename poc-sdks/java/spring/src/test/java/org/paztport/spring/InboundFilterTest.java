@@ -24,7 +24,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +31,7 @@ import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.event.AttestationEvent;
 import org.paztport.core.influence.ContentLabel;
 import org.paztport.core.influence.Influence;
@@ -91,12 +90,12 @@ class InboundFilterTest {
     /** Payment acting on influence, as a service whose handlers read what they are handed does. */
     private static final ExtensionSettings INFLUENCE = ExtensionSettings.of(Set.of(Influence.NAME), null);
 
-    private final KeyPair gateway = Crypto.generateEd25519KeyPair();
-    private final KeyPair orders = Crypto.generateEd25519KeyPair();
-    private final KeyPair payment = Crypto.generateEd25519KeyPair();
+    private final SigningKey gateway = SigningKey.generate();
+    private final SigningKey orders = SigningKey.generate();
+    private final SigningKey payment = SigningKey.generate();
     private final PolicyBuilder.Result policy = PolicyBuilder.build(
             List.of(List.of("gateway", "orders", "payment"), List.of("gateway", "orders")), 4, NOT_AFTER,
-            Crypto.generateEd25519KeyPair().getPrivate());
+            SigningKey.generate());
 
     private final CollectingPublisher events = new CollectingPublisher();
     private final ListAppender<ILoggingEvent> traces = new ListAppender<>();
@@ -127,8 +126,8 @@ class InboundFilterTest {
     private Verifier paymentVerifier(ExtensionSettings settings) {
         long notAfter = policy.signedRoot().notAfter();
         return new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.getPublic(), "orders",
-                        orders.getPublic())), notAfter)),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.verifyKey(), "orders",
+                        orders.verifyKey())), notAfter)),
                 List.of(new PinnedRoot(policy.signedRoot().rootBytes(), policy.signedRoot().rootId(), notAfter)),
                 notAfter, Set.of("gateway"), "",
                 new InMemoryNonceCache(), () -> NOW, 5000, 5000, settings));
@@ -155,7 +154,7 @@ class InboundFilterTest {
     }
 
     private Stamper paymentStamper() {
-        return new Stamper("payment", "pay-1", payment.getPrivate(), false, () -> "x", () -> NOW);
+        return new Stamper("payment", "pay-1", payment, false, () -> "x", () -> NOW);
     }
 
     /** Payment verifying requests and holding a stamp key, so it attests what it answers to a verified chain. */
@@ -174,10 +173,10 @@ class InboundFilterTest {
 
     /** As above, with orders' own block {@code own}; gateway signs the empty block. */
     private Headers headers(String rid, String target, Block own) {
-        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> rid, () -> NOW)
+        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway, true, () -> rid, () -> NOW)
                 .next(null, "orders", RequestBinding.compute("POST", "/orders", "{}".getBytes()), Block.EMPTY,
                         policy.bundles().get("gateway"));
-        Stamper.Stamped ord = new Stamper("orders", "ord-1", orders.getPrivate(), false, () -> "x", () -> NOW)
+        Stamper.Stamped ord = new Stamper("orders", "ord-1", orders, false, () -> "x", () -> NOW)
                 .next(gw.chain(), "payment", RequestBinding.compute("POST", target, TO_PAYMENT), own,
                         policy.bundles().get("orders"));
         return new Headers(HttpWire.encodeChain(ord.chain()), HttpWire.encodeProof(ord.proof()),
@@ -512,19 +511,19 @@ class InboundFilterTest {
         }
     }
 
-    // A refusal is for the caller: the body is the reason alone. With no peer an unproven route names no one,
-    // since no stamp covers the proof, so the inst the signer chose reaches neither the event nor the trace line.
+    // A refusal is for the caller: the body is the reason alone. With no peer a call's unproven route names its
+    // last signer, whose stamp committed to the proof, or the absence of one, it was received with. The inst that
+    // signer chose reaches the event, as its own claim, and never the refusal's body.
     @Test
     void theRefusalBodyIsTheReasonAloneWhateverTheSuspectSigned() throws Exception {
         String inst = "ord\"1\\";
-        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> "rid-1", () -> NOW)
+        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway, true, () -> "rid-1", () -> NOW)
                 .next(null, "orders", "b", Block.EMPTY, policy.bundles().get("gateway"));
-        Stamper.Stamped ord = new Stamper("orders", inst, orders.getPrivate(), false, () -> "x", () -> NOW)
-                .next(gw.chain(), "payment", RequestBinding.compute("POST", "/pay", TO_PAYMENT), Block.EMPTY,
-                        policy.bundles().get("orders"));
+        // orders sends no proof and signs for none, so the route is unproven and orders sent it so.
+        Stamper.Stamped ord = new Stamper("orders", inst, orders, false, () -> "x", () -> NOW)
+                .next(gw.chain(), "payment", RequestBinding.compute("POST", "/pay", TO_PAYMENT), Block.EMPTY, null);
         MockHttpServletResponse response = new MockHttpServletResponse();
 
-        // No proof, so the route is unproven; with no peer, no one is the suspect.
         filter(VerificationMode.ENFORCE, null).doFilter(
                 paymentRequest(new Headers(HttpWire.encodeChain(ord.chain()), null, null), TO_PAYMENT),
                 response, new MockFilterChain());
@@ -533,11 +532,38 @@ class InboundFilterTest {
         assertEquals("{\"reason\":\"PATH_NOT_ALLOWED\"}", response.getContentAsString());
         assertEquals("application/json", response.getContentType());
         assertEquals(1, events.all.size());
-        assertEquals("", events.all.get(0).suspectSvc());
-        assertEquals("", events.all.get(0).suspectInst());
+        assertEquals("orders", events.all.get(0).suspectSvc());
+        assertEquals(inst, events.all.get(0).suspectInst());
         assertEquals(1, traceLines().size());
         assertTrue(traceLines().get(0).contains(" reason=PATH_NOT_ALLOWED receiver=payment ✗ peer=none "),
                 traceLines().get(0));
+    }
+
+    // verification.md, check 8b: a request whose X-Path-Proof was dropped on the way is 403 PROOF_MISMATCH, naming no
+    // one without a peer, and spends no nonce key: the request as its signer sent it, after it, is served.
+    @Test
+    void aRequestWhoseProofWasDroppedIsProofMismatchAndTheGenuineOneAfterItIsServed() throws Exception {
+        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway, true, () -> "rid-1", () -> NOW)
+                .next(null, "orders", "b", Block.EMPTY, policy.bundles().get("gateway"));
+        Stamper.Stamped ord = new Stamper("orders", "ord-1", orders, false, () -> "x", () -> NOW)
+                .next(gw.chain(), "payment", RequestBinding.compute("POST", "/pay", TO_PAYMENT), Block.EMPTY,
+                        policy.bundles().get("orders"));
+        String chain = HttpWire.encodeChain(ord.chain());
+        var filter = filter(VerificationMode.ENFORCE, null);
+        MockHttpServletResponse refused = new MockHttpServletResponse();
+
+        filter.doFilter(paymentRequest(new Headers(chain, null, null), TO_PAYMENT), refused, new MockFilterChain());
+
+        assertEquals(403, refused.getStatus());
+        assertEquals("{\"reason\":\"PROOF_MISMATCH\"}", refused.getContentAsString());
+        assertEquals("application/json", refused.getContentType());
+        assertEquals("", events.all.get(0).suspectSvc());
+        MockHttpServletResponse served = new MockHttpServletResponse();
+        MockFilterChain handler = new MockFilterChain();
+        filter.doFilter(paymentRequest(new Headers(chain, HttpWire.encodeProof(ord.proof()), null), TO_PAYMENT),
+                served, handler);
+        assertEquals(200, served.getStatus());
+        assertNotNull(handler.getRequest(), "the handler ran");
     }
 
     // Payment acts on influence, so the handler's label rides in the response's own block, which requires influence

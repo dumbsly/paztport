@@ -1,17 +1,23 @@
 {
-  "about" : "Paztport event conformance vectors: the signed events a verifying service sends its responder. Each key's private key is the PKCS#8 DER 302e020100300506032b657004220420 || seed, where seed = SHA-256(utf8(\"paztport-v3-vector-key:\" + name)), and its public key is the SPKI DER export, both base64url: v4.json's rule, so `payment` is the key http-v4.json names `payment`. An envelope case signs `eventJson`, the JCS text of `event`, as `signer` with that signer's key: `payload` is the base64url of its UTF-8 bytes, `signingBytes` (base64url) the bytes signed and `sig` the signature. Each verify case runs against a fresh `responder`, with its `keyring` (service to public key, or, when the case has `keyrings`, those instead: a list of maps from service to the name of a key in `keys`, which the responder holds together), its `allowedSigners` and an empty memory of event ids: each `earlier` body is offered at its `now`, in order, then `body` is offered `uses` times at the case's `now`, and the last result is the one expected: an accepted event has a null `refusal` and the `event` read, and a refused one the refusal's name and a null `event`. Bodies are the exact text received, and the envelope and the event are each read from their bytes as wire bytes, which must be exactly the object's JCS bytes, so a replay hands each body over unchanged. The window is 30000 ms either way, and an accepted id is remembered for 60000 ms. Each `attributable` case gives an `event` (its seven fields) and whether a responder may act on it, `expected`: the spec's allow-list of reasons, with an audit event and an event naming no service or no instance excluded. Ed25519 is deterministic, so the file is reproduced byte for byte. Cases may be added; a recorded answer changes only with a protocol change.",
+  "about" : "Paztport event conformance vectors: the signed events a verifying service sends its responder. Each key's private key is the PKCS#8 DER 302e020100300506032b657004220420 || seed, where seed = SHA-256(utf8(\"paztport-v3-vector-key:\" + name)), and its public key is the SPKI DER export, each written as its key text, `ed25519.` then the base64url: v5.json's rule, so `payment` is the key http-v5.json names `payment`. A key in `keys` with no `priv` is not one of the file's own keys: `payment-mldsa44` holds payment's public key bytes under `mldsa44`, a suite no implementation builds, and `payment-short` is `ed25519.` over the first 43 of them, which are not a key. Each reads as a key text and verifies nothing, so a signer whose only key it is is known and its signature fails (BAD_SIGNATURE, not UNKNOWN_SIGNER). An envelope case signs `eventJson`, the JCS text of `event`, as `signer` with that signer's key: `payload` is the base64url of its UTF-8 bytes, `signingBytes` (base64url) the bytes signed, which are utf8(\"paztport-event\\n\") || utf8(\"ed25519\") || 0x0A || utf8(payload), and `sig` the signature. Each verify case runs against a fresh `responder`, with its `keyring` (service to public key, or, when the case has `keyrings`, those instead: a list of maps from service to the name of a key in `keys`, which the responder holds together), its `allowedSigners` and an empty memory of event ids: each `earlier` body is offered at its `now`, in order, then `body` is offered `uses` times at the case's `now`, and the last result is the one expected: an accepted event has a null `refusal` and the `event` read, and a refused one the refusal's name and a null `event`. Bodies are the exact text received, and the envelope and the event are each read from their bytes as wire bytes, which must be exactly the object's JCS bytes, so a replay hands each body over unchanged. The window is 30000 ms either way, and an accepted id is remembered for 60000 ms. Each `attributable` case gives an `event` (its seven fields) and whether a responder may act on it, `expected`: the spec's allow-list of reasons, with an audit event and an event naming no service or no instance excluded. Ed25519 is deterministic, so the file is reproduced byte for byte. Cases may be added; a recorded answer changes only with a protocol change.",
   "keys" : {
     "payment" : {
-      "pub" : "MCowBQYDK2VwAyEA-9XrNUMkH7TjAfIFt7KwMmnpapG3g1u6a6E0Q5swRO0",
-      "priv" : "MC4CAQAwBQYDK2VwBCIEIKQg3zP5qL5R0684jq7ayKYzYRfULNjiOnTVziGp32W7"
+      "pub" : "ed25519.MCowBQYDK2VwAyEA-9XrNUMkH7TjAfIFt7KwMmnpapG3g1u6a6E0Q5swRO0",
+      "priv" : "ed25519.MC4CAQAwBQYDK2VwBCIEIKQg3zP5qL5R0684jq7ayKYzYRfULNjiOnTVziGp32W7"
     },
     "search" : {
-      "pub" : "MCowBQYDK2VwAyEAziwilCeXxnNwQ41ZJW3Vj5f97Zsn3aspHyscSRFHO_I",
-      "priv" : "MC4CAQAwBQYDK2VwBCIEIMjx7Bq9b5DEYgr_qomRUg5ndzQ6mKn4pNinCkOcYNkC"
+      "pub" : "ed25519.MCowBQYDK2VwAyEAziwilCeXxnNwQ41ZJW3Vj5f97Zsn3aspHyscSRFHO_I",
+      "priv" : "ed25519.MC4CAQAwBQYDK2VwBCIEIMjx7Bq9b5DEYgr_qomRUg5ndzQ6mKn4pNinCkOcYNkC"
     },
     "payment-next" : {
-      "pub" : "MCowBQYDK2VwAyEASGPo_FmdUWqxAdVadv9gAjBJNJJZ2cgxGIZEJpJvxGY",
-      "priv" : "MC4CAQAwBQYDK2VwBCIEIN-xcP3-kRWSK1LSlKp30WLSrlQUZhtp84D9NA_92c0C"
+      "pub" : "ed25519.MCowBQYDK2VwAyEASGPo_FmdUWqxAdVadv9gAjBJNJJZ2cgxGIZEJpJvxGY",
+      "priv" : "ed25519.MC4CAQAwBQYDK2VwBCIEIN-xcP3-kRWSK1LSlKp30WLSrlQUZhtp84D9NA_92c0C"
+    },
+    "payment-mldsa44" : {
+      "pub" : "mldsa44.MCowBQYDK2VwAyEA-9XrNUMkH7TjAfIFt7KwMmnpapG3g1u6a6E0Q5swRO0"
+    },
+    "payment-short" : {
+      "pub" : "ed25519.MCowBQYDK2VwAyEA-9XrNUMkH7TjAfIFt7KwMmnpapG3g1u6a6E0Q5swRA"
     }
   },
   "envelope" : [ {
@@ -28,8 +34,8 @@
     },
     "eventJson" : "{\"audit\":false,\"eventId\":\"event-1\",\"reason\":\"PATH_NOT_ALLOWED\",\"rid\":\"rid-event-1\",\"suspectInst\":\"search-1\",\"suspectSvc\":\"search\",\"ts\":1767225600000}",
     "payload" : "eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0",
-    "signingBytes" : "cGF6dHBvcnQtZXZlbnQKZXlKaGRXUnBkQ0k2Wm1Gc2MyVXNJbVYyWlc1MFNXUWlPaUpsZG1WdWRDMHhJaXdpY21WaGMyOXVJam9pVUVGVVNGOU9UMVJmUVV4TVQxZEZSQ0lzSW5KcFpDSTZJbkpwWkMxbGRtVnVkQzB4SWl3aWMzVnpjR1ZqZEVsdWMzUWlPaUp6WldGeVkyZ3RNU0lzSW5OMWMzQmxZM1JUZG1NaU9pSnpaV0Z5WTJnaUxDSjBjeUk2TVRjMk56SXlOVFl3TURBd01IMA",
-    "sig" : "BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ"
+    "signingBytes" : "cGF6dHBvcnQtZXZlbnQKZWQyNTUxOQpleUpoZFdScGRDSTZabUZzYzJVc0ltVjJaVzUwU1dRaU9pSmxkbVZ1ZEMweElpd2ljbVZoYzI5dUlqb2lVRUZVU0Y5T1QxUmZRVXhNVDFkRlJDSXNJbkpwWkNJNkluSnBaQzFsZG1WdWRDMHhJaXdpYzNWemNHVmpkRWx1YzNRaU9pSnpaV0Z5WTJndE1TSXNJbk4xYzNCbFkzUlRkbU1pT2lKelpXRnlZMmdpTENKMGN5STZNVGMyTnpJeU5UWXdNREF3TUgw",
+    "sig" : "gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA"
   }, {
     "name" : "audit event naming no one",
     "signer" : "payment",
@@ -44,8 +50,8 @@
     },
     "eventJson" : "{\"audit\":true,\"eventId\":\"event-2\",\"reason\":\"EXPIRED\",\"rid\":\"\",\"suspectInst\":\"\",\"suspectSvc\":\"\",\"ts\":1767225600000}",
     "payload" : "eyJhdWRpdCI6dHJ1ZSwiZXZlbnRJZCI6ImV2ZW50LTIiLCJyZWFzb24iOiJFWFBJUkVEIiwicmlkIjoiIiwic3VzcGVjdEluc3QiOiIiLCJzdXNwZWN0U3ZjIjoiIiwidHMiOjE3NjcyMjU2MDAwMDB9",
-    "signingBytes" : "cGF6dHBvcnQtZXZlbnQKZXlKaGRXUnBkQ0k2ZEhKMVpTd2laWFpsYm5SSlpDSTZJbVYyWlc1MExUSWlMQ0p5WldGemIyNGlPaUpGV0ZCSlVrVkVJaXdpY21sa0lqb2lJaXdpYzNWemNHVmpkRWx1YzNRaU9pSWlMQ0p6ZFhOd1pXTjBVM1pqSWpvaUlpd2lkSE1pT2pFM05qY3lNalUyTURBd01EQjk",
-    "sig" : "XrGnhgBqTgX3OPrzYJeFfBKBaERpJDHF7qx-vv_nOgp8Bs52C74-AYhu6z6n20gHPUOfngDYNgEmhIaH5RDDDw"
+    "signingBytes" : "cGF6dHBvcnQtZXZlbnQKZWQyNTUxOQpleUpoZFdScGRDSTZkSEoxWlN3aVpYWmxiblJKWkNJNkltVjJaVzUwTFRJaUxDSnlaV0Z6YjI0aU9pSkZXRkJKVWtWRUlpd2ljbWxrSWpvaUlpd2ljM1Z6Y0dWamRFbHVjM1FpT2lJaUxDSnpkWE53WldOMFUzWmpJam9pSWl3aWRITWlPakUzTmpjeU1qVTJNREF3TURCOQ",
+    "sig" : "Uit-_KK6-OEF5gt6DqKzqFsGpdBJVdY1rkLoHelWHF41BNbwGlc_078lginAAzyBSGu_4639_BE4wev3t1nqCg"
   }, {
     "name" : "non-ASCII text",
     "signer" : "payment",
@@ -60,20 +66,20 @@
     },
     "eventJson" : "{\"audit\":false,\"eventId\":\"event-3\",\"reason\":\"PEER_MISMATCH\",\"rid\":\"rid-é-\uD83D\uDE00\",\"suspectInst\":\"10.0.0.7:41000\",\"suspectSvc\":\"search\",\"ts\":1767225600000}",
     "payload" : "eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0zIiwicmVhc29uIjoiUEVFUl9NSVNNQVRDSCIsInJpZCI6InJpZC3DqS3wn5iAIiwic3VzcGVjdEluc3QiOiIxMC4wLjAuNzo0MTAwMCIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0",
-    "signingBytes" : "cGF6dHBvcnQtZXZlbnQKZXlKaGRXUnBkQ0k2Wm1Gc2MyVXNJbVYyWlc1MFNXUWlPaUpsZG1WdWRDMHpJaXdpY21WaGMyOXVJam9pVUVWRlVsOU5TVk5OUVZSRFNDSXNJbkpwWkNJNkluSnBaQzNEcVMzd241aUFJaXdpYzNWemNHVmpkRWx1YzNRaU9pSXhNQzR3TGpBdU56bzBNVEF3TUNJc0luTjFjM0JsWTNSVGRtTWlPaUp6WldGeVkyZ2lMQ0owY3lJNk1UYzJOekl5TlRZd01EQXdNSDA",
-    "sig" : "QjitM3MLiVSiB9vysIqpwXlHuV6EzkLBPPdE6LxepEY3q1XhmkFN4haxXD1BpmMO8KMgJKuNWrLJTtenia4lDg"
+    "signingBytes" : "cGF6dHBvcnQtZXZlbnQKZWQyNTUxOQpleUpoZFdScGRDSTZabUZzYzJVc0ltVjJaVzUwU1dRaU9pSmxkbVZ1ZEMweklpd2ljbVZoYzI5dUlqb2lVRVZGVWw5TlNWTk5RVlJEU0NJc0luSnBaQ0k2SW5KcFpDM0RxUzN3bjVpQUlpd2ljM1Z6Y0dWamRFbHVjM1FpT2lJeE1DNHdMakF1TnpvME1UQXdNQ0lzSW5OMWMzQmxZM1JUZG1NaU9pSnpaV0Z5WTJnaUxDSjBjeUk2TVRjMk56SXlOVFl3TURBd01IMA",
+    "sig" : "F8rTka2MSzxX87BaGCR6RmyEZHmfA6oWwD8bkt8DK3zBV40B7ZUa5D0MD2azdiZ4KcvPyoMVgOiQHvL-OuP0AA"
   } ],
   "responder" : {
     "keyring" : {
-      "payment" : "MCowBQYDK2VwAyEA-9XrNUMkH7TjAfIFt7KwMmnpapG3g1u6a6E0Q5swRO0",
-      "search" : "MCowBQYDK2VwAyEAziwilCeXxnNwQ41ZJW3Vj5f97Zsn3aspHyscSRFHO_I"
+      "payment" : "ed25519.MCowBQYDK2VwAyEA-9XrNUMkH7TjAfIFt7KwMmnpapG3g1u6a6E0Q5swRO0",
+      "search" : "ed25519.MCowBQYDK2VwAyEAziwilCeXxnNwQ41ZJW3Vj5f97Zsn3aspHyscSRFHO_I"
     },
     "allowedSigners" : [ "orders", "payment" ]
   },
   "verify" : [ {
     "name" : "accepted",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -91,7 +97,7 @@
   }, {
     "name" : "audit event accepted",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6dHJ1ZSwiZXZlbnRJZCI6ImV2ZW50LTIiLCJyZWFzb24iOiJFWFBJUkVEIiwicmlkIjoiIiwic3VzcGVjdEluc3QiOiIiLCJzdXNwZWN0U3ZjIjoiIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"XrGnhgBqTgX3OPrzYJeFfBKBaERpJDHF7qx-vv_nOgp8Bs52C74-AYhu6z6n20gHPUOfngDYNgEmhIaH5RDDDw\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6dHJ1ZSwiZXZlbnRJZCI6ImV2ZW50LTIiLCJyZWFzb24iOiJFWFBJUkVEIiwicmlkIjoiIiwic3VzcGVjdEluc3QiOiIiLCJzdXNwZWN0U3ZjIjoiIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"Uit-_KK6-OEF5gt6DqKzqFsGpdBJVdY1rkLoHelWHF41BNbwGlc_078lginAAzyBSGu_4639_BE4wev3t1nqCg\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -109,7 +115,7 @@
   }, {
     "name" : "at the window, in the past",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTU3MDAwMH0\",\"sig\":\"lthbPbWYOSFQgGxvLMmhgdhjeOxMAozjuOOsz2PoNU4NtHqGZD7h4h739EILHMuCwevDHg9uHpT428ILAQLBBQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTU3MDAwMH0\",\"sig\":\"rhrt_Fss6p-BBl2YnoP40XgQhUs180ZXHgSJJurNF6qpn9H-uZcAZuzWt4lC55huGGkpzb32XqBZTY-qs7G1Aw\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -127,7 +133,7 @@
   }, {
     "name" : "at the window, in the future",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYzMDAwMH0\",\"sig\":\"aqGOqVAUSemEvG-bAZxgyWe8spDrZrebn2wBTP3r0wmjEx4EnRNNBUrN4IvopUDOSBbNbj1Ed7Q9_iy6hylPDQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYzMDAwMH0\",\"sig\":\"66AYkdXVtVAVjbT26d3_FCijgh7BfaSadWST6CfUkVNdkA3rQxxzIDd_IEVn4Q1WGde8mpc_XpaXfKIYifoXBg\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -145,7 +151,7 @@
   }, {
     "name" : "1 ms past the window, in the past",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTU2OTk5OX0\",\"sig\":\"1k9P5I4ii_c0rD9a0CmLEiafc_ivlM3w8Ycny3uTvout5FH_C_bCqIffhhRRXKOWbqQETeOnGiJZuiPBMyWoBw\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTU2OTk5OX0\",\"sig\":\"3sFngwVKQ8GSeyftI1pt1pnIq9-BYBHZGf77jHR9rqF6LaeTEPf7npXzxIdCbOo7takgZ-biOMMNuaT8IpSODQ\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -155,7 +161,7 @@
   }, {
     "name" : "1 ms past the window, in the future",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYzMDAwMX0\",\"sig\":\"aszAEC1wZOov_SXAqUmru74tYubc_zimMlFjAA5NtwJwtlBmQaBXqdXoeSK15Cr3SdE0jP5vs-sqeLiDR_czDw\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYzMDAwMX0\",\"sig\":\"yGadXCD5dkds15xOiVxUAnR2pd9R2XhYbI4_uJAM49-MePqE3XZG6pU5OfTU8cZ9RzupqSvSwpQ4QBe4cDC9Dw\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -165,7 +171,7 @@
   }, {
     "name" : "replayed",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 2,
     "expected" : {
@@ -175,10 +181,10 @@
   }, {
     "name" : "same id, new payload",
     "earlier" : [ {
-      "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":\"payment\"}",
+      "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
       "now" : 1767225600000
     } ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMX0\",\"sig\":\"R4UpuKpw0N_A4qWi6FWnucudpxclPLSYa8Z1DAvbudsyinCx8daxuEGo3j91vp52mm1BwiXyeFb6EiIWdZhuBw\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMX0\",\"sig\":\"xIPUbFQ3iHNAtbRLMPc-yjt_97rLYdkbowGQfELL5HSYxIXrA5zhIqPKUBj7P72H0ey-0IW_yfUk_UeOyomfAw\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -188,10 +194,10 @@
   }, {
     "name" : "id remembered while its ts is in the window",
     "earlier" : [ {
-      "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYzMDAwMH0\",\"sig\":\"aqGOqVAUSemEvG-bAZxgyWe8spDrZrebn2wBTP3r0wmjEx4EnRNNBUrN4IvopUDOSBbNbj1Ed7Q9_iy6hylPDQ\",\"signer\":\"payment\"}",
+      "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYzMDAwMH0\",\"sig\":\"66AYkdXVtVAVjbT26d3_FCijgh7BfaSadWST6CfUkVNdkA3rQxxzIDd_IEVn4Q1WGde8mpc_XpaXfKIYifoXBg\",\"signer\":\"payment\"}",
       "now" : 1767225600000
     } ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYzMDAwMH0\",\"sig\":\"aqGOqVAUSemEvG-bAZxgyWe8spDrZrebn2wBTP3r0wmjEx4EnRNNBUrN4IvopUDOSBbNbj1Ed7Q9_iy6hylPDQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYzMDAwMH0\",\"sig\":\"66AYkdXVtVAVjbT26d3_FCijgh7BfaSadWST6CfUkVNdkA3rQxxzIDd_IEVn4Q1WGde8mpc_XpaXfKIYifoXBg\",\"signer\":\"payment\"}",
     "now" : 1767225660000,
     "uses" : 1,
     "expected" : {
@@ -201,10 +207,10 @@
   }, {
     "name" : "replay after the window",
     "earlier" : [ {
-      "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":\"payment\"}",
+      "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
       "now" : 1767225600000
     } ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
     "now" : 1767225630001,
     "uses" : 1,
     "expected" : {
@@ -217,7 +223,7 @@
       "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"AAAA\",\"signer\":\"payment\"}",
       "now" : 1767225600000
     } ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -235,10 +241,10 @@
   }, {
     "name" : "an event outside the window spends no id",
     "earlier" : [ {
-      "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYzMDAwMX0\",\"sig\":\"aszAEC1wZOov_SXAqUmru74tYubc_zimMlFjAA5NtwJwtlBmQaBXqdXoeSK15Cr3SdE0jP5vs-sqeLiDR_czDw\",\"signer\":\"payment\"}",
+      "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYzMDAwMX0\",\"sig\":\"yGadXCD5dkds15xOiVxUAnR2pd9R2XhYbI4_uJAM49-MePqE3XZG6pU5OfTU8cZ9RzupqSvSwpQ4QBe4cDC9Dw\",\"signer\":\"payment\"}",
       "now" : 1767225600000
     } ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYzMDAwMX0\",\"sig\":\"aszAEC1wZOov_SXAqUmru74tYubc_zimMlFjAA5NtwJwtlBmQaBXqdXoeSK15Cr3SdE0jP5vs-sqeLiDR_czDw\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYzMDAwMX0\",\"sig\":\"yGadXCD5dkds15xOiVxUAnR2pd9R2XhYbI4_uJAM49-MePqE3XZG6pU5OfTU8cZ9RzupqSvSwpQ4QBe4cDC9Dw\",\"signer\":\"payment\"}",
     "now" : 1767225600001,
     "uses" : 1,
     "expected" : {
@@ -316,7 +322,7 @@
   }, {
     "name" : "null signer",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":null}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":null}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -326,7 +332,7 @@
   }, {
     "name" : "signer not allowed",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"ypkwAG4nZb144kk7nO7ex0BztQR0WQp67kdQ26QgG5teH53azzYnm5BpP39ceIXxyhDgQXuvWS0sIUaqTNMGBw\",\"signer\":\"search\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"HDP-mQDEh2gSLTzPs8cb74ORrT1efj-uOR7BHhzWA5GmKoAaBS6JEa7_ltGPh35EkNyEz2TUowtCytQ_3eCGCg\",\"signer\":\"search\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -346,7 +352,7 @@
   }, {
     "name" : "allowed signer with no key",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":\"orders\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"orders\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -356,7 +362,7 @@
   }, {
     "name" : "wrong signer",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"ypkwAG4nZb144kk7nO7ex0BztQR0WQp67kdQ26QgG5teH53azzYnm5BpP39ceIXxyhDgQXuvWS0sIUaqTNMGBw\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"HDP-mQDEh2gSLTzPs8cb74ORrT1efj-uOR7BHhzWA5GmKoAaBS6JEa7_ltGPh35EkNyEz2TUowtCytQ_3eCGCg\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -366,7 +372,7 @@
   }, {
     "name" : "tampered payload",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0yIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0yIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -396,7 +402,7 @@
   }, {
     "name" : "bad signature, before the window",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTU2OTk5OX0\",\"sig\":\"3uEo0iDFcvvmW3SWIWnhu101LbfFW2Vuu0xre_K1Z_oB9rqG-4a9Vxft9JSnqjAMpfZiP3HZ_7fn5552xQB0Bw\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTU2OTk5OX0\",\"sig\":\"9iNSXPGgzTUxrrnptJWXoNzl2yANYUuoRNnXxex3eR0BwKwzLo5Q2GtCo3Ihr8p9rXIgefUXpJ2tb6pDwqsVBA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -406,7 +412,7 @@
   }, {
     "name" : "payload not base64url",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"!!\",\"sig\":\"Z1jCGLTuRhVITLfWFYOL4s6ZYhNnmkVL57tk2imxCaG8ZROG44Eza9ZVb-YJoAc7FPucV-NXByIVe0jJ2ahXDQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"!!\",\"sig\":\"cr76UqQqDZ7AiE1Sy0UnFGRUtT0Ve6uiMQBQpKCL57FjeOJsdojs51drvi9d3U0hw3QrpAE7Gdt6IsxHY3odBw\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -416,7 +422,7 @@
   }, {
     "name" : "payload not JSON",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"bm90IGpzb24\",\"sig\":\"uGpOTnEyrk8_NxEvThk0PNyHjntBRENUr_WN91D3grqhwCuYAVQs0mCdpICZTGkx3pvpfyRxfjbmFKsck3hYBg\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"bm90IGpzb24\",\"sig\":\"ibcI8dQv4yBmEc1l8GzbY1iR6Nul2dJAN_08jE975e6AwAkG5WvvVBa9yz-5shNMAhxeXsY4Fn6sDyNyifBrDQ\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -426,7 +432,7 @@
   }, {
     "name" : "payload a JSON array",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"W10\",\"sig\":\"WVchXw-xp9hLuAQUa_E63OIFI5y0LOsNyGQM7nGQVwar1rATklKafFoH7hPny79UCNXs2Cnd72umUbDv6ghZDA\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"W10\",\"sig\":\"yOfR52O18XEePIX8NMnO_Bv9pbNCk9un5Z_FR0DRuQ7sB1xO7dGw9lfdWiRZZHYv-r-2qUaAfNwEY22k37hICQ\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -436,7 +442,7 @@
   }, {
     "name" : "no eventId",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsInJlYXNvbiI6IlBBVEhfTk9UX0FMTE9XRUQiLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"M1IoCpioD2q2l5sqcbMMq5MlaApI_t0YJ_p_DePXb3_3OTs3w7oyP9WHvL5EyxIhTGZxqjVFLmxNoZYOzrpxCQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsInJlYXNvbiI6IlBBVEhfTk9UX0FMTE9XRUQiLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"yDKvY0X6sMsstfjfdt7NwJ6LgMk_fBRc7ACtpUHyGK2iBYsOgb7sOZXBwAkcJwS2l3hjBOuI2DdypNFuMtmZAA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -446,7 +452,7 @@
   }, {
     "name" : "empty eventId",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiIiLCJyZWFzb24iOiJQQVRIX05PVF9BTExPV0VEIiwicmlkIjoicmlkLWV2ZW50LTEiLCJzdXNwZWN0SW5zdCI6InNlYXJjaC0xIiwic3VzcGVjdFN2YyI6InNlYXJjaCIsInRzIjoxNzY3MjI1NjAwMDAwfQ\",\"sig\":\"nXmi59KMZ1Pu4JCyNAyinBKRbuNpIWY-M9LlaUgjXzeT-6uy_oMZ5Fp5ZjfHKUjmrHOL7ehKNEJwohaiiEibDw\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiIiLCJyZWFzb24iOiJQQVRIX05PVF9BTExPV0VEIiwicmlkIjoicmlkLWV2ZW50LTEiLCJzdXNwZWN0SW5zdCI6InNlYXJjaC0xIiwic3VzcGVjdFN2YyI6InNlYXJjaCIsInRzIjoxNzY3MjI1NjAwMDAwfQ\",\"sig\":\"u-6ORXayWe2xwMuUwVgsnGtWNzZptbK8JxLDiNiqyRtBU1Mybb__koox0RsgF8bBLw554-K-BTbiHLFlLWAcBA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -456,7 +462,7 @@
   }, {
     "name" : "no eventId, outside the window",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsInJlYXNvbiI6IlBBVEhfTk9UX0FMTE9XRUQiLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU1Njk5OTl9\",\"sig\":\"yJQlXf_nOCdVzGFy5vBJ3DNC-B62jgiFAbHEdsiyYxPPaHbVXoXbkJUSE19mMGm9b-n6AvWJ8rJMlWBKeubuAw\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsInJlYXNvbiI6IlBBVEhfTk9UX0FMTE9XRUQiLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU1Njk5OTl9\",\"sig\":\"8c8yxjL0wa-4rx1w1YgDUSxdIN1K3oIXG1bWsgh5mFsxi7TAq-3f0TE0Kpvb0csQIb0_1fzRH2ub5I7SSaxnBg\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -466,7 +472,7 @@
   }, {
     "name" : "envelope with trailing text",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":\"payment\"} x",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"} x",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -476,7 +482,7 @@
   }, {
     "name" : "envelope with a second value",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":\"payment\"}{}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}{}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -486,7 +492,7 @@
   }, {
     "name" : "signer as a number",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":1}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":1}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -496,7 +502,7 @@
   }, {
     "name" : "envelope with another member",
     "earlier" : [ ],
-    "body" : "{\"kid\":\"k\",\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":\"payment\"}",
+    "body" : "{\"kid\":\"k\",\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -506,7 +512,7 @@
   }, {
     "name" : "event with trailing text",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0geA\",\"sig\":\"OO6x278XOL1SKIXa9VcF4UHBg1RyUE5-YyVv0q04bY3ygZkw058ADTIWJ4UKIcuuAVRaYb3jXWR5UL4K5_JpCA\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0geA\",\"sig\":\"CrMGvPbYMEczg1Utj-LwEpA4khq0pQsSpMF5jxeB2snZwu7OMDVwLjSXDxb0cJYMsUmj3dS9OycZrA4-o4BWCw\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -516,7 +522,7 @@
   }, {
     "name" : "ts as a string",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6IjE3NjcyMjU2MDAwMDAifQ\",\"sig\":\"ErYddDvPEfLwdJ-dA_MY3qnXUpJ9x7ix3MgIAx3vLWyz-bgn8_oJ_DPfjyGct4Nmh3zn2--2GzoMsh9B-txRDw\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6IjE3NjcyMjU2MDAwMDAifQ\",\"sig\":\"MWElG9I86m073cYUcY83bv9IvYVxuxq_MnWMj3kZ_e7pMLBDwnFQT6E9afcTUTaD6eymKCCbL5YQuto55hQ0AA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -526,7 +532,7 @@
   }, {
     "name" : "audit as a number",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6MCwiZXZlbnRJZCI6ImV2ZW50LTEiLCJyZWFzb24iOiJQQVRIX05PVF9BTExPV0VEIiwicmlkIjoicmlkLWV2ZW50LTEiLCJzdXNwZWN0SW5zdCI6InNlYXJjaC0xIiwic3VzcGVjdFN2YyI6InNlYXJjaCIsInRzIjoxNzY3MjI1NjAwMDAwfQ\",\"sig\":\"hYdJXF8fG8ilwCr0wEBt7Rpko68RZb5YUZ41bcJTbqC_-ad3hoII4mWRynkzExRTrlgQOo8qACDd-eMUhZ30CA\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6MCwiZXZlbnRJZCI6ImV2ZW50LTEiLCJyZWFzb24iOiJQQVRIX05PVF9BTExPV0VEIiwicmlkIjoicmlkLWV2ZW50LTEiLCJzdXNwZWN0SW5zdCI6InNlYXJjaC0xIiwic3VzcGVjdFN2YyI6InNlYXJjaCIsInRzIjoxNzY3MjI1NjAwMDAwfQ\",\"sig\":\"QkbSLNMkhrOV7lz11HCK3jzCvlKQl-poS1q7EeHkYSUItsP1FQqk9zqJyXHGAw77eYFo2waUweZBjWlJTg47AQ\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -536,7 +542,7 @@
   }, {
     "name" : "reason as a number",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjozLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"kRu2235fpYezxa47VM-kv3hydx5YRr-565aYGitNNcM63KC6BJ0HsnmPrF0cayP_8LQdNWmkb-R0HJp4DuoGBA\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjozLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"W8_KRsQzH6oT2IiLNRQAQKtIcognoSdEIdOfJmaxb53I7QUzpyptYpCs_IqO2XKDB0bllJ7P4_bddXzCAtNPCw\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -546,7 +552,7 @@
   }, {
     "name" : "no reason",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmlkIjoicmlkLWV2ZW50LTEiLCJzdXNwZWN0SW5zdCI6InNlYXJjaC0xIiwic3VzcGVjdFN2YyI6InNlYXJjaCIsInRzIjoxNzY3MjI1NjAwMDAwfQ\",\"sig\":\"pvauybZo94KisWJzqvu_RM5_KiHjZay1D58MTjex0UoFjX5IlC3vaQCUzJXw1S3NJiB1q_Y2RFbN3rDmJQtpCw\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmlkIjoicmlkLWV2ZW50LTEiLCJzdXNwZWN0SW5zdCI6InNlYXJjaC0xIiwic3VzcGVjdFN2YyI6InNlYXJjaCIsInRzIjoxNzY3MjI1NjAwMDAwfQ\",\"sig\":\"BRJojnlWGmQ-lxsZlefP9v-CFEWODFvePlHuVyWHY_cmMg-60XDnp2KaM28AtnQ1cl3bPhosTGcJPQiEq8hLDw\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -556,7 +562,7 @@
   }, {
     "name" : "no ts",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2gifQ\",\"sig\":\"IadGg7IMLBdKdS9ghsjq6xHnUmFlzR2zwkc0jSXmAank4wgX05Q7aMhGVSJEJ9pCCX2w2LCpy16tvKpYSDagBw\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2gifQ\",\"sig\":\"M7mqAva2lmQaUw0CMHr9VmGvxoo2Z_rZ8B0yio5lUNAixqwbM7iS989cPKprEmFylCFdZv-ewqS8dOrO5zplBw\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -566,7 +572,7 @@
   }, {
     "name" : "null reason",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjpudWxsLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"_EYya9Qq9OTm9yWqaOXvzbM5arUZedLDaYP9hJVu9IbGXGFFFn7G0zZTQDL3sOD-zqoFfzs3nAnqL-1VVEBMCA\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjpudWxsLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"_uc16TLJU2NKwnzhmnOc7ktcLjpvrKaxzCqcSZfszWZ21blCSIhuERfhFfEjgTKrG5snQdP3jzRe22_w1fEiAw\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -576,7 +582,7 @@
   }, {
     "name" : "null eventId",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOm51bGwsInJlYXNvbiI6IlBBVEhfTk9UX0FMTE9XRUQiLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"nZYyxgSt87BE0PPXQ5a8BO8jnbRGr_6TUpefwCGHGNyoy1PBvURNKVm3WlWnUtjRERaVCDWMrjJBVK2Dq7ZpDA\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOm51bGwsInJlYXNvbiI6IlBBVEhfTk9UX0FMTE9XRUQiLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"L3r-8_H_codpU0JBIP0DQn78abhvBYbeVHf4YMKbn0Q3BNquL85CdrD52mF4Fso4ITcRxDwZogbKFmr1ljATAg\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -586,7 +592,7 @@
   }, {
     "name" : "eventId as a number",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOjEsInJlYXNvbiI6IlBBVEhfTk9UX0FMTE9XRUQiLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"zA2Pl4GNlXONf1PWQFiVgpES_7-GBJRNbZh27ck4j7O9pNPMFl0l_Aopp-rBI3F27Ht0QZgyLFLds-06zN1mCg\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOjEsInJlYXNvbiI6IlBBVEhfTk9UX0FMTE9XRUQiLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"E13wl13paiXCL9pO6XzTwnPewGIXVoeWQCAznEAlebE5Io2DJsFRdl94TYpgEXAApxqXKbmnIKt_rPNKI7RYDA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -596,7 +602,7 @@
   }, {
     "name" : "whitespace eventId",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiIgIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"sASo0245jqDd2e0VTZZnCJA3XYjeWYxIagLOEjkyESE6wEkwuOM2qmSdqbtLor4r4GyV7U-Zwh_tV9YnNvyICA\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiIgIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"K5ke8HkK66K9nzSOXONA9Ea-AgTdzxyzR-LFf2x_VmMzOMIDPHRRWnEQ2FIbg8DOu9ZXPKJYQibS5f6jNkKEDQ\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -614,7 +620,7 @@
   }, {
     "name" : "event with another member",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicGVlciI6InNlYXJjaCIsInJlYXNvbiI6IlBBVEhfTk9UX0FMTE9XRUQiLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"_e8NWcimrGUBwyNgFNLUimP3-YPeLMwsioHePjnemv8xoW3Mp92OX3tzpVfACpRrjBAu3Ys35EYBvoinFrJXDA\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicGVlciI6InNlYXJjaCIsInJlYXNvbiI6IlBBVEhfTk9UX0FMTE9XRUQiLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"OOguJQKIjLTmNnNUFYpYi8HfeKl1l0DvjNfMeNOj0MUKagoWqEzthMdobLhRtEVJzUI29siCxAsBwoPlFvx0Ag\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -624,7 +630,7 @@
   }, {
     "name" : "ts with a fraction",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMC41fQ\",\"sig\":\"aueKKLZJLAIcBaasZtPh2z_0uUwqqq24Nf1iuB2Suj973eDoeVIGyGXBm240iQmh1Ka2H1K_vW0WdTDHRNiPBw\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMC41fQ\",\"sig\":\"rnHN6A5DODwOkjKuyFxp6IT14qGA_pq3B9dsmOJtVnxTbEIdwx5dOuVP1OnzcWJ1o3pAxMrCJLMyzn5uVEz4BQ\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -634,7 +640,7 @@
   }, {
     "name" : "ts written with .0",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMC4wfQ\",\"sig\":\"LxU1yXlGWTZBXHfmj_sy4v8DbZpZ5OG1VPWnwxIexj_685Gns0MCHxlqp_qeHcGJoa_CfEAr5qWExm3aWxx2CA\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMC4wfQ\",\"sig\":\"QWe4MYa8TgKOVYYvXhZonDrO-BFw6Jb5hKN4wJnpmgzR97Fj5bYwIMfmZzNuA4sG7rqbO4Y970aOg61nTz-EBA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -644,7 +650,7 @@
   }, {
     "name" : "ts written with an exponent",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MS43NjcyMjU2RTEyfQ\",\"sig\":\"B-ZKmiNgBPvw30WvEYADb6RaTev8ajOpKlDYd_ohb4i4oCqNiR-92rlFyzJjctTO5rd3te6_W3UoR5z6BPs4Bw\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MS43NjcyMjU2RTEyfQ\",\"sig\":\"v2_j33fbeiFwncIV0tW5xOu2oKC5NvKAfc7TkltjOkF6ogrksFtUqCnkyFvqo3uuXa1sTsu1TUQdUT1vM50MBw\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -654,7 +660,7 @@
   }, {
     "name" : "ts of 2^53",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6OTAwNzE5OTI1NDc0MDk5Mn0\",\"sig\":\"8qjyRjWn5NjHLZtUlVINpqQcFMnuvlrU5Wo31EwtVS2_ftv5DypcC_bi7WL6jJHvxXPkQdmDY_ZDKSxB-C_rAQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6OTAwNzE5OTI1NDc0MDk5Mn0\",\"sig\":\"WJdY2Yg-fVJPHaKjJzW6MQ6F1kKBeixIbvxJv6NFjP_wgBt3dOjMgoA-Cf95zRV-ULUZRDbkrSprG87VJlaqBQ\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -664,7 +670,7 @@
   }, {
     "name" : "ts of -(2^53)",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6LTkwMDcxOTkyNTQ3NDA5OTJ9\",\"sig\":\"Kd1jKwQilXlbPJOmIBy9L6C2U-yHkR53PX1RyNozq8ZOZUEnQBmPJVumTDz27QvQXO7tjbED83mfidk6uxl8Dg\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6LTkwMDcxOTkyNTQ3NDA5OTJ9\",\"sig\":\"uHwxgLqokoqybpebMtHjThIBCD5Lm-jDMoWujlGBqcw3dyMj0xxp2Dga78GS8y6lQ81j81QO0m2WKWqawL7HCw\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -674,7 +680,7 @@
   }, {
     "name" : "ts of -(2^63)",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6LTkyMjMzNzIwMzY4NTQ3NzU4MDh9\",\"sig\":\"DzvmiPZzLukq0VgDxF8c4qNA_TyjYpQftjPS3SLRMnicFEKGnv8p0bjey5DeqcHNjNJzyn6dyaSYWoCyu32pCQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6LTkyMjMzNzIwMzY4NTQ3NzU4MDh9\",\"sig\":\"9Cl0a5AapgHs1rlG4wHXDtEUGYptvD4YJFc6jd9UXn440sqF7Ar71u7S_jkLMEA_tY0AtYik2dlKJQcrH-dnCg\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -684,7 +690,7 @@
   }, {
     "name" : "ts of 2^53 - 1, in range",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6OTAwNzE5OTI1NDc0MDk5MX0\",\"sig\":\"UZq6LUvCgvmnLtpYM_K7quwe-knD13CVe2xMwk68MgcYRruILRI4k039hoxCUNItMTe0-sOlP6fbNTR8iUDYAw\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6OTAwNzE5OTI1NDc0MDk5MX0\",\"sig\":\"9pfiMJ_zLZt4HgdZItRHZJigYPS_jTerOyrwuVbBIbb9q6Xo3JC9dI2lyJHNQ0G-acYFW12CHHEe6fg-58r9Cg\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -694,7 +700,7 @@
   }, {
     "name" : "ts of -(2^53 - 1)",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6LTkwMDcxOTkyNTQ3NDA5OTF9\",\"sig\":\"_0L05MU5ekgIvQEoBSQWxRHjkD1kOsL_XOwVZw9gJPlqRGnFslB2HmaiBuSWw18XuYbnpMS7SCfgilGd4dZDDQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6LTkwMDcxOTkyNTQ3NDA5OTF9\",\"sig\":\"8w0vXnYcO63j849woZkNjrceLHNFhfDG2vHf1jtBSrNJVa5pMl0i3tDWZ6EDbBUdundjr1knLgt-lpGabGBvCA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -704,7 +710,7 @@
   }, {
     "name" : "ts with a fraction that rounds to 2^53 - 1",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6OTAwNzE5OTI1NDc0MDk5MS40fQ\",\"sig\":\"mDkZK_vKgx72P10qKelbiqXW_4sbUPK4YaRYB2s0q3fARqS-_gQfzU9dM52JCIIots0qIrHPsauV7epJKz_3DQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6OTAwNzE5OTI1NDc0MDk5MS40fQ\",\"sig\":\"e_RiH6p8gU910wYkTLkpI9vmsRe8kAeapZeQInDOAbQYUO32QBpBdpjdcpoFTBG-0SNIwQeyv6goXUiP0aCZAQ\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -714,7 +720,7 @@
   }, {
     "name" : "null ts",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6bnVsbH0\",\"sig\":\"DGrzS8oQ-RITPcTZ0trZaGM3dKt-tckU9BOLHIXRCWZHwld1eOOCbKLzyzy-1UziqYom7rQJlTx_FHGA7DgqBw\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6bnVsbH0\",\"sig\":\"eRGd6acqDzigZe8oGXaGt5-QiagLaqbHtTVqslOFvBlCp62btk9PVdjv-r9zvJOS32QOwC1jYhhReH4ZomHpAA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -724,7 +730,7 @@
   }, {
     "name" : "payload not UTF-8",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gt_yIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"o0tGOk3R5Rx_uoOWA6ASXiy8WNadp-VE4CYmpbG2XMub1xME8LvRId3FECJisG_J6VDyuOB1_xkzyU9p6trxAg\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gt_yIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"Q-eHAs1vkzjqAsJVY6621vecwpQf9bCkOWD71quVUKy1VHqlvgrR8ZBoFqo6JRwzBVd9rL6YcPcXhPIg4SLcAQ\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -734,7 +740,7 @@
   }, {
     "name" : "payload with a byte order mark",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"77u_eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"pnK_t0ZixNnXdOu4MidWBZ1adbvZ1w1N8pgIku1fQ-5oS1SNBSQ0vEUr1zLSKqaZxUw-vz9WG0q_E8Zu8b5ICg\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"77u_eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"brKds4mddFyGfmF-FtBA9szB8ytZUPMUmmQJ72Rtx0mzDd_bWPPnqya2JrxykiYBTLM1KZH_oX7Ed_wcdhn_Ag\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -744,7 +750,7 @@
   }, {
     "name" : "whitespace around the body",
     "earlier" : [ ],
-    "body" : " \n\t{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":\"payment\"}\r\n ",
+    "body" : " \n\t{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}\r\n ",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -754,7 +760,7 @@
   }, {
     "name" : "whitespace around the payload",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"IAp7ImF1ZGl0IjpmYWxzZSwiZXZlbnRJZCI6ImV2ZW50LTEiLCJyZWFzb24iOiJQQVRIX05PVF9BTExPV0VEIiwicmlkIjoicmlkLWV2ZW50LTEiLCJzdXNwZWN0SW5zdCI6InNlYXJjaC0xIiwic3VzcGVjdFN2YyI6InNlYXJjaCIsInRzIjoxNzY3MjI1NjAwMDAwfQo\",\"sig\":\"aUzzAmxOHXHwU22iFeDkVzzTAUdXy0En_BzDrqboBaJGeZ5AzLHbPCGUagrEsPOGgvLINT8eJKTkyEi0aEdiDA\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"IAp7ImF1ZGl0IjpmYWxzZSwiZXZlbnRJZCI6ImV2ZW50LTEiLCJyZWFzb24iOiJQQVRIX05PVF9BTExPV0VEIiwicmlkIjoicmlkLWV2ZW50LTEiLCJzdXNwZWN0SW5zdCI6InNlYXJjaC0xIiwic3VzcGVjdFN2YyI6InNlYXJjaCIsInRzIjoxNzY3MjI1NjAwMDAwfQo\",\"sig\":\"8UNM1AmM-8SeUNVKjPennuA1Kz-pKVoQbUeOwmH0vo-f31kGlqkAPCbsBhBFuqB8PRA8bj1hb1so2a5LS9T_CA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -764,7 +770,7 @@
   }, {
     "name" : "body with a byte order mark",
     "earlier" : [ ],
-    "body" : "﻿{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":\"payment\"}",
+    "body" : "﻿{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -774,7 +780,7 @@
   }, {
     "name" : "bad signature, payload not base64url",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"!!\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"!!\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -784,7 +790,7 @@
   }, {
     "name" : "bad signature, payload not JSON",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"bm90IGpzb24\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"bm90IGpzb24\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -794,7 +800,7 @@
   }, {
     "name" : "no eventId and no reason",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"yIkxn3KihvULgmNN2B_4CsMGOTKJAHnC7kR8Q10lwyoBrtseNLapOqgnvIUcErVDr2LFqPGk-S0TfcZmCf_qBg\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"DAiY3gRHEblxoEFf9iU4Jh1n2vGmv2JWdUwiWZptcezdJu-dXWt9c4O8c-iVWdfp53l6ZEQAX7j9j6S2ddNMBA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -804,7 +810,7 @@
   }, {
     "name" : "payload with an overlong form",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2jArTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"xaSOLp2j1r1GNuMIGzpc7qEiaFo9Hih4i1sxfurpzhEPMv6l1XDKypAHrmbrNwe8dwGFT1K_oW8bM8JjO5KZDg\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2jArTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"C-5TUqOLkaxiVkjEs7ZmN89xYre4Ivl0jVPLxD7GaPYfG4yAn2adSZWKNSzxvVThypkgM1_EEuleuJZvut9WCg\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -814,7 +820,7 @@
   }, {
     "name" : "payload with an encoded surrogate",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJz7aCAIiwic3VzcGVjdFN2YyI6InNlYXJjaCIsInRzIjoxNzY3MjI1NjAwMDAwfQ\",\"sig\":\"OzfTMbhbibKmxQ2YCENOy03EOYXrDvALG_Y5BoE2Ax5SBopMSiIL_OLM_Z0QYQyGI5H33FoJ4NKnpu5WUplCDw\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJz7aCAIiwic3VzcGVjdFN2YyI6InNlYXJjaCIsInRzIjoxNzY3MjI1NjAwMDAwfQ\",\"sig\":\"WdkjPD9VpWBDhwiAZv48itKXTR9je1sDgBPnKTMFc8YFrOJYvTFfYM2SOfL4Oqo743Xp__SpPKFexO4WiO2iBA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -824,7 +830,7 @@
   }, {
     "name" : "null suspectSvc",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOm51bGwsInRzIjoxNzY3MjI1NjAwMDAwfQ\",\"sig\":\"vkYWO9P537dd_jRLxODLusrymOKMFILNFxqCwHkCkgh3tEJUARfuAtogVaZJN0W_cSYUKgHu8wQ6qMU_Ae32BA\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOm51bGwsInRzIjoxNzY3MjI1NjAwMDAwfQ\",\"sig\":\"1QTpTR0sskSCWA_pSOmUSR6QDjzrhnjaf3jSaW_uZniXvd_02ZggefAWq0k0vY5ZgRzXUJ4Efdk79xd2u73nBA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -834,7 +840,7 @@
   }, {
     "name" : "suspectSvc as a number",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOjEsInRzIjoxNzY3MjI1NjAwMDAwfQ\",\"sig\":\"_R1AI5D_0bWEx7Y17V-2VF2_xuxKUP-1PHvvJ8dS9gSuxk_a7HE2N9wV3tsqOfuQP9d1pZOfs8rfN8HEsm1oCg\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOjEsInRzIjoxNzY3MjI1NjAwMDAwfQ\",\"sig\":\"EGHSQyL7hf_2gZIrju8x6POaQ9AcoC9lBk4iisioEmtBO4WIeQRhPtpDH3fMj6rKttOMfLOdu8Sdiq7c0q2HBQ\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -844,7 +850,7 @@
   }, {
     "name" : "null suspectInst",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOm51bGwsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"a3FGdLRlFU8QhLx2nvG_fFsRmyxU9HBeA_YYAWfqpPyzPv2QY4hM2QdDe2vthr0dBnvZO2U6aqPhFjplxri3CQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOm51bGwsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"yU0j-z0DQRkaWQ3bILpjvhNgsIiVhDZN1oGILuhsVVDLs2woCNobJyafZPWLRqyC9aRM4seZhRzPe804ccHDBg\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -854,7 +860,7 @@
   }, {
     "name" : "suspectInst as a number",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOjEsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"e2UQTGOsG_GeC_7s0kLyGG4NIuY7JxP1q0zmGP_4wG5TyPP5X6mXyUlZrsiBojSK2hvSAC3tKkxx5LJjewVUBA\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOjEsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"nUF04tTvS5jX0hbV62A9e3DamTHp3m1ROH1oHZNTQIKlHS_klW8W36MEbxZLuR2BSfl7yuDn7UHF1IeMwEiJBQ\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -864,7 +870,7 @@
   }, {
     "name" : "null rid",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6bnVsbCwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"2D4PdHy2XFGJLNZ7jFFruzfa2F2S5AGUrqu23-aSWkeSsvHyiLtPVoasptjPF1glusytymkk8QoDqqQCjN9NBg\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6bnVsbCwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"dBbKBYkFiyRjH_GLrAjO8D5_kBsowVqZKEHEVKcfwb5UDfbZjQJZtnY6lLwcBIfzAU68vt7ACdnYzdcnZodmAg\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -874,7 +880,7 @@
   }, {
     "name" : "rid as a number",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6MSwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"d9tgytQBM_GZWdOLjZbxUtypkJ8ff0qFek4N0JpJl75L2i_zmhkBiMmck9_-ZtMchWSLeWvj0Zjj-x4pkRCbBA\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6MSwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"WnBsPk4pB_hdBSBznOIznMf_AHlF4yFAyxVLO4FPIztrbSIqzTNWFbOTus-rztAnLf0duOb_RSfBweWseG2SAA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -884,7 +890,7 @@
   }, {
     "name" : "audit as a string",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6InRydWUiLCJldmVudElkIjoiZXZlbnQtMSIsInJlYXNvbiI6IlBBVEhfTk9UX0FMTE9XRUQiLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"xaraeBoo0r3Fe_Dq-svLB7G4HxoyYj8Cun14GNamOtdFNMFVqG6N6crvIqiuNOZXOsrMn1MqbSonOQXw0bgxCA\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6InRydWUiLCJldmVudElkIjoiZXZlbnQtMSIsInJlYXNvbiI6IlBBVEhfTk9UX0FMTE9XRUQiLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"nUIKhNOJQPbkpa_uo_5bkOyt8NaDK3mQdIcxiyV8vm511CYP_-gvBUR3jW6lHzjT3N1dWzGI17wVLooQjoQmAA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -894,7 +900,7 @@
   }, {
     "name" : "no audit",
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJldmVudElkIjoiZXZlbnQtMSIsInJlYXNvbiI6IlBBVEhfTk9UX0FMTE9XRUQiLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"DUBi03iFX3Vkiz1uGsKt4FKjc4qjZ0jIbPXdu3aHVsBIuRW-JgI7dzNBHRW_cJwmb3Sgjvhgqw1qsJ2dqWmWAA\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJldmVudElkIjoiZXZlbnQtMSIsInJlYXNvbiI6IlBBVEhfTk9UX0FMTE9XRUQiLCJyaWQiOiJyaWQtZXZlbnQtMSIsInN1c3BlY3RJbnN0Ijoic2VhcmNoLTEiLCJzdXNwZWN0U3ZjIjoic2VhcmNoIiwidHMiOjE3NjcyMjU2MDAwMDB9\",\"sig\":\"512-VjZLQyA8KQGmR9Av7uOkoRA5HDAAietVn-a0sCqBtv8HUWedFfyutZ66u8t6BiyitlsdFcoTQghu6_GAAg\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -904,7 +910,7 @@
   }, {
     "name" : "payload as a number",
     "earlier" : [ ],
-    "body" : "{\"payload\":1,\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":1,\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -929,7 +935,7 @@
       "payment" : "payment-next"
     } ],
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"GOk5oYt9X0vq1Nk2G3OjQfQEWLFtJOPJKnD2EgUg1zrFNAg6sGmevzXWPcSfaBoV-QUER-viMXREveizojg6CQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"9iQoveuyp2NtTk_2irIJiwFTDNJTDLaG6OxNDeTmfgIsZa3BscUBDFF9xOdDnyGSN3U59lo6TUQBZTdDZSjCDQ\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -952,7 +958,7 @@
       "payment" : "payment-next"
     } ],
     "earlier" : [ ],
-    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"GOk5oYt9X0vq1Nk2G3OjQfQEWLFtJOPJKnD2EgUg1zrFNAg6sGmevzXWPcSfaBoV-QUER-viMXREveizojg6CQ\",\"signer\":\"payment\"}",
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"9iQoveuyp2NtTk_2irIJiwFTDNJTDLaG6OxNDeTmfgIsZa3BscUBDFF9xOdDnyGSN3U59lo6TUQBZTdDZSjCDQ\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -975,7 +981,115 @@
       "orders" : "payment-next"
     } ],
     "earlier" : [ ],
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
+    "now" : 1767225600000,
+    "uses" : 1,
+    "expected" : {
+      "refusal" : "UNKNOWN_SIGNER",
+      "event" : null
+    }
+  }, {
+    "name" : "signed over version 4's bytes, with no suite line",
+    "earlier" : [ ],
     "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"BpL6d6yVcRJuItNwB4oGzFq5TELEFiWlai6d_2GjlE6_zlJJwHoZ1H5k5lqkHd5o8CYldIQfhhm4XFr0IvfdBQ\",\"signer\":\"payment\"}",
+    "now" : 1767225600000,
+    "uses" : 1,
+    "expected" : {
+      "refusal" : "BAD_SIGNATURE",
+      "event" : null
+    }
+  }, {
+    "name" : "a signer whose only key is in a suite the responder does not implement",
+    "keyrings" : [ {
+      "payment" : "payment-mldsa44"
+    } ],
+    "earlier" : [ ],
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"UR9coynAZWFMbN9Vqfs9YL5KAEBLlkcKwOegxlGRq1BoPXEYyuO6DbEFdx0yw2pqKapOoPpkoEW-lWqUcgXiAA\",\"signer\":\"payment\"}",
+    "now" : 1767225600000,
+    "uses" : 1,
+    "expected" : {
+      "refusal" : "BAD_SIGNATURE",
+      "event" : null
+    }
+  }, {
+    "name" : "a signer whose only key is in a suite the responder does not implement, signed as ed25519",
+    "keyrings" : [ {
+      "payment" : "payment-mldsa44"
+    } ],
+    "earlier" : [ ],
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
+    "now" : 1767225600000,
+    "uses" : 1,
+    "expected" : {
+      "refusal" : "BAD_SIGNATURE",
+      "event" : null
+    }
+  }, {
+    "name" : "a signer whose only key is ed25519 bytes that are not a key",
+    "keyrings" : [ {
+      "payment" : "payment-short"
+    } ],
+    "earlier" : [ ],
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
+    "now" : 1767225600000,
+    "uses" : 1,
+    "expected" : {
+      "refusal" : "BAD_SIGNATURE",
+      "event" : null
+    }
+  }, {
+    "name" : "a signer with one unusable and one good key across two keyrings",
+    "keyrings" : [ {
+      "payment" : "payment-mldsa44"
+    }, {
+      "payment" : "payment"
+    } ],
+    "earlier" : [ ],
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
+    "now" : 1767225600000,
+    "uses" : 1,
+    "expected" : {
+      "refusal" : null,
+      "event" : {
+        "audit" : false,
+        "eventId" : "event-1",
+        "reason" : "PATH_NOT_ALLOWED",
+        "rid" : "rid-event-1",
+        "suspectInst" : "search-1",
+        "suspectSvc" : "search",
+        "ts" : 1767225600000
+      }
+    }
+  }, {
+    "name" : "a keyring holding a key the responder cannot use still verifies its other signers",
+    "keyrings" : [ {
+      "payment" : "payment",
+      "search" : "payment-mldsa44",
+      "orders" : "payment-short"
+    } ],
+    "earlier" : [ ],
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
+    "now" : 1767225600000,
+    "uses" : 1,
+    "expected" : {
+      "refusal" : null,
+      "event" : {
+        "audit" : false,
+        "eventId" : "event-1",
+        "reason" : "PATH_NOT_ALLOWED",
+        "rid" : "rid-event-1",
+        "suspectInst" : "search-1",
+        "suspectSvc" : "search",
+        "ts" : 1767225600000
+      }
+    }
+  }, {
+    "name" : "a signer in no keyring, beside a key the responder cannot use",
+    "keyrings" : [ {
+      "search" : "payment-mldsa44"
+    } ],
+    "earlier" : [ ],
+    "body" : "{\"payload\":\"eyJhdWRpdCI6ZmFsc2UsImV2ZW50SWQiOiJldmVudC0xIiwicmVhc29uIjoiUEFUSF9OT1RfQUxMT1dFRCIsInJpZCI6InJpZC1ldmVudC0xIiwic3VzcGVjdEluc3QiOiJzZWFyY2gtMSIsInN1c3BlY3RTdmMiOiJzZWFyY2giLCJ0cyI6MTc2NzIyNTYwMDAwMH0\",\"sig\":\"gIaBSJIncNeCg8DBNzo9AsV05JBXomJcvj1QJJJOPIqVSmSds3d9ltQG8oLfhKnQm2j3rEXm1WKvvOFHUqNVAA\",\"signer\":\"payment\"}",
     "now" : 1767225600000,
     "uses" : 1,
     "expected" : {
@@ -1139,6 +1253,30 @@
       "ts" : 1767225600000
     },
     "expected" : true
+  }, {
+    "name" : "PROOF_MISMATCH",
+    "event" : {
+      "audit" : false,
+      "eventId" : "event-1",
+      "reason" : "PROOF_MISMATCH",
+      "rid" : "rid-event-1",
+      "suspectInst" : "search-1",
+      "suspectSvc" : "search",
+      "ts" : 1767225600000
+    },
+    "expected" : true
+  }, {
+    "name" : "excluded: PROOF_MISMATCH naming no one",
+    "event" : {
+      "audit" : false,
+      "eventId" : "event-1",
+      "reason" : "PROOF_MISMATCH",
+      "rid" : "rid-event-1",
+      "suspectInst" : "",
+      "suspectSvc" : "",
+      "ts" : 1767225600000
+    },
+    "expected" : false
   }, {
     "name" : "excluded: OK",
     "event" : {

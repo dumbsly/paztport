@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import org.paztport.core.crypto.VerifyKey;
 
 /**
  * The schema step of reading an object (the spec's JSON reading, step 4), for a value {@link JsonReader} has read:
@@ -108,6 +109,31 @@ public final class JsonFields {
      */
     public static Map<String, String> stringMap(JsonValue.Obj o, String name) {
         return strings(object(o, name), "member " + name + " holds a value that is not a string");
+    }
+
+    /**
+     * The string member {@code name} when it is a key text by its grammar (spec wire.md, Suites); absent, of another
+     * type or malformed is refused, naming {@code name} and never the value. A key in a suite this SDK does not
+     * implement reads.
+     */
+    public static String keyText(JsonValue.Obj o, String name) {
+        String text = string(o, name);
+        if (!VerifyKey.isKeyText(text)) {
+            throw new IllegalArgumentException("member " + name + " is not a key text");
+        }
+        return text;
+    }
+
+    /**
+     * The map member {@code name}, read as {@link #stringMap(JsonValue.Obj, String)} reads one, each of whose values
+     * is a key text by its grammar; a malformed one is refused, naming {@code name} and never the value.
+     */
+    public static Map<String, String> keyTextMap(JsonValue.Obj o, String name) {
+        Map<String, String> map = stringMap(o, name);
+        if (!map.values().stream().allMatch(VerifyKey::isKeyText)) {
+            throw new IllegalArgumentException("member " + name + " holds a value that is not a key text");
+        }
+        return map;
     }
 
     private static Map<String, String> strings(JsonValue.Obj map, String refusal) {

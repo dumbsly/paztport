@@ -83,16 +83,13 @@ class Ed25519VectorsTest {
         System.out.println("SunEC alone answers otherwise on: " + wrong);
     }
 
-    /** The SDK's verify; a key the JDK refuses at decode time is a key that does not verify. */
+    /**
+     * The suite's raw check, the key as the bytes the case gives and the message whole: the cases hold the five
+     * rules alone, whatever bytes a message signs.
+     */
     private static boolean verifies(JsonNode c) {
-        PublicKey key;
-        try {
-            key = Crypto.decodePublicKey(Base64Url.decode(c.get("publicKey").textValue()));
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
-        return Crypto.verify(key, Base64Url.decode(c.get("message").textValue()),
-                Base64Url.decode(c.get("signature").textValue()));
+        return Crypto.verifyEd25519(Base64Url.decode(c.get("publicKey").textValue()),
+                Base64Url.decode(c.get("message").textValue()), Base64Url.decode(c.get("signature").textValue()));
     }
 
     /**
@@ -101,7 +98,7 @@ class Ed25519VectorsTest {
      */
     private static boolean bareLibrary(JsonNode c) {
         try {
-            // SunEC's own KeyFactory: Crypto.decodePublicKey checks the bytes before SunEC sees them
+            // SunEC's own KeyFactory: Crypto.verifyEd25519 checks the bytes before SunEC sees them
             PublicKey key = KeyFactory.getInstance("Ed25519", "SunEC").generatePublic(
                     new X509EncodedKeySpec(Base64Url.decode(c.get("publicKey").textValue())));
             Signature s = Signature.getInstance("Ed25519", "SunEC");

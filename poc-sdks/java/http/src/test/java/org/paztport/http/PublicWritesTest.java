@@ -11,14 +11,13 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import java.security.KeyPair;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.influence.InfluenceClass;
 import org.paztport.core.influence.InfluenceEntry;
@@ -113,11 +112,11 @@ class PublicWritesTest {
 
     /** A one-stamp chain from the gateway, as a receiver would have verified it. */
     private static List<Stamp> chain(String rid) {
-        KeyPair policy = Crypto.generateEd25519KeyPair();
-        KeyPair gateway = Crypto.generateEd25519KeyPair();
+        SigningKey policy = SigningKey.generate();
+        SigningKey gateway = SigningKey.generate();
         PolicyBuilder.Result built = PolicyBuilder.build(List.of(List.of("gateway", "psp")), 4,
-                NOT_AFTER, policy.getPrivate());
-        return new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> rid, System::currentTimeMillis)
+                NOT_AFTER, policy);
+        return new Stamper("gateway", "gw-1", gateway, true, () -> rid, System::currentTimeMillis)
                 .next(null, "psp", RequestBinding.compute("POST", "/charge", new byte[0]), Block.EMPTY,
                         built.bundles().get("gateway"))
                 .chain();

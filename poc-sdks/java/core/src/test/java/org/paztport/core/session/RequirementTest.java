@@ -12,7 +12,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.paztport.core.session.Requirement.Calls;
 
-/** The rule of sessions.md, "A client that requires extensions"; {@code v4.json}'s sessionRequirement replays it. */
+/** The rule of sessions.md, "A client that requires extensions"; {@code v5.json}'s sessionRequirement replays it. */
 class RequirementTest {
 
     private final Requirement none = Requirement.NONE;

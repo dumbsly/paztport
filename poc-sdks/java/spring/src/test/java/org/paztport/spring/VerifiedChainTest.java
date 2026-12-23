@@ -13,13 +13,12 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.Keyring;
 import org.paztport.core.policy.PolicyBuilder;
 import org.paztport.core.stamp.Block;
@@ -53,12 +52,12 @@ class VerifiedChainTest {
     private static final long NOW = 1_000_000L;
     private static final byte[] BODY = "{\"amount\":100}".getBytes(StandardCharsets.UTF_8);
 
-    private final KeyPair gateway = Crypto.generateEd25519KeyPair();
-    private final KeyPair orders = Crypto.generateEd25519KeyPair();
-    private final KeyPair payment = Crypto.generateEd25519KeyPair();
+    private final SigningKey gateway = SigningKey.generate();
+    private final SigningKey orders = SigningKey.generate();
+    private final SigningKey payment = SigningKey.generate();
     private final PolicyBuilder.Result policy = PolicyBuilder.build(
             List.of(List.of("gateway", "orders", "payment"), List.of("gateway", "orders")), 4, NOT_AFTER,
-            Crypto.generateEd25519KeyPair().getPrivate());
+            SigningKey.generate());
 
     @AfterEach
     void cleanup() {
@@ -78,11 +77,11 @@ class VerifiedChainTest {
         }
     }
 
-    private Verifier verifier(KeyPair ordersKey) {
+    private Verifier verifier(SigningKey ordersKey) {
         long notAfter = policy.signedRoot().notAfter();
         return new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.getPublic(), "orders",
-                        ordersKey.getPublic())), notAfter)),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.verifyKey(), "orders",
+                        ordersKey.verifyKey())), notAfter)),
                 List.of(new PinnedRoot(policy.signedRoot().rootBytes(), policy.signedRoot().rootId(), notAfter)),
                 notAfter, Set.of("gateway"), "",
                 new InMemoryNonceCache(), () -> NOW, 5000, 5000, ExtensionSettings.NONE));
@@ -95,16 +94,16 @@ class VerifiedChainTest {
 
     private InboundFilter attestOnly() {
         return new InboundFilter(verifier(orders), false, false, "payment", null, null, null,
-                new Stamper("payment", "pay-1", payment.getPrivate(), false, () -> "x", () -> NOW),
+                new Stamper("payment", "pay-1", payment, false, () -> "x", () -> NOW),
                 null, ObservationRegistry.NOOP, List.of(), ExtensionSettings.NONE);
     }
 
     /** A chain gateway to orders to payment, the last stamp signed by {@code ordersKey}. */
-    private MockHttpServletRequest request(KeyPair ordersKey) {
-        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> "rid-1", () -> NOW)
+    private MockHttpServletRequest request(SigningKey ordersKey) {
+        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway, true, () -> "rid-1", () -> NOW)
                 .next(null, "orders", RequestBinding.compute("POST", "/orders", "{}".getBytes()), Block.EMPTY,
                         policy.bundles().get("gateway"));
-        Stamper.Stamped ord = new Stamper("orders", "ord-1", ordersKey.getPrivate(), false, () -> "x", () -> NOW)
+        Stamper.Stamped ord = new Stamper("orders", "ord-1", ordersKey, false, () -> "x", () -> NOW)
                 .next(gw.chain(), "payment", RequestBinding.compute("POST", "/pay", BODY), Block.EMPTY,
                         policy.bundles().get("orders"));
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/pay");
@@ -121,7 +120,7 @@ class VerifiedChainTest {
     private static MockHttpServletRequest forged() {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/pay");
         request.addHeader(PaztportHeaders.CHAIN, HttpWire.encodeChain(List.of(new Stamp("gateway", "gw-1", "rid-f",
-                NOW, "", "payment", RequestBinding.compute("POST", "/pay", BODY), Block.EMPTY.commit(), "",
+                NOW, "", "payment", RequestBinding.compute("POST", "/pay", BODY), Block.EMPTY.commit(), "", "",
                 ""))));
         request.setContent(BODY);
         return request;
@@ -144,7 +143,7 @@ class VerifiedChainTest {
     @Test
     void auditFailureDoesNotMark() throws Exception {
         // Signed by a key the keyring does not hold: audit serves it, but it did not verify.
-        Capture seen = run(filter(VerificationMode.AUDIT, false), request(Crypto.generateEd25519KeyPair()));
+        Capture seen = run(filter(VerificationMode.AUDIT, false), request(SigningKey.generate()));
         assertNotNull(seen.inbound, "the request was served");
         assertNull(seen.verified);
     }

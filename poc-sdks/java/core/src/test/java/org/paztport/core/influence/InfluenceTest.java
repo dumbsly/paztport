@@ -159,7 +159,7 @@ class InfluenceTest {
 
     /** An OK offline result over one stamp whose block is {@code block}, from a verifier acting on {@code actsOn}. */
     private static OfflineResult okAt(Set<String> actsOn, Block block) {
-        Stamp stamp = new Stamp("gateway", "gw-1", "rid-1", 1L, "", "orders", "b", "", "", "sig");
+        Stamp stamp = new Stamp("gateway", "gw-1", "rid-1", 1L, "", "orders", "b", "", "", "", "sig");
         return new OfflineResult(ReasonCode.OK, "", "", new HandOver(true, List.of(stamp), List.of(block),
                 ExtensionSettings.of(actsOn, null)));
     }

@@ -11,7 +11,6 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -19,8 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.internal.JsonReader;
 import org.paztport.core.internal.JsonValue;
 import org.paztport.core.internal.JsonWriter;
@@ -38,25 +36,25 @@ class HttpSessionsTest {
     /** The validity window of the fixture roots and keyrings: 2100-01-01, beyond any clock here. */
     private static final long NOT_AFTER = 4_102_444_800_000L;
 
-    private final KeyPair shopPolicy = Crypto.generateEd25519KeyPair();
+    private final SigningKey shopPolicy = SigningKey.generate();
     private final KeyringFile shopKeyring = KeyringFile.sign(Map.of("orders",
-            pub(Crypto.generateEd25519KeyPair())), pub(shopPolicy), NOT_AFTER, shopPolicy.getPrivate());
-    private final KeyPair pspPolicy = Crypto.generateEd25519KeyPair();
-    private final KeyPair pspKey = Crypto.generateEd25519KeyPair();
+            pub(SigningKey.generate())), pub(shopPolicy), NOT_AFTER, shopPolicy);
+    private final SigningKey pspPolicy = SigningKey.generate();
+    private final SigningKey pspKey = SigningKey.generate();
     private final PartnerSessions sessions = partner(PartnerSessions.DEFAULT_MAX_SESSIONS_PER_PEER);
     private final PeerCert orders = new PeerCert(new Peer("orders", "10.0.0.8"), "CN=shop CA");
 
     private PartnerSessions partner(int maxSessionsPerPeer) {
         return PartnerSessions.builder()
-            .ownRoot(PolicyBuilder.build(List.of(List.of("psp", "ledger")), 4, NOT_AFTER, pspPolicy.getPrivate())
+            .ownRoot(PolicyBuilder.build(List.of(List.of("psp", "ledger")), 4, NOT_AFTER, pspPolicy)
                     .signedRoot())
             .ownKeyring(KeyringFile.sign(Map.of("psp", pub(pspKey)), pub(pspPolicy), NOT_AFTER,
-                    pspPolicy.getPrivate()))
+                    pspPolicy))
             .ownPolicyKey(pub(pspPolicy))
             .ownService("psp")
-            .ownServiceKey(pspKey.getPrivate())
+            .ownServiceKey(pspKey)
             .ownReplyCert(ReplyCert.issue(pub(pspPolicy), "psp", pub(pspKey),
-                    System.currentTimeMillis() + 7 * 86_400_000L, pspPolicy.getPrivate()))
+                    System.currentTimeMillis() + 7 * 86_400_000L, pspPolicy))
             .pinnedClientKeys(Set.of(pub(shopPolicy)))
             .clientOrigins(Set.of("orders"))
             .callMaxAgeMs(5000)
@@ -64,8 +62,8 @@ class HttpSessionsTest {
             .build();
     }
 
-    private static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    private static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 
     private byte[] request(String nonce) {
@@ -208,7 +206,7 @@ class HttpSessionsTest {
         Map<String, JsonValue> noRingWindow = members(request(Sessions.newNonce()));
         noRingWindow.remove("clientKeyringNotAfter");
         Map<String, JsonValue> noRootWindow = members(SessionRequest.of(
-                PolicyBuilder.build(List.of(List.of("orders", "psp")), 4, NOT_AFTER, shopPolicy.getPrivate())
+                PolicyBuilder.build(List.of(List.of("orders", "psp")), 4, NOT_AFTER, shopPolicy)
                         .signedRoot(), pub(shopPolicy), shopKeyring, Sessions.newNonce()).toJson()
                 .getBytes(StandardCharsets.UTF_8));
         Map<String, JsonValue> root = new LinkedHashMap<>(((JsonValue.Obj) noRootWindow.get("clientRoot")).members());

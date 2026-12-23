@@ -760,7 +760,7 @@ class DispatchCheckTest {
         private Exchange exchange(String method, String target, String rcv, String rewrite, String contentType,
                 byte[] body) throws Exception {
             String rid = UUID.randomUUID().toString();
-            Stamper.Stamped sent = new Stamper("gateway", "gw-1", world.gateway.getPrivate(), true, () -> rid,
+            Stamper.Stamped sent = new Stamper("gateway", "gw-1", world.gateway, true, () -> rid,
                     System::currentTimeMillis).next(null, rcv, RequestBinding.compute(method, target, body),
                     Block.EMPTY, built.bundles().get("gateway"));
             HttpRequest.Builder request = TestHttp.request(URI.create("http://127.0.0.1:" + port + target))
@@ -784,8 +784,8 @@ class DispatchCheckTest {
         Verifier gatewayVerifier() {
             long notAfter = OperationWorld.NOT_AFTER;
             return new Verifier(new VerifierConfig(
-                    List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", world.gateway.getPublic(),
-                            "orders", world.orders.getPublic(), "payment", world.payment.getPublic())), notAfter)),
+                    List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", world.gateway.verifyKey(),
+                            "orders", world.orders.verifyKey(), "payment", world.payment.verifyKey())), notAfter)),
                     List.of(new PinnedRoot(built.signedRoot().rootBytes(), built.signedRoot().rootId(), notAfter)),
                     notAfter, Set.of("gateway"), "", new InMemoryNonceCache(330_000), System::currentTimeMillis,
                     30_000, 300_000, ExtensionSettings.NONE));

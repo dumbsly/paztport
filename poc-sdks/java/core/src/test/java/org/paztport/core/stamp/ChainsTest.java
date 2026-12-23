@@ -8,12 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.security.KeyPair;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.internal.JsonValue;
 import org.paztport.core.internal.JsonWriter;
@@ -21,9 +20,9 @@ import org.paztport.core.verify.ReasonCode;
 
 class ChainsTest {
 
-    private static final KeyPair KEY = Crypto.generateEd25519KeyPair();
+    private static final SigningKey KEY = SigningKey.generate();
     private static final Stamp SIGNED =
-            Stamp.sign("pi", "pi-1", "rid-1", 1000, "s", "next", "b", "", "", KEY.getPrivate());
+            Stamp.sign("pi", "pi-1", "rid-1", 1000, "s", "next", "b", "", "", "", KEY);
 
     /** The signed stamp's members, to change before writing them out. */
     private static Map<String, JsonValue> signedStamp() {
@@ -60,17 +59,58 @@ class ChainsTest {
     }
 
     @Test
-    void versionMustBeExactlyFour() {
+    void versionMustBeExactlyFive() {
         Map<String, JsonValue> none = signedStamp();
         none.remove("v");
         rejects(ReasonCode.CHAIN_MISSING, chain(none));
         Map<String, JsonValue> text = signedStamp();
-        text.put("v", new JsonValue.Str("4"));
+        text.put("v", new JsonValue.Str("5"));
         rejects(ReasonCode.CHAIN_MISSING, chain(text));
         Map<String, JsonValue> three = signedStamp();
         three.put("v", new JsonValue.Int(3));
         rejects(ReasonCode.CHAIN_MISSING, chain(three));
+        Map<String, JsonValue> four = signedStamp();
+        four.put("v", new JsonValue.Int(4));
+        rejects(ReasonCode.CHAIN_MISSING, chain(four));
         assertTrue(Chains.parse(chain(signedStamp())).ok());
+    }
+
+    /**
+     * A stamp has twelve members: one with no proof, as version 4 wrote it, or a proof that is no string, does not
+     * read.
+     */
+    @Test
+    void aStampWithoutAStringProofDoesNotRead() {
+        Map<String, JsonValue> none = signedStamp();
+        none.remove("proof");
+        rejects(ReasonCode.CHAIN_MISSING, chain(none));
+        Map<String, JsonValue> asVersionFour = signedStamp();
+        asVersionFour.remove("proof");
+        asVersionFour.put("v", new JsonValue.Int(4));
+        rejects(ReasonCode.CHAIN_MISSING, chain(asVersionFour));
+        rejects(ReasonCode.CHAIN_MISSING, chainWith("proof", "null"));
+        rejects(ReasonCode.CHAIN_MISSING, chainWith("proof", "7"));
+        rejects(ReasonCode.CHAIN_MISSING, chainWith("proof", "{}"));
+    }
+
+    /** No length is checked at reading: a sig's is its suite's to judge, and proof and prev are compared as text. */
+    @Test
+    void noLengthIsCheckedAtReading() {
+        for (String sig : new String[] {"", "AA", Base64Url.encode(new byte[63]), Base64Url.encode(new byte[65]),
+                Base64Url.encode(new byte[2420])}) {
+            Map<String, JsonValue> s = signedStamp();
+            s.put("sig", new JsonValue.Str(sig));
+            assertTrue(Chains.parse(chain(s)).ok(), "a sig of " + sig.length() + " characters reads");
+        }
+        for (String member : new String[] {"proof", "prev"}) {
+            for (String value : new String[] {"", "x", "not base64url!", "A".repeat(500)}) {
+                Map<String, JsonValue> s = signedStamp();
+                s.put(member, new JsonValue.Str(value));
+                ParsedChain p = Chains.parse(chain(s));
+                assertTrue(p.ok(), member + " " + value);
+                assertEquals(value, member.equals("proof") ? p.stamps().get(0).proof() : p.stamps().get(0).prev());
+            }
+        }
     }
 
     /** Version 3's member: a stamp carrying infl in place of ext, or beside it, does not read. */
@@ -200,8 +240,8 @@ class ChainsTest {
     }
 
     @Test
-    void aStampWhoseVersionIsNotFourDoesNotParse() {
-        for (int version : new int[] {1, 2, 3, 5}) {
+    void aStampWhoseVersionIsNotFiveDoesNotParse() {
+        for (int version : new int[] {1, 2, 3, 4, 6}) {
             Map<String, JsonValue> odd = signedStamp();
             odd.put("v", new JsonValue.Int(version));
             rejects(ReasonCode.CHAIN_MISSING, chain(odd));
@@ -221,10 +261,10 @@ class ChainsTest {
     @Test
     void aChainInWireMemberOrderIsChainMissing() {
         Stamp s = SIGNED;
-        String wireOrder = "[{\"v\":4,\"svc\":\"" + s.svc() + "\",\"inst\":\"" + s.inst() + "\",\"rid\":\"" + s.rid()
+        String wireOrder = "[{\"v\":5,\"svc\":\"" + s.svc() + "\",\"inst\":\"" + s.inst() + "\",\"rid\":\"" + s.rid()
                 + "\",\"ts\":" + s.ts() + ",\"sess\":\"" + s.sess() + "\",\"rcv\":\"" + s.rcv() + "\",\"bind\":\""
-                + s.bind() + "\",\"ext\":\"" + s.ext() + "\",\"prev\":\"" + s.prev() + "\",\"sig\":\"" + s.sig()
-                + "\"}]";
+                + s.bind() + "\",\"ext\":\"" + s.ext() + "\",\"proof\":\"" + s.proof() + "\",\"prev\":\"" + s.prev()
+                + "\",\"sig\":\"" + s.sig() + "\"}]";
         rejects(ReasonCode.CHAIN_MISSING, wireOrder);
         rejects(ReasonCode.CHAIN_MISSING, "[ " + SIGNED.toJson() + " ]");
         assertEquals(List.of(SIGNED), Chains.parse("[" + SIGNED.toJson() + "]").stamps());
@@ -247,8 +287,8 @@ class ChainsTest {
     @Test
     void routeFromRcv() {
         List<Stamp> stamps = List.of(
-                Stamp.sign("gateway", "g-1", "rid-1", 1000, "", "orders#createOrder", "b", "", "", KEY.getPrivate()),
-                Stamp.sign("orders", "o-1", "rid-1", 1000, "", "payment#charge", "b", "", "x", KEY.getPrivate()));
+                Stamp.sign("gateway", "g-1", "rid-1", 1000, "", "orders#createOrder", "b", "", "", "", KEY),
+                Stamp.sign("orders", "o-1", "rid-1", 1000, "", "payment#charge", "b", "", "", "x", KEY));
         assertEquals("gateway/orders#createOrder/payment#charge", Chains.route(stamps, true));
         assertEquals("gateway/orders#createOrder", Chains.route(stamps, false));
     }

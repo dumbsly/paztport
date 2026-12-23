@@ -23,7 +23,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +34,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.ContentLabel;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.influence.InfluenceClass;
@@ -42,6 +43,7 @@ import org.paztport.core.influence.InfluenceEntry;
 import org.paztport.core.intent.Intent;
 import org.paztport.core.intent.IntentFacts;
 import org.paztport.core.policy.Keyring;
+import org.paztport.core.policy.MerkleProof;
 import org.paztport.core.policy.OperationTable;
 import org.paztport.core.policy.PolicyBuilder;
 import org.paztport.core.stamp.Block;
@@ -74,12 +76,12 @@ class HttpCallerTest {
     private static final URI ORDERS = URI.create("http://orders:8080/orders");
     private static final byte[] NO_BODY = new byte[0];
 
-    private final KeyPair gateway = Crypto.generateEd25519KeyPair();
-    private final KeyPair orders = Crypto.generateEd25519KeyPair();
+    private final SigningKey gateway = SigningKey.generate();
+    private final SigningKey orders = SigningKey.generate();
     private final PolicyBuilder.Result policy = PolicyBuilder.build(
             List.of(List.of("gateway", "orders", "payment"), List.of("gateway", "orders"),
                     List.of("gateway", "search")), 4, NOT_AFTER,
-            Crypto.generateEd25519KeyPair().getPrivate());
+            SigningKey.generate());
 
     private final ListAppender<ILoggingEvent> traces = new ListAppender<>();
     private final Logger traceLog = (Logger) LoggerFactory.getLogger("PAZTPORT_TRACE");
@@ -112,19 +114,19 @@ class HttpCallerTest {
     private Verifier gatewayVerifier(ExtensionSettings settings) {
         long notAfter = policy.signedRoot().notAfter();
         return new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.getPublic(), "orders",
-                        orders.getPublic())), notAfter)),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.verifyKey(), "orders",
+                        orders.verifyKey())), notAfter)),
                 List.of(new PinnedRoot(policy.signedRoot().rootBytes(), policy.signedRoot().rootId(), notAfter)),
                 notAfter, Set.of("gateway"), "",
                 new InMemoryNonceCache(), () -> 2500L, 5000, 5000, settings));
     }
 
     private Stamper gatewayStamper() {
-        return new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> "rid-1", () -> 1000L);
+        return new Stamper("gateway", "gw-1", gateway, true, () -> "rid-1", () -> 1000L);
     }
 
     private Stamper ordersStamper() {
-        return new Stamper("orders", "ord-1", orders.getPrivate(), false, () -> "x", () -> 2000L);
+        return new Stamper("orders", "ord-1", orders, false, () -> "x", () -> 2000L);
     }
 
     /** Gateway's caller, which holds its proofs but checks no response. */
@@ -180,6 +182,10 @@ class HttpCallerTest {
         assertEquals("", chain.get(0).ext(), "it acts on no extension and no requirement is asked");
         assertEquals(sent.sent().chain(), chain, "the header carries the chain that was stamped");
         assertNotNull(sent.headers().get(PaztportHeaders.PROOF), "proof for gateway/orders must be attached");
+        // wire.md, HTTP: the last stamp's proof commits to the proof in X-Path-Proof, the very bytes sent.
+        assertEquals(Base64Url.encode(Crypto.sha256(Base64Url.decode(sent.headers().get(PaztportHeaders.PROOF)))),
+                chain.get(0).proof(), "the caller's own stamp commits to the proof it sends");
+        assertEquals(MerkleProof.commit(sent.sent().proof()), chain.get(0).proof());
     }
 
     /** Orders' caller, acting on influence. */
@@ -255,9 +261,9 @@ class HttpCallerTest {
                 policy.bundles().get("gateway"));
         Stamper.Stamped atPayment = ordersStamper().next(atOrders.chain(), "payment", "b", other,
                 policy.bundles().get("orders"));
-        KeyPair payment = Crypto.generateEd25519KeyPair();
+        SigningKey payment = SigningKey.generate();
         HttpCaller paymentCaller = HttpCaller.builder("payment",
-                new Stamper("payment", "pay-1", payment.getPrivate(), false, () -> "x", () -> 3000L))
+                new Stamper("payment", "pay-1", payment, false, () -> "x", () -> 3000L))
                 .extensions(ACTS_ON_INFLUENCE).build();
 
         HttpCaller.Outbound sent = paymentCaller.stamp("POST", URI.create("http://search/find"), NO_BODY,
@@ -342,8 +348,8 @@ class HttpCallerTest {
     }
 
     /** A stamper for {@code svc} that counts each stamp it signs in {@code signed}, by the times it reads its clock. */
-    private static Stamper counting(String svc, KeyPair key, boolean origin, AtomicInteger signed) {
-        return new Stamper(svc, svc + "-1", key.getPrivate(), origin, () -> "rid-1", () -> {
+    private static Stamper counting(String svc, SigningKey key, boolean origin, AtomicInteger signed) {
+        return new Stamper(svc, svc + "-1", key, origin, () -> "rid-1", () -> {
             signed.incrementAndGet();
             return 2000L;
         });
@@ -442,7 +448,7 @@ class HttpCallerTest {
         List<Stamp> inbound = gatewayStamper().next(null, "orders", "b", Block.EMPTY, policy.bundles().get("gateway"))
                 .chain();
         AtomicInteger signed = new AtomicInteger();
-        Stamper counting = new Stamper("orders", "ord-1", orders.getPrivate(), false, () -> "x",
+        Stamper counting = new Stamper("orders", "ord-1", orders, false, () -> "x",
                 () -> {
                     signed.incrementAndGet();
                     return 2000L;
@@ -499,7 +505,7 @@ class HttpCallerTest {
     @Test
     void inboundBlocksWithNoInboundChainAreRefusedBeforeSigning() {
         AtomicInteger signed = new AtomicInteger();
-        Stamper counting = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> "rid-1", () -> {
+        Stamper counting = new Stamper("gateway", "gw-1", gateway, true, () -> "rid-1", () -> {
             signed.incrementAndGet();
             return 1000L;
         });
@@ -516,7 +522,7 @@ class HttpCallerTest {
 
     /** Orders' stamper, counting each stamp it signs by the clock reads it makes, one per stamp. */
     private Stamper countingOrdersStamper(AtomicInteger signed) {
-        return new Stamper("orders", "ord-1", orders.getPrivate(), false, () -> "x", () -> {
+        return new Stamper("orders", "ord-1", orders, false, () -> "x", () -> {
             signed.incrementAndGet();
             return 2000L;
         });
@@ -543,6 +549,7 @@ class HttpCallerTest {
                 utf8("{}"));
 
         assertNull(sent.headers().get(PaztportHeaders.PROOF));
+        assertEquals("", chainOf(sent.headers()).get(0).proof(), "no proof sent, so the stamp commits to none");
     }
 
     @Test
@@ -683,7 +690,7 @@ class HttpCallerTest {
 
     private final PolicyBuilder.Result opsPolicy = PolicyBuilder.build(
             List.of(List.of("gateway", "orders#getOrder"), List.of("gateway", "orders#findOrders"),
-                    List.of("gateway", "payment")), 4, NOT_AFTER, Crypto.generateEd25519KeyPair().getPrivate());
+                    List.of("gateway", "payment")), 4, NOT_AFTER, SigningKey.generate());
 
     private HttpCaller.Builder gatewayOpsCaller() {
         return HttpCaller.builder("gateway", gatewayStamper()).bundle(opsPolicy.bundles().get("gateway"));
@@ -693,8 +700,8 @@ class HttpCallerTest {
     private Verifier gatewayOpsVerifier() {
         long notAfter = opsPolicy.signedRoot().notAfter();
         return new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.getPublic(), "orders",
-                        orders.getPublic())), notAfter)),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.verifyKey(), "orders",
+                        orders.verifyKey())), notAfter)),
                 List.of(new PinnedRoot(opsPolicy.signedRoot().rootBytes(), opsPolicy.signedRoot().rootId(),
                         notAfter)),
                 notAfter, Set.of("gateway"), "",
@@ -729,7 +736,7 @@ class HttpCallerTest {
                         new OperationTable.Condition("mode", "refund"))));
         PolicyBuilder.Result policy = PolicyBuilder.build(
                 List.of(List.of("gateway", "payment#charge"), List.of("gateway", "payment#refund")), 4, NOT_AFTER,
-                Crypto.generateEd25519KeyPair().getPrivate());
+                SigningKey.generate());
         HttpCaller caller = HttpCaller.builder("gateway", gatewayStamper()).bundle(policy.bundles().get("gateway"))
                 .operations(List.of(payment)).build();
 
@@ -809,7 +816,7 @@ class HttpCallerTest {
 
     private final PolicyBuilder.Result keysPolicy = PolicyBuilder.build(
             List.of(List.of("gateway", "orders#reserve"), List.of("gateway", "orders")), 4, NOT_AFTER,
-            Crypto.generateEd25519KeyPair().getPrivate());
+            SigningKey.generate());
 
     /** A nonce cache that remembers, in order, every key it is asked about. */
     private static final class Recording implements NonceCache {
@@ -832,8 +839,8 @@ class HttpCallerTest {
     private HttpCaller.Builder gatewayKeysCaller(Stamper stamper, NonceCache nonces) {
         long notAfter = keysPolicy.signedRoot().notAfter();
         Verifier verifier = new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.getPublic(), "orders",
-                        orders.getPublic())), notAfter)),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.verifyKey(), "orders",
+                        orders.verifyKey())), notAfter)),
                 List.of(new PinnedRoot(keysPolicy.signedRoot().rootBytes(), keysPolicy.signedRoot().rootId(),
                         notAfter)),
                 notAfter, Set.of("gateway"), "", nonces, () -> 2500L, 5000, 5000, ExtensionSettings.NONE));
@@ -858,7 +865,7 @@ class HttpCallerTest {
     @Test
     void keyedCallWithoutValueIsRefused() {
         AtomicInteger signed = new AtomicInteger();
-        Stamper counting = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> "rid-1",
+        Stamper counting = new Stamper("gateway", "gw-1", gateway, true, () -> "rid-1",
                 () -> {
                     signed.incrementAndGet();
                     return 1000L;
@@ -1176,7 +1183,7 @@ class HttpCallerTest {
     void outsideAScopeNothingIsRecordedOrCarried() {
         // A scheduled job or a startup runner: no request, so no scope, on a thread that is reused.
         AtomicInteger rids = new AtomicInteger();
-        Stamper stamper = new Stamper("gateway", "gw-1", gateway.getPrivate(), true,
+        Stamper stamper = new Stamper("gateway", "gw-1", gateway, true,
                 () -> "rid-" + rids.incrementAndGet(), () -> 1000L);
         HttpCaller caller = HttpCaller.builder("gateway", stamper).bundle(policy.bundles().get("gateway"))
                 .verifier(gatewayVerifier()).build();

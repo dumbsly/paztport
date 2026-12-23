@@ -7,13 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.MalformedJsonException;
 import org.paztport.core.internal.JsonReader;
 import org.paztport.core.internal.JsonValue;
@@ -28,12 +27,12 @@ class SessionRequestTest {
     private static final long NOT_AFTER = 4_102_444_800_000L;
 
     private static SessionRequest request(boolean withRoot) {
-        KeyPair policy = Crypto.generateEd25519KeyPair();
-        String pin = Base64Url.encode(Crypto.encodePublicKey(policy.getPublic()));
+        SigningKey policy = SigningKey.generate();
+        String pin = policy.verifyKey().text();
         SignedRoot root = withRoot ? SignedRoot.sign(Crypto.sha256("r".getBytes(StandardCharsets.UTF_8)), "v1",
-                NOT_AFTER, policy.getPrivate()) : null;
-        return SessionRequest.of(root, pin, KeyringFile.sign(Map.of("payment", "payment-key"), pin, NOT_AFTER,
-                policy.getPrivate()), Sessions.newNonce());
+                NOT_AFTER, policy) : null;
+        return SessionRequest.of(root, pin, KeyringFile.sign(Map.of("payment", "mldsa44.AAAA"), pin, NOT_AFTER,
+                policy), Sessions.newNonce());
     }
 
     /** The request's members as the SDK reads them, for a test to alter and write back as its JCS text. */
@@ -100,7 +99,7 @@ class SessionRequestTest {
 
     @Test
     void anEmptyKeyringSignatureIsRefusedWhenBuilt() {
-        Map<String, String> ring = Map.of("payment", "payment-key");
+        Map<String, String> ring = Map.of("payment", "mldsa44.AAAA");
         assertThrows(IllegalArgumentException.class,
                 () -> new SessionRequest(null, "pin", ring, "", NOT_AFTER, "nonce"));
         assertThrows(NullPointerException.class,

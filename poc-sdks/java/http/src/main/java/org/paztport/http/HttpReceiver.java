@@ -39,7 +39,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * A service's receiver for version 4 over HTTP, with no web framework and no request scope: given one request as it
+ * A service's receiver for version 5 over HTTP, with no web framework and no request scope: given one request as it
  * arrived and the peer the transport authenticated, it decides whether the request is refused, what the handler starts
  * from, and whether the response may be attested, and says so in an {@link Accepted}. A framework's adapter reads the
  * request, calls {@link #accept}, then writes the refusal or runs the handler, and hands the complete response to

@@ -9,11 +9,10 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.security.KeyPair;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 
 class PolicyBuilderTest {
 
@@ -27,10 +26,10 @@ class PolicyBuilderTest {
             List.of("gateway", "orders"),
             List.of("gateway", "search"));
 
-    private final KeyPair policy = Crypto.generateEd25519KeyPair();
+    private final SigningKey policy = SigningKey.generate();
 
     private PolicyBuilder.Result build(List<List<String>> paths) {
-        return PolicyBuilder.build(paths, DEPTH, NOT_AFTER, policy.getPrivate());
+        return PolicyBuilder.build(paths, DEPTH, NOT_AFTER, policy);
     }
 
     @Test
@@ -83,7 +82,7 @@ class PolicyBuilderTest {
     @Test
     void signedRootVerifiesWithThePolicyPublicKey() {
         PolicyBuilder.Result r = build(POC_PATHS);
-        assertTrue(r.signedRoot().verify(policy.getPublic()));
+        assertTrue(r.signedRoot().verify(policy.verifyKey()));
     }
 
     @Test

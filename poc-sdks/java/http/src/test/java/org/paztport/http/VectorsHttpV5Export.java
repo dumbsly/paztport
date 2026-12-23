@@ -18,13 +18,6 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.GeneralSecurityException;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.PrivateKey;
-import java.security.PublicKey;
-import java.security.SecureRandom;
-import java.security.spec.NamedParameterSpec;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -35,8 +28,11 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.paztport.core.RawEd25519;
 import org.paztport.core.Vectors;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.BoundaryInfluence;
 import org.paztport.core.influence.ContentLabel;
@@ -46,6 +42,7 @@ import org.paztport.core.influence.InfluenceEntry;
 import org.paztport.core.policy.Keyring;
 import org.paztport.core.policy.MerkleProof;
 import org.paztport.core.policy.OperationTable;
+import org.paztport.core.policy.ProofBundle;
 import org.paztport.core.stamp.Bindings;
 import org.paztport.core.stamp.Block;
 import org.paztport.core.stamp.Chains;
@@ -65,20 +62,22 @@ import org.paztport.http.wire.PaztportHeaders;
 import org.paztport.http.wire.RequestBinding;
 
 /**
- * Builds {@code spec/vectors/http-v4.json} and replays it. It is deterministic: the clock, rid and timestamps are
- * fixed, the one new key is derived by {@code v4.json}'s rule, and Ed25519 signs deterministically, so {@link #build}
- * reproduces the committed bytes and {@code VectorsHttpV4Test} pins them. The writer is opt-in. This class is not
+ * Builds {@code spec/vectors/http-v5.json} and replays it. It is deterministic: the clock, rid and timestamps are
+ * fixed, the one new key is derived by {@code v5.json}'s rule, and Ed25519 signs deterministically, so {@link #build}
+ * reproduces the committed bytes and {@code VectorsHttpV5Test} pins them. The writer is opt-in. This class is not
  * matched by Surefire's default includes, so name it: {@code (cd poc-sdks/java && mvn -q -pl core,http test
- * -Dtest=VectorsHttpV4Export -Dpaztport.exportHttpVectors=true -Dvectors.out=<repo>/poc-sdks/spec/vectors/http-v4.json
- * -Dsurefire.failIfNoSpecifiedTests=false)}. {@link #build} replays every case it records, so an export can never
- * record a wrong answer.
+ * -Dtest=VectorsHttpV5Export -Dpaztport.exportHttpVectors=true -Dvectors.out=<repo>/poc-sdks/spec/vectors/http-v5.json
+ * -Dsurefire.failIfNoSpecifiedTests=false)}. Every expected answer is written here by hand from the spec, and
+ * {@link #build} replays every case it records against it, so an export fails rather than record what the code
+ * happens to do.
  */
-class VectorsHttpV4Export {
+class VectorsHttpV5Export {
 
-    private static final String ABOUT = "Paztport version 4 over HTTP: conformance vectors. The keys, the `mesh` and"
-            + " `ops` policies and their proofs are the ones in v4.json, by name; only the `payment` key is new,"
-            + " derived by v4.json's rule (seed = SHA-256(utf8(\"paztport-v3-vector-key:payment\")), the same PKCS#8"
-            + " and SPKI encodings, both base64url), and the boundary key below is"
+    private static final String ABOUT = "Paztport version 5 over HTTP: conformance vectors. The keys, the `mesh` and"
+            + " `ops` policies and their proofs are the ones in v5.json, by name; only the `payment` key is new,"
+            + " derived by v5.json's rule (seed = SHA-256(utf8(\"paztport-v3-vector-key:payment\")), the same PKCS#8"
+            + " and SPKI encodings, each written as its key text, `ed25519.` then the base64url), and the boundary key"
+            + " below, which keys a MAC and so is no key text, is"
             + " SHA-256(utf8(\"paztport-http-v3-vector-boundary-key\")), base64url. The v3 in these seed strings,"
             + " and in those `rules.about` gives, is historical: version 3's vectors over HTTP used them, and keeping"
             + " them keeps every key, root and nonce they derive unchanged. resultHash maps a status and body"
@@ -87,16 +86,22 @@ class VectorsHttpV4Export {
             + " whether it is Paztport's: it begins with `X-Path-`, compared case-insensitively over ASCII. A"
             + " responses case is a request chain `sent` from gateway to orders to payment, with the blocks"
             + " `sentBlocks` sent beside it, one per stamp, and the `responseHeader` payment returned; the caller"
-            + " `orders` checks it against `status` and `body` (hex) with the proof that the v4.json `policy` it"
-            + " names holds for `proofRoute`, as a verifier that acts on the extensions in `actsOn` and carries the"
+            + " `orders` checks it against `status` and `body` (hex) with the proof that the v5.json `policy` it"
+            + " names holds for `proofRoute`, which is the proof the caller sent: unless a case's name says otherwise,"
+            + " the caller's own request stamp, the last of `sent`, commits to it, the stamps before it and the"
+            + " response stamp hold \"\", and check 8b compares the caller's own stamp alone. It checks as a"
+            + " verifier that acts on the extensions in `actsOn` and carries the"
             + " names in `allowedExtensions` (null for unset, which carries any name), whose policy window ends at"
             + " `policyNotAfter` and whose clock reads `now`, running the check `uses` times against one nonce cache"
             + " of nonceTtlMs that already holds `spent` (none when absent), each nonce key the JCS text of its array"
             + " of strings. It expects the last result, {reason, suspectSvc, suspectInst, handOver, resultHash}:"
             + " handOver is null unless the reason is OK, and then has one member per name in actsOn ({} where actsOn"
             + " is empty), each an array of {svc, items}, one per stamp of the sent chain and then the response"
-            + " stamp, items null where the stamp's block does not name the extension, as v4.json's verify cases"
-            + " record it. The responses cases"
+            + " stamp, items null where the stamp's block does not name the extension, as v5.json's verify cases"
+            + " record it. Where a responses case has `keySpent`, it says whether the response's nonce key, the JCS"
+            + " of [rid, the last rcv of `sent`, \"resp\"] with `key` before \"resp\" where the case has one, is"
+            + " spent once the case has run: a replay asks the case's nonce cache for it once, after the last use and"
+            + " at `now`. No case refused at check 8b spends it. The responses cases"
             + " on the `ops` policy run on a chain that names the operation each hop invokes (`orders#createOrder`,"
             + " then `payment#charge`), with the proof for that route. The last three name `material` in place of"
             + " `policy` and run on `rules.material.shop-keys`: each is a chain `sent` from gateway to orders naming"
@@ -112,14 +117,15 @@ class VectorsHttpV4Export {
             + " files a reader refuses; `match`, a method, a raw path and a raw query (null for none) against a"
             + " table `file` and the operation name it gives, null for none; `keys`, cases giving a call's operation"
             + " in `keyed` and its key value, null for none; and `receive`, a request entered at `orders` through"
-            + " the HTTP receiver under enforce, on the v4.json `policy` or the `rules.material` it names, against a"
+            + " the HTTP receiver under enforce, on the v5.json `policy` or the `rules.material` it names, against a"
             + " nonce cache that already holds `spent` (none when absent), whose chain's first stamp names `orders`"
             + " or an operation of it, its `X-Path-Extensions` one empty block per stamp, with the `operation` the"
             + " framework dispatches to (null for none), the receiver's `actsOn` and `allowedExtensions` as above,"
             + " and the `refusal` it expects (null when the request is served). Every `receive` case on the `ops`"
             + " policy carries the proof of `gateway/orders#createOrder`, whatever its chain names; those naming"
             + " `material` carry its proof of `gateway/orders#reserve`, and the receiver holds `keyed` as its own"
-            + " table. `rules` holds the HTTP rules a receiver, a caller, a partner and an egress follow, and its"
+            + " table. In each, the gateway's stamp commits to the proof the request carries. `rules` holds the"
+            + " HTTP rules a receiver, a caller, a partner and an egress follow, and its"
             + " `about` says how its cases read. boundaryInfluence, and every `rules` case whose `actsOn` (a partner's"
             + " or an egress's own, for those kinds) names influence, need the influence extension's rules, since a"
             + " service that acts on it reads each item it is handed under that name. responses names influence only"
@@ -162,25 +168,9 @@ class VectorsHttpV4Export {
         return Vectors.load(name);
     }
 
-    /** The key v4.json's rule gives {@code name}: the seed is a hash of the name, the public key follows from it. */
-    static KeyPair derive(String name) {
-        byte[] seed = Crypto.sha256(("paztport-v3-vector-key:" + name).getBytes(StandardCharsets.UTF_8));
-        SecureRandom fixed = new SecureRandom() {
-            @Override
-            public void nextBytes(byte[] bytes) {
-                System.arraycopy(seed, 0, bytes, 0, bytes.length);
-            }
-        };
-        try {
-            KeyPairGenerator gen = KeyPairGenerator.getInstance("Ed25519");
-            gen.initialize(NamedParameterSpec.ED25519, fixed);
-            KeyPair pair = gen.generateKeyPair();
-            assertEquals(KEY_PREFIX + HexFormat.of().formatHex(seed),
-                    HexFormat.of().formatHex(Crypto.encodePrivateKey(pair.getPrivate())), "derived key " + name);
-            return pair;
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException(e);
-        }
+    /** The key v5.json's rule gives {@code name}: the seed is a hash of the name, the public key follows from it. */
+    static SigningKey derive(String name) {
+        return RawEd25519.derive(name);
     }
 
     // --- JSON ---
@@ -285,7 +275,7 @@ class VectorsHttpV4Export {
     }
 
     /**
-     * A hand-over as the vectors record it, as v4.json's verify cases do: null, or one member per name acted on,
+     * A hand-over as the vectors record it, as v5.json's verify cases do: null, or one member per name acted on,
      * each an array of {@code {svc, items}}, one per stamp, items null where the block does not name it.
      */
     static JsonNode handOverJson(HandOver h) {
@@ -340,19 +330,19 @@ class VectorsHttpV4Export {
     // --- The file ---
 
     static ObjectNode build() throws IOException {
-        JsonNode core = load("v4.json");
-        KeyPair payment = derive("payment");
-        PrivateKey gatewayKey =
-                Crypto.decodePrivateKey(Base64Url.decode(core.get("keys").get("gateway").get("priv").asText()));
-        PrivateKey ordersKey =
-                Crypto.decodePrivateKey(Base64Url.decode(core.get("keys").get("orders").get("priv").asText()));
+        JsonNode core = load("v5.json");
+        SigningKey payment = derive("payment");
+        SigningKey gatewayKey =
+                SigningKey.parse(core.get("keys").get("gateway").get("priv").asText());
+        SigningKey ordersKey =
+                SigningKey.parse(core.get("keys").get("orders").get("priv").asText());
 
         ObjectNode out = JsonNodeFactory.instance.objectNode();
         out.put("about", ABOUT);
         ObjectNode keys = out.putObject("keys");
         ObjectNode pay = keys.putObject("payment");
-        pay.put("pub", Base64Url.encode(Crypto.encodePublicKey(payment.getPublic())));
-        pay.put("priv", Base64Url.encode(Crypto.encodePrivateKey(payment.getPrivate())));
+        pay.put("pub", payment.verifyKey().text());
+        pay.put("priv", payment.text());
 
         ArrayNode hashes = out.putArray("resultHash");
         for (Object[] c : new Object[][] {{200, ""}, {200, hex(RESPONSE_BODY)}, {404, hex(RESPONSE_BODY)},
@@ -385,13 +375,16 @@ class VectorsHttpV4Export {
             o.put("paztport", PaztportHeaders.isPaztport(name));
         }
 
+        // The rules are built first: the keyed responses run on their material. They go into the file after
+        // `responses` and before `operations`, whose keyed receive cases read their material too.
+        ObjectNode rules = VectorsHttpRules.build(out, core);
         ArrayNode responses = out.putArray("responses");
-        responses(gatewayKey, ordersKey, payment).forEach(responses::add);
-        operationsResponses(gatewayKey, ordersKey, payment).forEach(responses::add);
-        keyedResponses(gatewayKey, ordersKey).forEach(responses::add);
+        responses(core, gatewayKey, ordersKey, payment).forEach(responses::add);
+        operationsResponses(core, gatewayKey, ordersKey, payment).forEach(responses::add);
+        keyedResponses(new VectorsHttpRules.Fixtures(rules, out, core).material("shop-keys").bundle("gateway"),
+                gatewayKey, ordersKey).forEach(responses::add);
 
-        // The rules go before `operations`, whose keyed receive cases read their material.
-        out.set("rules", VectorsHttpRules.build(out, core));
+        out.set("rules", rules);
         out.set("boundaryInfluence", boundaryInfluence());
         out.set("operations", operations(core, out.get("rules"), gatewayKey));
 
@@ -408,19 +401,33 @@ class VectorsHttpV4Export {
     }
 
     /**
+     * The proofs of the v5.json policy {@code policy}, as the bundle {@code service} holds: a caller stamps with it,
+     * so its request stamp commits to the proof it sends, which is the proof it checks the response with.
+     */
+    private static ProofBundle coreBundle(JsonNode core, String policy, String service) {
+        JsonNode p = core.get("policies").get(policy);
+        Map<String, MerkleProof> proofs = new LinkedHashMap<>();
+        p.get("proofs").properties().forEach(e -> proofs.put(e.getKey(),
+                MerkleProof.parse(Vectors.text(e.getValue()))));
+        return new ProofBundle(service, p.get("rootId").asText(), proofs);
+    }
+
+    /**
      * The responses on the route {@code gateway/orders/payment}: the chain gateway to orders to payment, exactly as
      * Stamper builds it in a mesh, with every hop's block empty, and payment's answers to it. Payment acts on
      * influence, so its block names influence: with no label, with a label, which then requires influence of its
      * caller, or with no label but requiring influence all the same.
      */
-    private static List<ObjectNode> responses(PrivateKey gatewayKey, PrivateKey ordersKey, KeyPair payment) {
+    private static List<ObjectNode> responses(JsonNode core, SigningKey gatewayKey, SigningKey ordersKey,
+            SigningKey payment) {
+        ProofBundle bundle = coreBundle(core, "mesh", "orders");
         Stamper.Stamped toOrders = new Stamper("gateway", "gw-1", gatewayKey, true, () -> RID, () -> GATEWAY_TS)
                 .next(List.of(), "orders", "bind-gateway-to-orders", Block.EMPTY, null);
         Stamper.Stamped toPayment = new Stamper("orders", "ord-1", ordersKey, false, () -> RID, () -> ORDERS_TS)
                 .next(toOrders.chain(), "payment", RequestBinding.compute("POST", "/pay", REQUEST_BODY), Block.EMPTY,
-                        null);
+                        bundle);
         Sent sent = new Sent(toPayment.chain(), List.of(Block.EMPTY, Block.EMPTY));
-        Stamper responder = new Stamper("payment", "pay-1", payment.getPrivate(), false, () -> RID, () -> RESPONSE_TS);
+        Stamper responder = new Stamper("payment", "pay-1", payment, false, () -> RID, () -> RESPONSE_TS);
         String okHash = HttpWire.resultHash(200, RESPONSE_BODY);
 
         Block unlabelled = ContentLabel.block(List.of(), List.of());
@@ -428,8 +435,8 @@ class VectorsHttpV4Export {
         String okHeader = HttpWire.encodeResponse(okStamp, unlabelled);
         // A properly signed response, but to the gateway rather than to the caller that sent the request.
         Stamp toGateway = Stamp.sign("payment", "pay-1", RID, RESPONSE_TS, "", "gateway",
-                Bindings.response(okHash, RID), unlabelled.commit(), sent.chain().get(sent.chain().size() - 1).sig(),
-                payment.getPrivate());
+                Bindings.response(okHash, RID), unlabelled.commit(), "",
+                Stamp.prevOf(sent.chain().get(sent.chain().size() - 1).sig()), payment);
         Block labelled = ContentLabel.block(List.of(RECEIPT), List.of());
         Stamp labelledStamp = responder.respond(sent.chain(), okHash, RID, labelled);
         // The receipt made public, its owner dropped: a block neither stamp committed to, put in place of the
@@ -477,8 +484,68 @@ class VectorsHttpV4Export {
                 requiringHeader, ExtensionSettings.NONE), ReasonCode.EXTENSION_REQUIRED, okHash));
         cases.add(ok(responseCase("a last block requiring influence at a caller that acts on it", sent,
                 requiringHeader, ACTS_ON_INFLUENCE), sent, requiringStamp, requiring, okHash));
+        cases.addAll(proofResponses(bundle, sent, toOrders.chain(), gatewayKey, ordersKey, payment));
         cases.forEach(c -> c.put("proofRoute", ROUTE));
         return cases;
+    }
+
+    /**
+     * verification.md, A response, at the caller, check 8b: the route leaves the receiver off, so the stamp compared
+     * is the one before the response stamp, the caller's own request stamp, against the proof the caller sent; the
+     * response stamp's own {@code proof} is not compared, nor is an earlier stamp's. The chain here is of three
+     * stamps, gateway's, orders' and payment's answer, so a verifier that compared the first stamp, or the last,
+     * answers otherwise. A response refused at check 8b spends no key ({@code keySpent}). And the link: a response
+     * stamp's {@code prev} is the hash of the request's last {@code sig}, so one holding that {@code sig} in full, as
+     * version 4 wrote it, is BROKEN_LINK. Every answer is written by hand from those rules.
+     */
+    private static List<ObjectNode> proofResponses(ProofBundle bundle, Sent sent, List<Stamp> toOrders,
+            SigningKey gatewayKey, SigningKey ordersKey, SigningKey payment) {
+        String commitment = MerkleProof.commit(bundle.proofFor(ROUTE));
+        String okHash = HttpWire.resultHash(200, RESPONSE_BODY);
+        String bind = Bindings.response(okHash, RID);
+        Block unlabelled = ContentLabel.block(List.of(), List.of());
+        String requestBind = RequestBinding.compute("POST", "/pay", REQUEST_BODY);
+        Stamp sentLast = sent.chain().get(sent.chain().size() - 1);
+        // The caller's own request stamp commits to no proof, as a caller with no bundle signs it.
+        Sent uncommitted = new Sent(new Stamper("orders", "ord-1", ordersKey, false, () -> RID, () -> ORDERS_TS)
+                .next(toOrders, "payment", requestBind, Block.EMPTY, null).chain(), sent.blocks());
+        Stamp uncommittedLast = uncommitted.chain().get(1);
+        // The first stamp alone holds the commitment: gateway's, which hands to orders, not to the last signer.
+        Stamp committingGateway = Stamp.sign("gateway", "gw-1", RID, GATEWAY_TS, "", "orders",
+                "bind-gateway-to-orders", "", commitment, "", gatewayKey);
+        Sent firstOnly = new Sent(new Stamper("orders", "ord-1", ordersKey, false, () -> RID, () -> ORDERS_TS)
+                .next(List.of(committingGateway), "payment", requestBind, Block.EMPTY, null).chain(), sent.blocks());
+        Stamper responder = new Stamper("payment", "pay-1", payment, false, () -> RID, () -> RESPONSE_TS);
+
+        List<ObjectNode> cases = new ArrayList<>();
+        // A response stamp that holds a commitment: its own proof is not compared, so the response verifies.
+        Stamp committingResponse = Stamp.sign("payment", "pay-1", RID, RESPONSE_TS, "", "orders", bind,
+                unlabelled.commit(), commitment, Stamp.prevOf(sentLast.sig()), payment);
+        cases.add(keySpent(true, ok(responseCase("a response stamp that holds a commitment, beside the caller's own",
+                sent, HttpWire.encodeResponse(committingResponse, unlabelled), ACTS_ON_INFLUENCE), sent,
+                committingResponse, unlabelled, okHash)));
+        cases.add(keySpent(false, refused(responseCase("the caller's own request stamp commits to no proof",
+                uncommitted, HttpWire.encodeResponse(responder.respond(uncommitted.chain(), okHash, RID, unlabelled),
+                        unlabelled), ACTS_ON_INFLUENCE), ReasonCode.PROOF_MISMATCH, okHash)));
+        Stamp onlyResponse = Stamp.sign("payment", "pay-1", RID, RESPONSE_TS, "", "orders", bind,
+                unlabelled.commit(), commitment, Stamp.prevOf(uncommittedLast.sig()), payment);
+        cases.add(keySpent(false, refused(responseCase("only the response stamp commits", uncommitted,
+                HttpWire.encodeResponse(onlyResponse, unlabelled), ACTS_ON_INFLUENCE), ReasonCode.PROOF_MISMATCH,
+                okHash)));
+        cases.add(keySpent(false, refused(responseCase("only the first stamp of the chain sent commits", firstOnly,
+                HttpWire.encodeResponse(responder.respond(firstOnly.chain(), okHash, RID, unlabelled), unlabelled),
+                ACTS_ON_INFLUENCE), ReasonCode.PROOF_MISMATCH, okHash)));
+        Stamp fullSig = Stamp.sign("payment", "pay-1", RID, RESPONSE_TS, "", "orders", bind, unlabelled.commit(), "",
+                sentLast.sig(), payment);
+        cases.add(refused(responseCase("a response stamp whose prev is the request's last sig in full", sent,
+                HttpWire.encodeResponse(fullSig, unlabelled), ACTS_ON_INFLUENCE), ReasonCode.BROKEN_LINK, okHash));
+        return cases;
+    }
+
+    /** {@code c}, stating whether its response nonce key is spent once the case has run. */
+    private static ObjectNode keySpent(boolean spent, ObjectNode c) {
+        c.put("keySpent", spent);
+        return c;
     }
 
     /** The base64url of JCS text, as every header carries a value. */
@@ -491,17 +558,17 @@ class VectorsHttpV4Export {
      * response's nonce key names the operation the sent chain invokes, so another operation's spent key does not
      * refuse it and its own does.
      */
-    private static List<ObjectNode> operationsResponses(PrivateKey gatewayKey, PrivateKey ordersKey,
-            KeyPair payment) {
+    private static List<ObjectNode> operationsResponses(JsonNode core, SigningKey gatewayKey, SigningKey ordersKey,
+            SigningKey payment) {
         Stamper.Stamped toOrders = new Stamper("gateway", "gw-1", gatewayKey, true, () -> RID, () -> GATEWAY_TS)
                 .next(List.of(), "orders#createOrder", "bind-gateway-to-orders", Block.EMPTY, null);
         Stamper.Stamped toPayment = new Stamper("orders", "ord-1", ordersKey, false, () -> RID, () -> ORDERS_TS)
                 .next(toOrders.chain(), "payment#charge", RequestBinding.compute("POST", "/pay", REQUEST_BODY),
-                        Block.EMPTY, null);
+                        Block.EMPTY, coreBundle(core, "ops", "orders"));
         Sent sent = new Sent(toPayment.chain(), List.of(Block.EMPTY, Block.EMPTY));
         String okHash = HttpWire.resultHash(200, RESPONSE_BODY);
         Block unlabelled = ContentLabel.block(List.of(), List.of());
-        Stamp ok = new Stamper("payment", "pay-1", payment.getPrivate(), false, () -> RID, () -> RESPONSE_TS)
+        Stamp ok = new Stamper("payment", "pay-1", payment, false, () -> RID, () -> RESPONSE_TS)
                 .respond(sent.chain(), okHash, RID, unlabelled);
         String header = HttpWire.encodeResponse(ok, unlabelled);
         ObjectNode c = ok(responseCase("a response on a route through operations", sent, header,
@@ -528,10 +595,11 @@ class VectorsHttpV4Export {
      * {@code rules.material.shop-keys}. The response's nonce key holds the key value of the target sent, so another
      * item's spent key does not refuse it and its own does. orders acts on influence and labels its answer.
      */
-    private static List<ObjectNode> keyedResponses(PrivateKey gatewayKey, PrivateKey ordersKey) {
+    private static List<ObjectNode> keyedResponses(ProofBundle bundle, SigningKey gatewayKey,
+            SigningKey ordersKey) {
         List<Stamp> chain = new Stamper("gateway", "gw-1", gatewayKey, true, () -> RID, () -> GATEWAY_TS)
                 .next(List.of(), "orders#reserve", RequestBinding.compute("POST", KEYED_TARGET, REQUEST_BODY),
-                        Block.EMPTY, null).chain();
+                        Block.EMPTY, bundle).chain();
         Sent sent = new Sent(chain, List.of(Block.EMPTY));
         String okHash = HttpWire.resultHash(200, RESPONSE_BODY);
         Block labelled = ContentLabel.block(List.of(RECEIPT), List.of());
@@ -560,7 +628,7 @@ class VectorsHttpV4Export {
     }
 
     /**
-     * A responses case on the v4.json policy or the {@code rules.material} ({@code source}) named {@code sourceName},
+     * A responses case on the v5.json policy or the {@code rules.material} ({@code source}) named {@code sourceName},
      * checked by {@code caller} under {@code settings}, with {@code key}, the key value of the target sent, left out
      * when null: status 200 with the responder's body, one use, and the window {@link #MESH_NOT_AFTER}; a case
      * changes what it varies in place.
@@ -626,7 +694,8 @@ class VectorsHttpV4Export {
 
     private static void assertResponse(JsonNode c, JsonNode http, JsonNode core) {
         String name = c.get("name").asText();
-        Verifier verifier = verifier(c, http, core);
+        InMemoryNonceCache nonces = new InMemoryNonceCache(c.get("nonceTtlMs").asLong());
+        Verifier verifier = verifier(c, http, core, nonces);
         ParsedChain parsed = Chains.parse(Vectors.text(c.get("sent")));
         assertTrue(parsed.ok(), name + ": the sent chain reads");
         List<Block> sentBlocks = Block.parseAll(Vectors.text(c.get("sentBlocks")));
@@ -646,6 +715,14 @@ class VectorsHttpV4Export {
         assertEquals(want.get("suspectInst").asText(), check.result().suspectInst(), name);
         assertEquals(want.get("handOver"), handOverJson(check.result().handOver()), name);
         assertEquals(want.get("resultHash").asText(), check.resultHash(), name);
+        // Where a case states it: whether the cache had seen the response's key, asked once, after the last use.
+        if (c.has("keySpent")) {
+            Stamp last = parsed.stamps().get(parsed.stamps().size() - 1);
+            String nonceKey = key == null ? nonceKey(last.rid(), last.rcv(), "resp")
+                    : nonceKey(last.rid(), last.rcv(), key, "resp");
+            assertEquals(c.get("keySpent").asBoolean(), nonces.seenBefore(nonceKey, c.get("now").asLong()),
+                    name + ": keySpent");
+        }
     }
 
     // --- boundaryInfluence ---
@@ -804,7 +881,7 @@ class VectorsHttpV4Export {
         assertEquals(table.get("file").asText(), t.toFile(), name + " file");
     }
 
-    private static ObjectNode operations(JsonNode core, JsonNode rules, PrivateKey gatewayKey) {
+    private static ObjectNode operations(JsonNode core, JsonNode rules, SigningKey gatewayKey) {
         ObjectNode o = JsonNodeFactory.instance.objectNode();
         OperationTable orders = ordersTable();
         o.set("table", tableJson(orders));
@@ -996,7 +1073,7 @@ class VectorsHttpV4Export {
      * A {@code POST /orders} from gateway to orders on the {@code ops} policy, its first stamp naming {@code rcv},
      * and carrying {@code proof}, entered at orders with the operation the framework dispatches to.
      */
-    private static ObjectNode receiveCase(String name, PrivateKey gatewayKey, MerkleProof proof, String rcv,
+    private static ObjectNode receiveCase(String name, SigningKey gatewayKey, MerkleProof proof, String rcv,
             String operation, ReasonCode refusal) {
         return receiveCase(name, "policy", "ops", gatewayKey, proof, "/orders", rcv, operation, refusal);
     }
@@ -1005,7 +1082,7 @@ class VectorsHttpV4Export {
      * A request from gateway to {@code orders#reserve} at {@code target}, dispatched to {@code reserve}, on
      * {@code rules.material.shop-keys} against a nonce cache holding {@code spent} (none when null).
      */
-    private static ObjectNode keyedReceiveCase(String name, PrivateKey gatewayKey, MerkleProof proof, String target,
+    private static ObjectNode keyedReceiveCase(String name, SigningKey gatewayKey, MerkleProof proof, String target,
             String spent, ReasonCode refusal) {
         ObjectNode c = receiveCase(name, "material", "shop-keys", gatewayKey, proof, target, "orders#reserve",
                 "reserve", refusal);
@@ -1016,15 +1093,18 @@ class VectorsHttpV4Export {
     }
 
     /**
-     * A {@code POST} of {@code target} from gateway to orders on the v4.json policy or the {@code rules.material}
+     * A {@code POST} of {@code target} from gateway to orders on the v5.json policy or the {@code rules.material}
      * ({@code source}) named {@code sourceName}, its first stamp naming {@code rcv}, its block empty, and carrying
-     * {@code proof}, entered at orders under enforce with the operation the framework dispatches to.
+     * {@code proof}, entered at orders under enforce with the operation the framework dispatches to. The gateway's
+     * stamp commits to {@code proof}, the proof it sends, whichever route that proof is for: its bundle holds it
+     * under the route the stamp completes.
      */
-    private static ObjectNode receiveCase(String name, String source, String sourceName, PrivateKey gatewayKey,
+    private static ObjectNode receiveCase(String name, String source, String sourceName, SigningKey gatewayKey,
             MerkleProof proof, String target, String rcv, String operation, ReasonCode refusal) {
         byte[] body = REQUEST_BODY;
         List<Stamp> chain = new Stamper("gateway", "gw-1", gatewayKey, true, () -> RID, () -> GATEWAY_TS)
-                .next(List.of(), rcv, RequestBinding.compute("POST", target, body), Block.EMPTY, null).chain();
+                .next(List.of(), rcv, RequestBinding.compute("POST", target, body), Block.EMPTY,
+                        new ProofBundle("gateway", proof.rootId(), Map.of("gateway/" + rcv, proof))).chain();
         ObjectNode c = JsonNodeFactory.instance.objectNode();
         c.put("name", name);
         c.put(source, sourceName);
@@ -1142,13 +1222,13 @@ class VectorsHttpV4Export {
         VectorsHttpRules.assertAll(http.get("rules"), http, core);
     }
 
-    private static PublicKey publicKey(String name, JsonNode http, JsonNode core) {
+    private static VerifyKey publicKey(String name, JsonNode http, JsonNode core) {
         JsonNode k = http.get("keys").has(name) ? http.get("keys").get(name) : core.get("keys").get(name);
-        return Crypto.decodePublicKey(Base64Url.decode(k.get("pub").asText()));
+        return VerifyKey.parse(k.get("pub").asText());
     }
 
     /**
-     * The root, root id and proofs a case runs on: those of the v4.json policy it names, or of the
+     * The root, root id and proofs a case runs on: those of the v5.json policy it names, or of the
      * {@code rules.material} it names.
      */
     private record Policy(String root, String rootId, JsonNode proofs) {
@@ -1169,14 +1249,18 @@ class VectorsHttpV4Export {
      * window, and the case's extension settings.
      */
     private static Verifier verifier(JsonNode c, JsonNode http, JsonNode core) {
+        return verifier(c, http, core, new InMemoryNonceCache(c.get("nonceTtlMs").asLong()));
+    }
+
+    /** As {@link #verifier(JsonNode, JsonNode, JsonNode)}, over the nonce cache {@code nonces}. */
+    private static Verifier verifier(JsonNode c, JsonNode http, JsonNode core, InMemoryNonceCache nonces) {
         Policy policy = Policy.of(c, http, core);
-        Map<String, PublicKey> ring = new LinkedHashMap<>();
+        Map<String, VerifyKey> ring = new LinkedHashMap<>();
         c.get("keyring").properties().forEach(e -> ring.put(e.getKey(), publicKey(e.getValue().asText(), http, core)));
         Set<String> origins = new LinkedHashSet<>();
         c.get("allowedOrigins").forEach(o -> origins.add(o.asText()));
         long now = c.get("now").asLong();
         long policyNotAfter = c.get("policyNotAfter").asLong();
-        InMemoryNonceCache nonces = new InMemoryNonceCache(c.get("nonceTtlMs").asLong());
         if (c.has("spent")) {
             c.get("spent").forEach(k -> nonces.seenBefore(k.asText(), now));
         }
@@ -1210,7 +1294,7 @@ class VectorsHttpV4Export {
     @Test
     @EnabledIfSystemProperty(named = "paztport.exportHttpVectors", matches = "true")
     void export() throws IOException {
-        Path file = Path.of(System.getProperty("vectors.out", "target/http-v4.json"));
+        Path file = Path.of(System.getProperty("vectors.out", "target/http-v5.json"));
         Files.createDirectories(file.toAbsolutePath().getParent());
         Files.write(file, render(build()));
     }

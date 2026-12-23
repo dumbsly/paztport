@@ -14,8 +14,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
-import java.security.PrivateKey;
-import java.security.PublicKey;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HexFormat;
@@ -28,7 +27,8 @@ import java.util.Set;
 import java.util.function.LongPredicate;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.ContentLabel;
 import org.paztport.core.influence.Influence;
@@ -70,33 +70,93 @@ import org.paztport.core.verify.VerifyInput;
 import org.paztport.core.verify.VerifyResult;
 
 /**
- * Replays {@code spec/vectors/v4.json}, the file the TypeScript SDK also reads. One test method per section, so a
- * failure names the section. Not replayed (spec/README.md, Conformance): {@code recordedLocalStep},
+ * Replays {@code spec/vectors/v5.json}, the file the TypeScript SDK writes. One test method per section, so a
+ * failure names the section. A case names a key in {@code keys}, the file's own, or in {@code otherKeys}, key texts
+ * that are not its keys ({@link #keyOf}). Not replayed (spec/README.md, Conformance): {@code recordedLocalStep},
  * {@code responseAttestation}, {@code sessionParams}, {@code sessionResult}, {@code bindMcpCall} and
  * {@code bindResult}, which belong to the MCP profile this SDK does not implement, and in the member
  * {@code influence}, {@code response} and the {@code request} cases whose {@code served} is not empty, which record
  * the MCP rule.
  */
-class VectorsV4Test {
+class VectorsV5Test {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    static JsonNode v4;
+    static JsonNode v5;
 
     @BeforeAll
     static void load() throws IOException {
-        v4 = Vectors.load("v4.json");
+        v5 = Vectors.load("v5.json");
     }
 
-    private static PrivateKey priv(String name) {
-        return Crypto.decodePrivateKey(Base64Url.decode(v4.get("keys").get(name).get("priv").asText()));
+    /** The key text a case names: a vector key's public key, or one of {@code otherKeys}, which need not be a key. */
+    static String keyOf(String name) {
+        JsonNode own = v5.get("keys").get(name);
+        JsonNode other = v5.get("otherKeys").get(name);
+        assertTrue((own == null) != (other == null), "a key named in keys or in otherKeys, not both: " + name);
+        return own != null ? own.get("pub").asText() : other.asText();
+    }
+
+    /**
+     * wire.md, Suites: which texts are key texts, and for one that is, its suite and whether this SDK can use it. A
+     * reader checks the grammar alone, so every SDK agrees on which read.
+     */
+    @Test
+    void keyText() {
+        JsonNode cases = v5.get("keyText");
+        assertEquals(34, cases.size(), "keyText section");
+        int wellFormed = 0;
+        int usable = 0;
+        for (JsonNode c : cases) {
+            String name = c.get("name").asText();
+            String text = c.get("text").textValue();
+            assertEquals(c.get("wellFormed").booleanValue(), VerifyKey.isKeyText(text), name);
+            if (!c.get("wellFormed").booleanValue()) {
+                assertFalse(c.has("suite") || c.has("usable"), name + ": a malformed text has neither");
+                assertThrows(IllegalArgumentException.class, () -> VerifyKey.parse(text), name);
+                assertThrows(IllegalArgumentException.class, () -> SigningKey.parse(text), name);
+                continue;
+            }
+            wellFormed++;
+            VerifyKey key = VerifyKey.parse(text);
+            assertEquals(c.get("suite").textValue(), key.suite(), name);
+            assertEquals(c.get("usable").booleanValue(), key.usable(), name);
+            usable += key.usable() ? 1 : 0;
+        }
+        assertEquals(12, wellFormed, "well-formed texts");
+        assertEquals(2, usable, "usable keys");
+        // every key of the file is a usable key text, and each other key is named for what it is
+        v5.get("keys").forEach(k -> assertTrue(VerifyKey.parse(k.get("pub").asText()).usable()));
+        v5.get("keys").forEach(k -> assertEquals(k.get("pub").asText(),
+                SigningKey.parse(k.get("priv").asText()).verifyKey().text(),
+                        "the public key follows from the private"));
+        v5.get("otherKeys").properties().forEach(k -> assertFalse(VerifyKey.isKeyText(k.getValue().asText())
+                && VerifyKey.parse(k.getValue().asText()).usable(), k.getKey()));
+    }
+
+    /** wire.md, Chains: the link a stamp holds to the one before it, a signature of 2,484 bytes among the cases. */
+    @Test
+    void prev() {
+        JsonNode cases = v5.get("prev");
+        assertEquals(3, cases.size(), "prev section");
+        Set<Integer> lengths = new LinkedHashSet<>();
+        for (JsonNode c : cases) {
+            assertEquals(c.get("prev").asText(), Stamp.prevOf(c.get("sig").asText()));
+            assertEquals(43, c.get("prev").asText().length());
+            lengths.add(Base64Url.decode(c.get("sig").asText()).length);
+        }
+        assertEquals(Set.of(64, 2484), lengths);
+    }
+
+    private static SigningKey priv(String name) {
+        return SigningKey.parse(v5.get("keys").get(name).get("priv").asText());
     }
 
     @Test
     void deriveSessionId() {
-        JsonNode d = v4.get("deriveSessionId");
+        JsonNode d = v5.get("deriveSessionId");
         assertTrue(d != null && d.get("cases").size() > 0, "deriveSessionId section");
-        assertTrue(v4.get("fixedInputs").size() > 0, "fixedInputs section");
+        assertTrue(v5.get("fixedInputs").size() > 0, "fixedInputs section");
         JsonNode keys = d.get("keys");
         Map<String, String> keyring = new LinkedHashMap<>();
         keys.get("clientKeyring").properties().forEach(e -> keyring.put(e.getKey(), e.getValue().asText()));
@@ -114,7 +174,7 @@ class VectorsV4Test {
 
     /** The named fixed input: {@code length} consecutive bytes from {@code start}, base64url. */
     private static String fixed(String name) {
-        JsonNode f = v4.get("fixedInputs").get(name);
+        JsonNode f = v5.get("fixedInputs").get(name);
         byte[] bytes = new byte[f.get("length").asInt()];
         for (int i = 0; i < bytes.length; i++) {
             bytes[i] = (byte) (f.get("start").asInt() + i);
@@ -126,7 +186,7 @@ class VectorsV4Test {
 
     @Test
     void replyCert() {
-        JsonNode cases = v4.get("replyCert");
+        JsonNode cases = v5.get("replyCert");
         assertTrue(cases != null && cases.size() > 0, "replyCert section");
         for (JsonNode c : cases) {
             String name = c.get("name").asText();
@@ -139,7 +199,7 @@ class VectorsV4Test {
             }
             assertEquals(c.get("signingBytes").asText(), Base64Url.encode(
                     ReplyCert.signingBytes(cert.policy(), cert.svc(), cert.key(), cert.notAfter())), name);
-            String pin = v4.get("keys").get(c.get("pin").asText()).get("pub").asText();
+            String pin = keyOf(c.get("pin").asText());
             assertEquals(c.get("verifies").asBoolean(), cert.verifies(pin), name);
             // Every certificate that verifies is reproduced byte for byte by issuing it.
             if (c.get("verifies").asBoolean()) {
@@ -155,12 +215,12 @@ class VectorsV4Test {
      */
     @Test
     void sessionReply() {
-        JsonNode cases = v4.get("sessionReply");
+        JsonNode cases = v5.get("sessionReply");
         assertTrue(cases != null && cases.size() > 0, "sessionReply section");
         Set<ReplyCheck> given = EnumSet.noneOf(ReplyCheck.class);
         for (JsonNode c : cases) {
             String name = c.get("name").asText();
-            String pin = v4.get("keys").get(c.get("pin").asText()).get("pub").asText();
+            String pin = keyOf(c.get("pin").asText());
             SessionRequest req = SessionRequest.parse(Vectors.tokenText(c.get("requestToken")));
             String reply = Vectors.tokenText(c.get("replyToken"));
             String entry = c.get("serverEntry").asText();
@@ -182,7 +242,7 @@ class VectorsV4Test {
     /** What a client that requires extensions may do after the handshake (sessions.md). */
     @Test
     void sessionRequirement() {
-        JsonNode cases = v4.get("sessionRequirement");
+        JsonNode cases = v5.get("sessionRequirement");
         assertTrue(cases != null && cases.size() > 0, "sessionRequirement section");
         for (JsonNode c : cases) {
             String name = c.get("name").asText();
@@ -203,12 +263,12 @@ class VectorsV4Test {
     /** A recorded handshake case's session: from its request, reply, pin and the verifier's configured entry. */
     private static RecordedSession recordedSession(JsonNode h) {
         return RecordedSession.of(Vectors.tokenText(h.get("requestToken")), Vectors.tokenText(h.get("replyToken")),
-                v4.get("keys").get(h.get("pin").asText()).get("pub").asText(), h.get("serverEntry").asText());
+                keyOf(h.get("pin").asText()), h.get("serverEntry").asText());
     }
 
     @Test
     void recordedHandshake() {
-        JsonNode cases = v4.get("recordedHandshake");
+        JsonNode cases = v5.get("recordedHandshake");
         assertTrue(cases != null && cases.size() > 0, "recordedHandshake section");
         for (JsonNode c : cases) {
             String name = c.get("name").asText();
@@ -227,44 +287,64 @@ class VectorsV4Test {
 
     @Test
     void sessionStatus() {
-        JsonNode cases = v4.get("sessionStatus");
+        JsonNode cases = v5.get("sessionStatus");
         assertTrue(cases != null && cases.size() > 0, "sessionStatus section");
+        Set<String> given = new LinkedHashSet<>();
         for (JsonNode c : cases) {
             String name = c.get("name").asText();
             Set<String> pinned = new LinkedHashSet<>();
-            c.get("pinned").forEach(n -> pinned.add(v4.get("keys").get(n.asText()).get("pub").asText()));
-            String serverKey = v4.get("keys").get(c.get("serverPolicyKey").asText()).get("pub").asText();
+            c.get("pinned").forEach(n -> pinned.add(keyOf(n.asText())));
+            String serverKey = keyOf(c.get("serverPolicyKey").asText());
             KeyringFile serverKeyring = KeyringFile.parse(c.get("serverKeyringFile").textValue());
             // the server's own keyring is the one it signed
             assertTrue(serverKeyring.verifies(serverKey), name);
             assertEquals(c.get("expected").asText(), Sessions.status(
                     SessionRequest.parse(Vectors.tokenText(c.get("requestToken"))),
                     SignedRoot.parse(c.get("serverRootFile").textValue()), serverKeyring,
-                    Crypto.decodePublicKey(Base64Url.decode(serverKey)), pinned, c.get("now").asLong()), name);
+                    VerifyKey.parse(serverKey), pinned, c.get("now").asLong()), name);
+            given.add(c.get("expected").asText());
+        }
+        assertEquals(Set.of("attested", "unsafe"), given);
+        // the four the suites added are unsafe: nothing verifies under a key the server cannot use, and a root
+        // signature of another length is one that does not verify
+        for (String name : List.of("a client root signature of 63 bytes",
+                "a pinned client policy key in a suite no implementation builds",
+                "a pinned client policy key in a suite no implementation builds, signed as ed25519",
+                "a pinned client policy key whose ed25519 bytes are not a key")) {
+            assertEquals("unsafe", caseNamed("sessionStatus", name).get("expected").asText(), name);
         }
     }
 
+    /**
+     * sessions.md, The request: a request that does not read is {@code MALFORMED}; one that reads and opens no
+     * session is {@code NO_SESSION} ({@link Sessions#opensSession}); any other is {@code OK}, a root signature of
+     * any length among them.
+     */
     @Test
     void sessionRequest() {
-        JsonNode cases = v4.get("sessionRequest");
+        JsonNode cases = v5.get("sessionRequest");
         assertTrue(cases != null && cases.size() > 0, "sessionRequest section");
+        Map<String, Integer> given = new LinkedHashMap<>();
         for (JsonNode c : cases) {
             String name = c.get("name").asText();
-            String got = "OK";
+            String got;
             try {
-                SessionRequest.parse(Vectors.tokenText(c.get("requestToken")));
+                SessionRequest req = SessionRequest.parse(Vectors.tokenText(c.get("requestToken")));
+                got = Sessions.opensSession(req) ? "OK" : "NO_SESSION";
             } catch (IllegalArgumentException e) {
                 got = "MALFORMED";
             }
             assertEquals(c.get("expected").asText(), got, name);
+            given.merge(got, 1, Integer::sum);
         }
+        assertEquals(Map.of("OK", 5, "MALFORMED", 9, "NO_SESSION", 2), given);
     }
 
     @Test
     void blocksRead() {
         int read = 0;
         int refused = 0;
-        for (JsonNode c : v4.get("blocks").get("read")) {
+        for (JsonNode c : v5.get("blocks").get("read")) {
             String token = Vectors.tokenText(c.get("token"));
             String name = c.get("name").textValue();
             if (c.get("expected").textValue().equals("OK")) {
@@ -282,7 +362,7 @@ class VectorsV4Test {
     @Test
     void blocksCommit() {
         int cases = 0;
-        for (JsonNode c : v4.get("blocks").get("commit")) {
+        for (JsonNode c : v5.get("blocks").get("commit")) {
             cases++;
             String name = c.get("name").textValue();
             List<Block> one = Block.parseAll("[" + Vectors.text(c.get("block")) + "]");
@@ -297,38 +377,46 @@ class VectorsV4Test {
     private static Stamp stamp(JsonNode s) {
         return new Stamp(s.get("svc").asText(), s.get("inst").asText(), s.get("rid").asText(), s.get("ts").asLong(),
                 s.get("sess").asText(), s.get("rcv").asText(), s.get("bind").asText(), s.get("ext").asText(),
-                s.get("prev").asText(), "");
+                s.get("proof").asText(), s.get("prev").asText(), "");
     }
 
     @Test
     void signingBytes() {
-        JsonNode cases = v4.get("signingBytes");
+        JsonNode cases = v5.get("signingBytes");
         assertTrue(cases != null && cases.size() > 0, "signingBytes section");
+        Set<String> suites = new LinkedHashSet<>();
         for (JsonNode c : cases) {
-            assertEquals(c.get("hex").asText(), HexFormat.of().formatHex(stamp(c.get("stamp")).signingBytes()));
+            String suite = c.get("suite").asText();
+            byte[] bytes = stamp(c.get("stamp")).signingBytes(suite);
+            assertEquals(c.get("hex").asText(), HexFormat.of().formatHex(bytes));
+            assertEquals(c.get("text").asText(), new String(bytes, StandardCharsets.UTF_8));
+            suites.add(suite);
         }
+        assertEquals(Set.of("ed25519", "ed25519-mldsa44"), suites, "the bytes carry the suite each case names");
     }
 
     @Test
     void signatures() {
-        JsonNode cases = v4.get("signatures");
+        JsonNode cases = v5.get("signatures");
         assertTrue(cases != null && cases.size() > 0, "signatures section");
         for (JsonNode c : cases) {
             JsonNode f = c.get("fields");
             Stamp s = Stamp.sign(f.get("svc").asText(), f.get("inst").asText(), f.get("rid").asText(),
                     f.get("ts").asLong(), f.get("sess").asText(), f.get("rcv").asText(), f.get("bind").asText(),
-                    f.get("ext").asText(), f.get("prev").asText(), priv(c.get("key").asText()));
+                    f.get("ext").asText(), f.get("proof").asText(), f.get("prev").asText(),
+                    priv(c.get("key").asText()));
             assertEquals(c.get("sig").asText(), s.sig());
+            assertTrue(s.verifiesUnder(VerifyKey.parse(keyOf(c.get("key").asText()))));
         }
     }
 
     @Test
     void keyring() {
-        JsonNode cases = v4.get("keyring");
+        JsonNode cases = v5.get("keyring");
         assertTrue(cases != null && cases.size() > 0, "keyring section");
         for (JsonNode c : cases) {
             String name = c.get("name").asText();
-            String pin = v4.get("keys").get(c.get("policyKey").asText()).get("pub").asText();
+            String pin = keyOf(c.get("policyKey").asText());
             KeyringFile file;
             try {
                 file = KeyringFile.parse(c.get("file").textValue());
@@ -350,12 +438,11 @@ class VectorsV4Test {
 
     @Test
     void root() {
-        JsonNode cases = v4.get("root");
+        JsonNode cases = v5.get("root");
         assertTrue(cases != null && cases.size() > 0, "root section");
         for (JsonNode c : cases) {
             String name = c.get("name").asText();
-            PublicKey pin = Crypto.decodePublicKey(Base64Url.decode(
-                    v4.get("keys").get(c.get("policyKey").asText()).get("pub").asText()));
+            VerifyKey pin = VerifyKey.parse(keyOf(c.get("policyKey").asText()));
             SignedRoot root;
             try {
                 root = SignedRoot.parse(c.get("file").textValue());
@@ -363,11 +450,11 @@ class VectorsV4Test {
                 refused(c);
                 continue;
             }
-            JsonNode policy = v4.get("policies").get(c.get("policy").asText());
+            JsonNode policy = v5.get("policies").get(c.get("policy").asText());
             assertEquals(policy.get("root").asText(), root.root(), name);
             assertEquals(policy.get("rootId").asText(), root.rootId(), name);
             assertEquals(c.get("signingBytes").asText(), Base64Url.encode(
-                    SignedRoot.signingBytes(root.rootId(), root.root(), root.notAfter())), name);
+                    SignedRoot.signingBytes(pin.suite(), root.rootId(), root.root(), root.notAfter())), name);
             assertEquals(c.get("verifies").asBoolean(), root.verify(pin), name);
             current(c, root::isCurrent);
             if (c.get("verifies").asBoolean()) {
@@ -403,7 +490,7 @@ class VectorsV4Test {
 
     @Test
     void merkle() {
-        JsonNode m = v4.get("merkle");
+        JsonNode m = v5.get("merkle");
         for (JsonNode l : m.get("leaves")) {
             assertEquals(l.get("hash").asText(), Base64Url.encode(
                     MerkleHash.leaf(Base64Url.decode(l.get("salt").asText()), l.get("path").asText())));
@@ -430,13 +517,13 @@ class VectorsV4Test {
 
     @Test
     void bindPrompt() {
-        JsonNode c = v4.get("bindPrompt");
+        JsonNode c = v5.get("bindPrompt");
         assertEquals(c.get("expected").asText(), Bindings.prompt(c.get("prompt").asText()));
     }
 
     @Test
     void bindResponse() {
-        JsonNode c = v4.get("bindResponse");
+        JsonNode c = v5.get("bindResponse");
         assertEquals(c.get("expected").asText(),
                 Bindings.response(c.get("resultHash").asText(), c.get("callId").asText()));
     }
@@ -446,6 +533,31 @@ class VectorsV4Test {
     /** The policy's proof for {@code route}, from its token, or null for no proof. */
     static String proof(JsonNode policy, JsonNode route) {
         return route.isNull() ? null : Vectors.tokenText(policy.get("proofTokens").get(route.asText()));
+    }
+
+    /**
+     * The proof a case receives on use {@code use}: its {@code proofToken}, the token received in place of a
+     * policy's, else the proof of {@code proofRoutes[use]} when it has them, else that of {@code proofRoute}. A token
+     * that is not base64url holds no text for a transport to hand on, so it is no proof received, as an absent one is.
+     */
+    static String proof(JsonNode c, int use) {
+        if (c.has("proofToken")) {
+            assertFalse(c.has("proofRoutes"), c.get("name").asText() + ": a token or routes, not both");
+            try {
+                return Vectors.tokenText(c.get("proofToken"));
+            } catch (IllegalArgumentException e) {
+                assertEquals("a proof token that is not base64url", c.get("name").asText());
+                assertTrue(c.get("proof").isNull());
+                return null;
+            }
+        }
+        if (c.has("proofRoutes")) {
+            JsonNode routes = c.get("proofRoutes");
+            assertEquals(c.get("uses").asInt(), routes.size(), c.get("name").asText() + ": a proof route per use");
+            assertEquals(c.get("proofRoute"), routes.get(routes.size() - 1), "proofRoute is the last of them");
+            return proof(policy(c), routes.get(use));
+        }
+        return proof(policy(c), c.get("proofRoute"));
     }
 
     /** A case's blocks as received: its token's text, or null where no token was received. */
@@ -467,9 +579,8 @@ class VectorsV4Test {
     }
 
     static Keyring keyring(JsonNode names) {
-        Map<String, PublicKey> keys = new LinkedHashMap<>();
-        names.properties().forEach(e -> keys.put(e.getKey(), Crypto.decodePublicKey(
-                Base64Url.decode(v4.get("keys").get(e.getValue().asText()).get("pub").asText()))));
+        Map<String, VerifyKey> keys = new LinkedHashMap<>();
+        names.properties().forEach(e -> keys.put(e.getKey(), VerifyKey.parse(keyOf(e.getValue().asText()))));
         return Keyring.of(keys);
     }
 
@@ -516,7 +627,7 @@ class VectorsV4Test {
     }
 
     private static PinnedRoot pinnedRoot(String policy, long notAfter) {
-        JsonNode p = v4.get("policies").get(policy);
+        JsonNode p = v5.get("policies").get(policy);
         return new PinnedRoot(Base64Url.decode(p.get("root").asText()), p.get("rootId").asText(), notAfter);
     }
 
@@ -555,7 +666,7 @@ class VectorsV4Test {
         List<Stamp> stamps = new ArrayList<>();
         List<Block> blocks = new ArrayList<>();
         for (int i = 0; svcs != null && i < svcs.size(); i++) {
-            stamps.add(new Stamp(svcs.get(i), "", "", 0, "", "", "", "", "", ""));
+            stamps.add(new Stamp(svcs.get(i), "", "", 0, "", "", "", "", "", "", ""));
             blocks.add(Block.of(items.get(i), List.of()));
         }
         Set<String> actsOn = new LinkedHashSet<>();
@@ -565,40 +676,63 @@ class VectorsV4Test {
 
     @Test
     void verify() {
-        JsonNode cases = v4.get("verify");
+        JsonNode cases = v5.get("verify");
         assertTrue(cases != null && cases.size() > 0, "verify section");
         Set<ReasonCode> given = EnumSet.noneOf(ReasonCode.class);
+        int spent = 0;
+        int unspent = 0;
+        int mismatches = 0;
         for (JsonNode c : cases) {
-            VerifyResult got = replayLive(c);
-            assertEquals(expectedLive(c), got, c.get("name").asText());
-            given.add(got.reason());
+            String name = c.get("name").asText();
+            Live got = replayLive(c);
+            assertEquals(expectedLive(c), got.result(), name);
+            given.add(got.result().reason());
+            // No case refused at check 8b spends its key, whether or not it says so.
+            if (got.result().reason() == ReasonCode.PROOF_MISMATCH) {
+                mismatches++;
+                assertFalse(got.keySpent(), name + ": refused at check 8b, so its key is not spent");
+            }
+            if (c.has("keySpent")) {
+                assertEquals(c.get("keySpent").booleanValue(), got.keySpent(), name + ": keySpent");
+                spent += got.keySpent() ? 1 : 0;
+                unspent += got.keySpent() ? 0 : 1;
+            }
         }
-        assertTrue(given.containsAll(EnumSet.of(ReasonCode.EXTENSION_MISMATCH, ReasonCode.EXTENSION_NOT_ALLOWED,
-                ReasonCode.EXTENSION_REQUIRED, ReasonCode.PEER_MISMATCH)), "the section reaches 9a to 10: " + given);
+        assertTrue(given.containsAll(EnumSet.of(ReasonCode.PROOF_MISMATCH, ReasonCode.EXTENSION_MISMATCH,
+                ReasonCode.EXTENSION_NOT_ALLOWED, ReasonCode.EXTENSION_REQUIRED, ReasonCode.PEER_MISMATCH)),
+                "the section reaches 8b to 10: " + given);
+        assertEquals(139, cases.size(), "verify cases");
+        assertEquals(19, mismatches, "cases refused at check 8b");
+        assertTrue(spent >= 10 && unspent >= 20, "cases stating keySpent: " + spent + " spent, " + unspent + " not");
+    }
+
+    /** A live case's last result, and whether its nonce key is spent once it has run. */
+    private record Live(VerifyResult result, boolean keySpent) {
     }
 
     /** A live case run {@code uses} times against one nonce cache, each use by its peer; the last result. */
-    private static VerifyResult replayLive(JsonNode c) {
-        JsonNode policy = v4.get("policies").get(c.get("policy").asText());
+    private static Live replayLive(JsonNode c) {
         Set<String> origins = new LinkedHashSet<>();
         c.get("allowedOrigins").forEach(o -> origins.add(o.asText()));
         long now = c.get("now").asLong();
         long policyNotAfter = c.get("policyNotAfter").asLong();
+        InMemoryNonceCache cache = new InMemoryNonceCache(c.get("nonceTtlMs").asLong());
         // A live member always has a window: one without is never current.
         VerifierConfig cfg = new VerifierConfig(keyrings(c, policyNotAfter, Long.MIN_VALUE),
                 roots(c, policyNotAfter, Long.MIN_VALUE), policyNotAfter, origins,
-                c.get("sess").asText(), new InMemoryNonceCache(c.get("nonceTtlMs").asLong()), () -> now,
+                c.get("sess").asText(), cache, () -> now,
                 c.get("callMaxAgeMs").asLong(), c.get("runMaxAgeMs").asLong(), settings(c));
         Verifier verifier = new Verifier(cfg);
         VerifyResult result = null;
         for (int i = 0; i < c.get("uses").asInt(); i++) {
             Peer peer = peer(c.has("peers") ? c.get("peers").get(i) : c.get("peer"));
             result = verifier.verify(new VerifyInput(Vectors.tokenText(c.get("chainToken")),
-                    c.get("expectedBind").asText(), blocks(c), proof(policy, c.get("proofRoute")),
+                    c.get("expectedBind").asText(), blocks(c), proof(c, i),
                     c.get("receiver").asText(), c.get("receiverInRoute").asBoolean(), c.get("nonceKey").asText(),
                     peer));
         }
-        return result;
+        // Asked once, after the last use and at the case's now: whether the cache had seen the case's key.
+        return new Live(result, cache.seenBefore(c.get("nonceKey").asText(), now));
     }
 
     private static VerifyResult expectedLive(JsonNode c) {
@@ -621,7 +755,8 @@ class VectorsV4Test {
             }
         }
         return new OfflineInput(Vectors.tokenText(c.get("chainToken")), c.get("expectedBind").asText(), blocks(c),
-                proof(policy, c.get("proofRoute")), c.get("receiver").asText(), c.get("receiverInRoute").asBoolean(),
+                c.has("proofToken") ? Vectors.tokenText(c.get("proofToken")) : proof(policy, c.get("proofRoute")),
+                        c.get("receiver").asText(), c.get("receiverInRoute").asBoolean(),
                 c.get("nonceKey").asText(), c.get("rid").asText(),
                 t.isNull() ? null : new RecordedTimes(t.get("last").asLong(), run), c.get("prompt").asText());
     }
@@ -644,11 +779,26 @@ class VectorsV4Test {
 
     @Test
     void offline() {
-        JsonNode cases = v4.get("offline");
+        JsonNode cases = v5.get("offline");
         assertTrue(cases != null && cases.size() > 0, "offline section");
+        int stated = 0;
         for (JsonNode c : cases) {
-            assertEquals(expectedOffline(c), replayOffline(c), c.get("name").asText());
+            String name = c.get("name").asText();
+            OfflineConfig cfg = offlineConfig(c);
+            OfflineResult got = OfflineVerifier.verify(offlineInput(c, policy(c)), cfg);
+            assertEquals(expectedOffline(c), got, name);
+            boolean keySpent = cfg.seen().contains(c.get("nonceKey").asText());
+            if (got.reason() == ReasonCode.PROOF_MISMATCH) {
+                assertFalse(keySpent, name + ": refused at check 8b, so the record's key is not spent");
+            }
+            if (c.has("keySpent")) {
+                stated++;
+                assertFalse(c.get("seen").toString().contains(c.get("nonceKey").toString()), name);
+                assertEquals(c.get("keySpent").booleanValue(), keySpent, name + ": keySpent");
+            }
         }
+        assertEquals(28, cases.size(), "offline cases");
+        assertEquals(6, stated, "offline cases stating keySpent");
     }
 
     private static OfflineResult replayOffline(JsonNode c) {
@@ -667,7 +817,7 @@ class VectorsV4Test {
      */
     @Test
     void recordedCall() {
-        JsonNode cases = v4.get("recordedCall");
+        JsonNode cases = v5.get("recordedCall");
         assertTrue(cases != null && cases.size() > 0, "recordedCall section");
         boolean outsideSession = false;
         for (JsonNode c : cases) {
@@ -699,7 +849,7 @@ class VectorsV4Test {
 
     @Test
     void influenceEntries() {
-        JsonNode cases = v4.get("influence").get("entries");
+        JsonNode cases = v5.get("influence").get("entries");
         assertEquals(17, cases.size(), "influence.entries");
         for (JsonNode c : cases) {
             assertEquals(c.get("reads").asBoolean(), reads(() -> InfluenceEntry.parse(Vectors.text(c.get("item")))),
@@ -709,7 +859,7 @@ class VectorsV4Test {
 
     @Test
     void influenceLabels() {
-        JsonNode cases = v4.get("influence").get("labels");
+        JsonNode cases = v5.get("influence").get("labels");
         assertEquals(9, cases.size(), "influence.labels");
         for (JsonNode c : cases) {
             assertEquals(c.get("reads").asBoolean(), reads(() -> ContentLabel.parse(Vectors.text(c.get("item")))),
@@ -729,7 +879,7 @@ class VectorsV4Test {
 
     @Test
     void influenceRule() {
-        JsonNode cases = v4.get("influence").get("rule");
+        JsonNode cases = v5.get("influence").get("rule");
         assertEquals(13, cases.size(), "influence.rule");
         for (JsonNode c : cases) {
             List<InfluenceFact> facts = new ArrayList<>();
@@ -752,7 +902,7 @@ class VectorsV4Test {
     @Test
     void influenceRequest() {
         int replayed = 0;
-        for (JsonNode c : v4.get("influence").get("request")) {
+        for (JsonNode c : v5.get("influence").get("request")) {
             if (!c.get("served").isEmpty()) {
                 continue;
             }
@@ -786,7 +936,7 @@ class VectorsV4Test {
      */
     @Test
     void influenceRecordedCall() {
-        JsonNode cases = v4.get("influence").get("recordedCall");
+        JsonNode cases = v5.get("influence").get("recordedCall");
         assertEquals(1, cases.size(), "influence.recordedCall");
         for (JsonNode c : cases) {
             String name = c.get("name").asText();
@@ -822,16 +972,16 @@ class VectorsV4Test {
      */
     @Test
     void theOptionalArraysGiveTheAnswersOfTheirSingletons() {
-        for (JsonNode c : v4.get("verify")) {
+        for (JsonNode c : v5.get("verify")) {
             if (c.has("keyrings") || c.has("roots")) {
                 continue; // already written as arrays: verify() replays it
             }
             for (boolean split : new boolean[] {false, true}) {
-                assertEquals(expectedLive(c), replayLive(asArrays(c, c.get("policyNotAfter"), split)),
+                assertEquals(expectedLive(c), replayLive(asArrays(c, c.get("policyNotAfter"), split)).result(),
                         c.get("name").asText() + (split ? ", split" : ""));
             }
         }
-        for (JsonNode c : v4.get("offline")) {
+        for (JsonNode c : v5.get("offline")) {
             if (c.has("keyrings") || c.has("roots")) {
                 continue; // already written as arrays: offline() replays it
             }
@@ -845,10 +995,10 @@ class VectorsV4Test {
         JsonNode ok = caseNamed("verify", "mcp call ok");
         ObjectNode piless = (ObjectNode) asArrays(ok, ok.get("policyNotAfter"), true);
         ((ArrayNode) piless.get("keyrings")).remove(1);
-        assertEquals(ReasonCode.BAD_SIGNATURE, replayLive(piless).reason());
+        assertEquals(ReasonCode.BAD_SIGNATURE, replayLive(piless).result().reason());
         ObjectNode elsewhere = (ObjectNode) asArrays(ok, ok.get("policyNotAfter"), false);
         ((ObjectNode) elsewhere.get("roots").get(0)).put("policy", "server");
-        assertEquals(ReasonCode.PATH_NOT_ALLOWED, replayLive(elsewhere).reason());
+        assertEquals(ReasonCode.PATH_NOT_ALLOWED, replayLive(elsewhere).result().reason());
         JsonNode recorded = offlineCase("recorded call");
         long before = recorded.get("recordedTs").get("last").asLong() - 1;
         ObjectNode lapsed = (ObjectNode) asArrays(recorded, MAPPER.getNodeFactory().numberNode(before), false);
@@ -888,7 +1038,7 @@ class VectorsV4Test {
     }
 
     static JsonNode caseNamed(String section, String name) {
-        for (JsonNode c : v4.get(section)) {
+        for (JsonNode c : v5.get(section)) {
             if (c.get("name").asText().equals(name)) {
                 return c;
             }
@@ -897,6 +1047,6 @@ class VectorsV4Test {
     }
 
     static JsonNode policy(JsonNode c) {
-        return v4.get("policies").get(c.get("policy").asText());
+        return v5.get("policies").get(c.get("policy").asText());
     }
 }

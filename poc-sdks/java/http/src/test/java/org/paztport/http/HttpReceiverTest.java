@@ -19,7 +19,6 @@ import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -29,7 +28,7 @@ import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.event.AttestationEvent;
 import org.paztport.core.influence.ContentLabel;
@@ -85,12 +84,12 @@ class HttpReceiverTest {
     /** Payment's settings where it verifies: it acts on influence, so it is handed the items under it. */
     private static final ExtensionSettings ACTS_ON_INFLUENCE = ExtensionSettings.of(Set.of(Influence.NAME), null);
 
-    private final KeyPair gateway = Crypto.generateEd25519KeyPair();
-    private final KeyPair orders = Crypto.generateEd25519KeyPair();
-    private final KeyPair payment = Crypto.generateEd25519KeyPair();
+    private final SigningKey gateway = SigningKey.generate();
+    private final SigningKey orders = SigningKey.generate();
+    private final SigningKey payment = SigningKey.generate();
     private final PolicyBuilder.Result policy = PolicyBuilder.build(
             List.of(List.of("gateway", "orders", "payment"), List.of("gateway", "orders")), 4, NOT_AFTER,
-            Crypto.generateEd25519KeyPair().getPrivate());
+            SigningKey.generate());
 
     private final CollectingPublisher events = new CollectingPublisher();
     private final ListAppender<ILoggingEvent> traces = new ListAppender<>();
@@ -131,8 +130,8 @@ class HttpReceiverTest {
     private Verifier paymentVerifier(NonceCache nonces, ExtensionSettings settings) {
         long notAfter = policy.signedRoot().notAfter();
         return new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.getPublic(), "orders",
-                        orders.getPublic())), notAfter)),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.verifyKey(), "orders",
+                        orders.verifyKey())), notAfter)),
                 List.of(new PinnedRoot(policy.signedRoot().rootBytes(), policy.signedRoot().rootId(), notAfter)),
                 notAfter, Set.of("gateway"), "",
                 nonces, () -> NOW, 5000, 5000, settings));
@@ -163,7 +162,7 @@ class HttpReceiverTest {
     }
 
     private Stamper paymentStamper() {
-        return new Stamper("payment", "pay-1", payment.getPrivate(), false, () -> "x", () -> NOW);
+        return new Stamper("payment", "pay-1", payment, false, () -> "x", () -> NOW);
     }
 
     /** Payment verifying requests and holding a stamp key, so it attests what it answers to a verified chain. */
@@ -183,7 +182,7 @@ class HttpReceiverTest {
     /** A one-stamp chain claiming to come from the origin {@code gateway}, for {@code payment}, under {@code sig}. */
     private static String forgedChain(String rid, String sig) {
         return HttpWire.encodeChain(List.of(new Stamp("gateway", "gw-1", rid, NOW, "", "payment",
-                RequestBinding.compute("POST", "/pay", TO_PAYMENT), "", "", sig)));
+                RequestBinding.compute("POST", "/pay", TO_PAYMENT), "", "", "", sig)));
     }
 
     /** The two forgeries anyone can write without a key: an empty signature, and well-formed garbage. */
@@ -199,7 +198,7 @@ class HttpReceiverTest {
 
     /** gateway to orders to payment, orders' block holding {@code influence}; the blocks travel, as a caller sends. */
     private Headers headers(String rid, String target, List<InfluenceEntry> influence) {
-        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> rid, () -> NOW)
+        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway, true, () -> rid, () -> NOW)
                 .next(null, "orders", RequestBinding.compute("POST", "/orders", "{}".getBytes()), Block.EMPTY,
                         policy.bundles().get("gateway"));
         return headers(gw, target, ordersBlock(influence));
@@ -207,7 +206,7 @@ class HttpReceiverTest {
 
     /** The same chain with orders' block {@code own}, signed over it. */
     private Headers headers(Stamper.Stamped gw, String target, Block own) {
-        Stamper.Stamped ord = new Stamper("orders", "ord-1", orders.getPrivate(), false, () -> "x", () -> NOW)
+        Stamper.Stamped ord = new Stamper("orders", "ord-1", orders, false, () -> "x", () -> NOW)
                 .next(gw.chain(), "payment", RequestBinding.compute("POST", target, TO_PAYMENT), own,
                         policy.bundles().get("orders"));
         return new Headers(HttpWire.encodeChain(ord.chain()), HttpWire.encodeProof(ord.proof()),
@@ -216,7 +215,7 @@ class HttpReceiverTest {
 
     /** gateway to orders to payment with orders' block {@code own}, signed over it; the blocks travel with it. */
     private Headers headersWithBlock(Block own) {
-        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> "rid-1", () -> NOW)
+        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway, true, () -> "rid-1", () -> NOW)
                 .next(null, "orders", RequestBinding.compute("POST", "/orders", "{}".getBytes()), Block.EMPTY,
                         policy.bundles().get("gateway"));
         return headers(gw, "/pay", own);
@@ -291,23 +290,23 @@ class HttpReceiverTest {
 
     private final PolicyBuilder.Result opsPolicy = PolicyBuilder.build(
             List.of(List.of("gateway", "orders#getOrder"), List.of("gateway", "orders")), 4, NOT_AFTER,
-            Crypto.generateEd25519KeyPair().getPrivate());
+            SigningKey.generate());
 
     /** Orders verifying requests under the operations policy, holding a stamp key, so it attests what verifies. */
     private HttpReceiver ordersVerifying() {
         long notAfter = opsPolicy.signedRoot().notAfter();
         Verifier verifier = new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.getPublic())), notAfter)),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.verifyKey())), notAfter)),
                 List.of(new PinnedRoot(opsPolicy.signedRoot().rootBytes(), opsPolicy.signedRoot().rootId(), notAfter)),
                 notAfter, Set.of("gateway"), "", new InMemoryNonceCache(), () -> NOW, 5000, 5000,
                 ExtensionSettings.NONE));
         return HttpReceiver.builder("orders").verifier(verifier).verifyRequests(true).publisher(events)
-                .stamper(new Stamper("orders", "ord-1", orders.getPrivate(), false, () -> "x", () -> NOW)).build();
+                .stamper(new Stamper("orders", "ord-1", orders, false, () -> "x", () -> NOW)).build();
     }
 
     /** A request from gateway to orders, whose stamp names {@code named}, with the operation the framework chose. */
     private InboundRequest toOrders(String rid, String named, String operation) {
-        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> rid, () -> NOW)
+        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway, true, () -> rid, () -> NOW)
                 .next(null, named, RequestBinding.compute("GET", "/orders/123", new byte[0]), Block.EMPTY,
                         opsPolicy.bundles().get("gateway"));
         Map<String, String> sent = new HashMap<>();
@@ -383,7 +382,7 @@ class HttpReceiverTest {
 
     private final PolicyBuilder.Result keysPolicy = PolicyBuilder.build(
             List.of(List.of("gateway", "orders#reserve"), List.of("gateway", "orders#createOrder"),
-                    List.of("gateway", "orders")), 4, NOT_AFTER, Crypto.generateEd25519KeyPair().getPrivate());
+                    List.of("gateway", "orders")), 4, NOT_AFTER, SigningKey.generate());
 
     /** A nonce cache that remembers, in order, every key it is asked about. */
     private static final class Recording implements NonceCache {
@@ -406,18 +405,18 @@ class HttpReceiverTest {
     private HttpReceiver ordersKeyed(NonceCache nonces) {
         long notAfter = keysPolicy.signedRoot().notAfter();
         Verifier verifier = new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.getPublic())), notAfter)),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.verifyKey())), notAfter)),
                 List.of(new PinnedRoot(keysPolicy.signedRoot().rootBytes(), keysPolicy.signedRoot().rootId(),
                         notAfter)),
                 notAfter, Set.of("gateway"), "", nonces, () -> NOW, 5000, 5000, ExtensionSettings.NONE));
         return HttpReceiver.builder("orders").verifier(verifier).verifyRequests(true).publisher(events)
-                .stamper(new Stamper("orders", "ord-1", orders.getPrivate(), false, () -> "x", () -> NOW))
+                .stamper(new Stamper("orders", "ord-1", orders, false, () -> "x", () -> NOW))
                 .operations(ORDERS_KEYED).build();
     }
 
     /** {@code POST target} from gateway to orders, its stamp naming {@code named}, dispatched to {@code operation}. */
     private InboundRequest toOrdersKeyed(String rid, String named, String target, String operation) {
-        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> rid, () -> NOW)
+        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway, true, () -> rid, () -> NOW)
                 .next(null, named, RequestBinding.compute("POST", target, new byte[0]), Block.EMPTY,
                         keysPolicy.bundles().get("gateway"));
         Map<String, String> sent = new HashMap<>();
@@ -799,23 +798,23 @@ class HttpReceiverTest {
     void twoOperationsOfOneReceiverInOneTreeAreTwoDeliveryKeys() {
         PolicyBuilder.Result ops = PolicyBuilder.build(
                 List.of(List.of("gateway", "orders", "payment#charge"), List.of("gateway", "orders", "payment#refund")),
-                4, NOT_AFTER, Crypto.generateEd25519KeyPair().getPrivate());
+                4, NOT_AFTER, SigningKey.generate());
         long notAfter = ops.signedRoot().notAfter();
         Verifier verifier = new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.getPublic(), "orders",
-                        orders.getPublic())), notAfter)),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.verifyKey(), "orders",
+                        orders.verifyKey())), notAfter)),
                 List.of(new PinnedRoot(ops.signedRoot().rootBytes(), ops.signedRoot().rootId(), notAfter)),
                 notAfter, Set.of("gateway"), "", new InMemoryNonceCache(), () -> NOW, 5000, 5000,
                 ExtensionSettings.NONE));
         HttpReceiver receiver = HttpReceiver.builder("payment").verifier(verifier).verifyRequests(true)
                 .publisher(events).build();
-        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> "rid-1", () -> NOW)
+        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway, true, () -> "rid-1", () -> NOW)
                 .next(null, "orders", RequestBinding.compute("POST", "/orders", "{}".getBytes()), Block.EMPTY,
                         ops.bundles().get("gateway"));
         Delivery[] deliveries = new Delivery[2];
         String[] operations = {"payment#charge", "payment#refund"};
         for (int i = 0; i < operations.length; i++) {
-            Stamper.Stamped ord = new Stamper("orders", "ord-1", orders.getPrivate(), false, () -> "x", () -> NOW)
+            Stamper.Stamped ord = new Stamper("orders", "ord-1", orders, false, () -> "x", () -> NOW)
                     .next(gw.chain(), operations[i], RequestBinding.compute("POST", "/pay", TO_PAYMENT),
                             Block.EMPTY, ops.bundles().get("orders"));
             Headers h = new Headers(HttpWire.encodeChain(ord.chain()), HttpWire.encodeProof(ord.proof()),
@@ -1119,10 +1118,10 @@ class HttpReceiverTest {
 
     /** gateway to orders to payment, gateway's block {@code origin} and orders' {@code own}, each signed over. */
     private Headers headersWithBlocks(Block origin, Block own) {
-        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> "rid-1", () -> NOW)
+        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway, true, () -> "rid-1", () -> NOW)
                 .next(null, "orders", RequestBinding.compute("POST", "/orders", "{}".getBytes()), origin,
                         policy.bundles().get("gateway"));
-        Stamper.Stamped ord = new Stamper("orders", "ord-1", orders.getPrivate(), false, () -> "x", () -> NOW)
+        Stamper.Stamped ord = new Stamper("orders", "ord-1", orders, false, () -> "x", () -> NOW)
                 .next(gw.chain(), "payment", RequestBinding.compute("POST", "/pay", TO_PAYMENT), own,
                         policy.bundles().get("orders"));
         return new Headers(HttpWire.encodeChain(ord.chain()), HttpWire.encodeProof(ord.proof()),
@@ -1271,18 +1270,19 @@ class HttpReceiverTest {
                 + "classes=-"), traceLines());
     }
 
-    // A refusal is for the caller: the body is the reason alone. With no peer an unproven route names no one,
-    // since no stamp covers the proof, so the inst the signer chose reaches neither the event nor the trace line.
+    // A refusal is for the caller: the body is the reason alone. With no peer a call's unproven route names its
+    // last signer, whose stamp committed to the proof, or the absence of one, it was received with. The inst that
+    // signer chose reaches the event, as its own claim, and never the refusal's body.
     @Test
     void theRefusalBodyIsTheReasonAloneWhateverTheSuspectSigned() {
         String inst = "ord\"1\\";
-        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> "rid-1", () -> NOW)
+        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway, true, () -> "rid-1", () -> NOW)
                 .next(null, "orders", "b", Block.EMPTY, policy.bundles().get("gateway"));
-        Stamper.Stamped ord = new Stamper("orders", inst, orders.getPrivate(), false, () -> "x", () -> NOW)
-                .next(gw.chain(), "payment", RequestBinding.compute("POST", "/pay", TO_PAYMENT), Block.EMPTY,
-                        policy.bundles().get("orders"));
+        // orders sends no proof and signs for none, so the route is unproven and orders sent it so.
+        Stamper.Stamped ord = new Stamper("orders", inst, orders, false, () -> "x", () -> NOW)
+                .next(gw.chain(), "payment", RequestBinding.compute("POST", "/pay", TO_PAYMENT), Block.EMPTY, null);
+        assertEquals("", ord.chain().get(1).proof());
 
-        // No proof, so the route is unproven; with no peer, no one is the suspect.
         Accepted accepted = verifying(null).accept(
                 paymentRequest(new Headers(HttpWire.encodeChain(ord.chain()), null, null), TO_PAYMENT), null,
                 VerificationMode.ENFORCE);
@@ -1290,11 +1290,40 @@ class HttpReceiverTest {
         assertEquals(403, accepted.refusal().status());
         assertEquals("{\"reason\":\"PATH_NOT_ALLOWED\"}", text(accepted.refusal()));
         assertEquals(1, events.all.size());
-        assertEquals("", events.all.get(0).suspectSvc());
-        assertEquals("", events.all.get(0).suspectInst());
+        assertEquals("orders", events.all.get(0).suspectSvc());
+        assertEquals(inst, events.all.get(0).suspectInst());
         assertEquals(1, traceLines().size());
         assertTrue(traceLines().get(0).contains(" reason=PATH_NOT_ALLOWED receiver=payment ✗ peer=none "),
                 traceLines().get(0));
+    }
+
+    // verification.md, HTTP requests and responses: a request whose proof was dropped, swapped for another route's
+    // or does not decode fails check 8b. It is 403 PROOF_MISMATCH, names no one without a peer and the peer with
+    // one, and spends no nonce key, so the genuine request arriving after it is served.
+    @Test
+    void aRequestWhoseProofIsNotTheOneItsStampSignedForIsProofMismatchAndSpendsNoKey() {
+        Headers h = validHeaders();
+        String another = HttpWire.encodeProof(PolicyBuilder.build(List.of(List.of("gateway", "orders", "ledger")),
+                4, NOT_AFTER, SigningKey.generate()).bundles().get("orders").proofFor("gateway/orders/ledger"));
+        for (String carried : Arrays.asList(null, another, "%%%", h.proof() + "A")) {
+            events.all.clear();
+            HttpReceiver payment = verifying(null);
+            Accepted refused = payment.accept(paymentRequest(new Headers(h.chain(), carried, h.blocks()), TO_PAYMENT),
+                    null, VerificationMode.ENFORCE);
+            assertEquals(403, refused.refusal().status(), String.valueOf(carried));
+            assertEquals("{\"reason\":\"PROOF_MISMATCH\"}", text(refused.refusal()));
+            assertEquals("", events.all.get(0).suspectSvc(), "with no peer it names no one");
+            Accepted byPeer = payment.accept(paymentRequest(new Headers(h.chain(), carried, h.blocks()), TO_PAYMENT),
+                    new Peer("search", "10.0.0.9"), VerificationMode.ENFORCE);
+            assertEquals("{\"reason\":\"PROOF_MISMATCH\"}", text(byPeer.refusal()), "check 8b before the peer");
+            assertEquals("search", events.all.get(1).suspectSvc());
+            assertEquals("10.0.0.9", events.all.get(1).suspectInst());
+            // the genuine request, as its signer sent it, is then served: no key was spent
+            Accepted served = payment.accept(paymentRequest(h, TO_PAYMENT), null, VerificationMode.ENFORCE);
+            assertNull(served.refusal(), String.valueOf(carried));
+            assertEquals("{\"reason\":\"REPLAY\"}", text(payment.accept(paymentRequest(h, TO_PAYMENT), null,
+                    VerificationMode.ENFORCE).refusal()));
+        }
     }
 
     @Test
@@ -1503,10 +1532,10 @@ class HttpReceiverTest {
      */
     @Test
     void anOriginNeverAttestsAForgedChain() {
-        Stamper gatewayStamper = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> "r", () -> NOW);
+        Stamper gatewayStamper = new Stamper("gateway", "gw-1", gateway, true, () -> "r", () -> NOW);
         for (String sig : FORGED_SIGS) {
             String forged = HttpWire.encodeChain(List.of(new Stamp("orders", "x", "R", NOW, "", "x", "b",
-                    "", "", sig)));
+                    "", "", "", sig)));
             for (Verifier verifier : Arrays.asList(null, paymentVerifier())) {
                 Accepted accepted = HttpReceiver.builder("gateway").verifier(verifier).origin(true)
                         .stamper(gatewayStamper).build()
@@ -1521,7 +1550,7 @@ class HttpReceiverTest {
 
     @Test
     void anOriginNeverAttestsAndStartsFromNothingEvenWhenTheChainVerifies() {
-        Stamper ordersAsOrigin = new Stamper("orders", "ord-1", orders.getPrivate(), true, () -> "r", () -> NOW);
+        Stamper ordersAsOrigin = new Stamper("orders", "ord-1", orders, true, () -> "r", () -> NOW);
         for (boolean verify : new boolean[] {true, false}) {
             Accepted accepted = HttpReceiver.builder("payment").verifier(paymentVerifier()).verifyRequests(verify)
                     .origin(true).publisher(events).stamper(ordersAsOrigin).build()

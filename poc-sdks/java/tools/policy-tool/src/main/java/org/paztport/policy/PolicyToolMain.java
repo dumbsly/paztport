@@ -13,14 +13,12 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.security.KeyPair;
-import java.security.PrivateKey;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
-import org.paztport.core.crypto.Crypto;
 import org.paztport.core.crypto.KeyFiles;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.OperationTable;
 import org.paztport.core.policy.OwnMaterial;
@@ -123,7 +121,7 @@ public final class PolicyToolMain {
         for (OperationTable table : tables) {
             routes.add(table.route());
         }
-        PrivateKey policyKey = KeyFiles.loadPrivateKey(keysDir.resolve("policy.key"));
+        SigningKey policyKey = KeyFiles.loadPrivateKey(keysDir.resolve("policy.key"));
         Path keyringFile = keysDir.resolve("keyring.json");
         KeyringFile ring = renewedKeyring(keyringFile, policyNotAfter, policyKey);
         ReplyCert cert = replyCertSvc == null ? null
@@ -227,7 +225,7 @@ public final class PolicyToolMain {
      */
     public static void renew(Path keysDir, Path outDir, long policyNotAfter, String replyCertSvc,
             long replyCertNotAfter) throws IOException {
-        PrivateKey policyKey = KeyFiles.loadPrivateKey(keysDir.resolve("policy.key"));
+        SigningKey policyKey = KeyFiles.loadPrivateKey(keysDir.resolve("policy.key"));
         Path keyringFile = keysDir.resolve("keyring.json");
         Path rootFile = outDir.resolve("root.json");
         KeyringFile ring = renewedKeyring(keyringFile, policyNotAfter, policyKey);
@@ -267,15 +265,15 @@ public final class PolicyToolMain {
      * is not this policy key, does not name {@code svc}, or either output already exists.
      */
     public static void rotate(Path keysDir, String svc, long policyNotAfter) throws IOException {
-        PrivateKey policyKey = KeyFiles.loadPrivateKey(keysDir.resolve("policy.key"));
+        SigningKey policyKey = KeyFiles.loadPrivateKey(keysDir.resolve("policy.key"));
         Path keyringFile = keysDir.resolve("keyring.json");
         Path nextKey = keysDir.resolve(svc + ".next.key");
         Path nextKeyring = keysDir.resolve("keyring.next.json");
         KeyringFile current = loadKeyring(keyringFile);
-        KeyPair fresh = Crypto.generateEd25519KeyPair();
+        SigningKey fresh = SigningKey.generate();
         KeyringFile next;
         try {
-            next = PolicyOwner.rotateKeyring(current, svc, fresh.getPublic(), policyNotAfter, policyKey);
+            next = PolicyOwner.rotateKeyring(current, svc, fresh.verifyKey(), policyNotAfter, policyKey);
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException(keyringFile + ": " + e.getMessage(), e);
         }
@@ -285,7 +283,7 @@ public final class PolicyToolMain {
             }
         }
 
-        writeRotation(nextKey, fresh.getPrivate(), nextKeyring, next);
+        writeRotation(nextKey, fresh, nextKeyring, next);
     }
 
     /**
@@ -296,7 +294,7 @@ public final class PolicyToolMain {
      * created are ever removed: core's create-new writers remove a half-written file of their own, and the key is
      * removed only once its creation has succeeded.
      */
-    static void writeRotation(Path nextKey, PrivateKey key, Path nextKeyring, KeyringFile ring) throws IOException {
+    static void writeRotation(Path nextKey, SigningKey key, Path nextKeyring, KeyringFile ring) throws IOException {
         // The keyring's text first, so that nothing between creating the key and writing the keyring can throw
         // past the removal below.
         String keyringText = ring.toFile();
@@ -331,7 +329,7 @@ public final class PolicyToolMain {
      * The keyring read from {@code keyringFile} and re-signed until {@code notAfter} by core's
      * {@link PolicyOwner#renewKeyring}, which holds the checks re-signing rests on. A refusal names the file.
      */
-    private static KeyringFile renewedKeyring(Path keyringFile, long notAfter, PrivateKey policyKey) {
+    private static KeyringFile renewedKeyring(Path keyringFile, long notAfter, SigningKey policyKey) {
         KeyringFile ring = loadKeyring(keyringFile);
         try {
             return PolicyOwner.renewKeyring(ring, notAfter, policyKey);
@@ -340,14 +338,22 @@ public final class PolicyToolMain {
         }
     }
 
-    /** The keyring in {@code keyringFile}; a refusal names the file. */
+    /**
+     * The keyring in {@code keyringFile}; a refusal names the file, and never a key. One that holds a value that is
+     * not a key text was most likely written for an earlier wire version, whose keys name no signature suite, so the
+     * refusal says to make new keys.
+     */
     private static KeyringFile loadKeyring(Path keyringFile) {
         try {
             return KeyringFile.load(keyringFile);
         } catch (UncheckedIOException e) {
             throw new IllegalArgumentException(keyringFile + " is missing or not a keyring", e);
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException(keyringFile + " is missing or not a keyring: " + e.getMessage(), e);
+            String hint = e.getMessage() != null && e.getMessage().endsWith("not a key text")
+                    ? ": a key that names no signature suite was written for an earlier wire version, so make new keys"
+                    : "";
+            throw new IllegalArgumentException(keyringFile + " is missing or not a keyring: " + e.getMessage() + hint,
+                    e);
         }
     }
 
@@ -401,7 +407,7 @@ public final class PolicyToolMain {
 
     /** The certificate from core's {@link PolicyOwner#issueReplyCert}; a refusal names the keyring file. */
     private static ReplyCert issueReplyCert(Path keyringFile, KeyringFile ring, String svc, long notAfter,
-            PrivateKey policyKey) {
+            SigningKey policyKey) {
         try {
             return PolicyOwner.issueReplyCert(ring, svc, notAfter, policyKey);
         } catch (IllegalArgumentException e) {

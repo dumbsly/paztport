@@ -18,7 +18,6 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -28,7 +27,8 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.RawEd25519;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.event.AttestationEvent;
 import org.paztport.core.event.EventEnvelope;
 import org.paztport.core.event.EventVerifier;
@@ -45,16 +45,16 @@ class ResponderEventPublisherTest {
     /** One JDK client for every test; its connect wait is bounded so that a call nobody answers fails the test. */
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
 
-    private final KeyPair key = Crypto.generateEd25519KeyPair();
+    private final SigningKey key = SigningKey.generate();
     private final ResponderEventPublisher publisher = publisherTo("http://127.0.0.1:1", Duration.ofSeconds(2));
 
     private ResponderEventPublisher publisherTo(String url, Duration timeout) {
-        return new ResponderEventPublisher(HTTP, timeout, url, "payment", key.getPrivate(), () -> 1234L);
+        return new ResponderEventPublisher(HTTP, timeout, url, "payment", key, () -> 1234L);
     }
 
     /** The event a responder that takes payment's events reads from {@code body}, or null if it refuses it. */
     private ResponderEvent read(String body) {
-        return new EventVerifier(List.of(Keyring.of(Map.of("payment", key.getPublic()))), Set.of("payment"),
+        return new EventVerifier(List.of(Keyring.of(Map.of("payment", key.verifyKey()))), Set.of("payment"),
                 () -> 1234L).accept(body).event();
     }
 
@@ -73,7 +73,7 @@ class ResponderEventPublisherTest {
     void envelopeVerifiesWithThePublicKeyAndCarriesTheEvent() throws Exception {
         EventEnvelope env = publisher.envelope(EVENT);
         assertEquals("payment", env.signer());
-        assertTrue(env.verifiesWith(key.getPublic()));
+        assertTrue(env.verifiesWith(key.verifyKey()));
 
         ResponderEvent event = read(env.toJson());
         assertEquals(EVENT.sentAt(1234L, event.eventId()), event);
@@ -81,11 +81,12 @@ class ResponderEventPublisherTest {
     }
 
     @Test
-    void signedBytesStartWithTheDomainPrefix() {
+    void signedBytesStartWithTheDomainPrefixAndTheSuite() {
         EventEnvelope env = publisher.envelope(EVENT);
-        byte[] expected = ("paztport-event\n" + env.payload()).getBytes(StandardCharsets.UTF_8);
-        assertTrue(Crypto.verify(key.getPublic(), expected,
+        byte[] expected = ("paztport-event\ned25519\n" + env.payload()).getBytes(StandardCharsets.UTF_8);
+        assertTrue(RawEd25519.verify(key.verifyKey(), expected,
                 org.paztport.core.encoding.Base64Url.decode(env.sig())));
+        assertTrue(env.verifiesWith(key.verifyKey()));
     }
 
     @Test

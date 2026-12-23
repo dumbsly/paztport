@@ -15,7 +15,6 @@ import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -28,7 +27,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.influence.InfluenceClass;
@@ -83,7 +82,7 @@ class AttestationRuleTest {
     private static final long NOT_AFTER = 4_102_444_800_000L;
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final KeyPair APP = Crypto.generateEd25519KeyPair();
+    private static final SigningKey APP = SigningKey.generate();
     private static final InfluenceEntry WEB = new InfluenceEntry(InfluenceClass.THIRD_PARTY, "web:a", "h1", null, null);
     private static final ExtensionSettings INFLUENCE = ExtensionSettings.of(Set.of(Influence.NAME), null);
     /** One JDK client for every call the test makes, closed with the apps; {@link TestHttp} bounds its waits. */
@@ -148,10 +147,10 @@ class AttestationRuleTest {
     static void startApps() throws IOException {
         http = TestHttp.newClient();
         trust = Files.createTempDirectory("paztport-attestation-rule");
-        KeyPair policy = Crypto.generateEd25519KeyPair();
-        policyPub = Base64Url.encode(Crypto.encodePublicKey(policy.getPublic()));
-        built = PolicyBuilder.build(List.of(List.of("localhost", "localhost")), 4, NOT_AFTER, policy.getPrivate());
-        Files.writeString(trust.resolve("localhost.key"), Base64Url.encode(Crypto.encodePrivateKey(APP.getPrivate())));
+        SigningKey policy = SigningKey.generate();
+        policyPub = policy.verifyKey().text();
+        built = PolicyBuilder.build(List.of(List.of("localhost", "localhost")), 4, NOT_AFTER, policy);
+        Files.writeString(trust.resolve("localhost.key"), APP.text());
         Files.writeString(trust.resolve("policy.pub"), policyPub);
         JSON.writeValue(trust.resolve("keyring.json").toFile(), keyring(policy));
         JSON.writeValue(trust.resolve("root.json").toFile(), built.signedRoot());
@@ -163,9 +162,9 @@ class AttestationRuleTest {
         bare = start(false, false, false);
     }
 
-    private static KeyringFile keyring(KeyPair policy) {
-        return KeyringFile.sign(Map.of("localhost", Base64Url.encode(Crypto.encodePublicKey(APP.getPublic()))),
-                policyPub, NOT_AFTER, policy.getPrivate());
+    private static KeyringFile keyring(SigningKey policy) {
+        return KeyringFile.sign(Map.of("localhost", APP.verifyKey().text()),
+                policyPub, NOT_AFTER, policy);
     }
 
     /** Starts one app on a free port and answers the port. */
@@ -206,12 +205,12 @@ class AttestationRuleTest {
     private static RestClient caller(ClientHttpRequestInterceptor... extra) {
         long notAfter = built.signedRoot().notAfter();
         Verifier verifier = new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("localhost", APP.getPublic())), notAfter)),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("localhost", APP.verifyKey())), notAfter)),
                 List.of(new PinnedRoot(built.signedRoot().rootBytes(), built.signedRoot().rootId(), notAfter)),
                 notAfter, Set.of("localhost"), "",
                 new InMemoryNonceCache(15_000), System::currentTimeMillis, 5000, 5000, INFLUENCE));
         RestClient.Builder b = TestHttp.restClient(http).requestInterceptor(new OutboundInterceptor(
-                new Stamper("localhost", "caller-1", APP.getPrivate(), true, () -> UUID.randomUUID().toString(),
+                new Stamper("localhost", "caller-1", APP, true, () -> UUID.randomUUID().toString(),
                         System::currentTimeMillis), built.bundles().get("localhost"), verifier, "localhost",
                 INFLUENCE, ObservationRegistry.NOOP));
         for (ClientHttpRequestInterceptor i : extra) {
@@ -268,7 +267,7 @@ class AttestationRuleTest {
             List<Block> sent = Block.parseAll(HttpWire.decodeBlocks(
                     request.getHeaders().getFirst(PaztportHeaders.EXTENSIONS)));
             Stamp forged = new Stamp("localhost", "x", UUID.randomUUID().toString(),
-                    System.currentTimeMillis(), "", "localhost", "b", commit.apply(sent), "", sig);
+                    System.currentTimeMillis(), "", "localhost", "b", commit.apply(sent), "", "", sig);
             request.getHeaders().set(PaztportHeaders.CHAIN, HttpWire.encodeChain(List.of(forged)));
             return execution.execute(request, body);
         };

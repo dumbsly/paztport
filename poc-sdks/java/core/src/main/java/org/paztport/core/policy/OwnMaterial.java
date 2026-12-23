@@ -7,8 +7,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.VerifyKey;
 
 /**
  * What a service that loads its own keyring and root may start with. A service whose own material is already
@@ -123,7 +122,7 @@ public final class OwnMaterial {
 
     private static boolean rootVerifies(SignedRoot root, String policyPin) {
         try {
-            return root.verify(Crypto.decodePublicKey(Base64Url.decode(policyPin)));
+            return root.verify(VerifyKey.parse(policyPin));
         } catch (RuntimeException e) {
             return false;
         }

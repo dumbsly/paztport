@@ -3,7 +3,6 @@
 
 package org.paztport.core.offline;
 
-import java.security.PublicKey;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -12,8 +11,7 @@ import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Supplier;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.internal.JsonReader;
 import org.paztport.core.internal.JsonValue;
 import org.paztport.core.policy.Keyring;
@@ -117,22 +115,19 @@ public final class RecordedSession {
      * are as given: {@code seen} is the record set's spent keys ({@link RecordSet#spent}), held, not copied, so the
      * call's own key is added to it. Null for a session that is not attested at all ({@link #attested}).
      *
-     * <p>A key in the keyring that does not decode, or a root that does not decode, can stand in a signed request: the
-     * policy key signed their text. Such a key verifies no signature, so it is left out, and such a root proves no
-     * route, so it is pinned as no bytes; a call that relies on either is refused by the check that needs it.
+     * <p>A key in the keyring that this SDK cannot use, or a root that does not decode, can stand in a signed
+     * request: the policy key signed their text. Such a key is kept and verifies nothing, so a stamp under it is
+     * {@code BAD_SIGNATURE}, and such a root proves no route, so it is pinned as no bytes. A malformed key is another
+     * matter: the request that holds one does not read, so its session is not attested and this gives no config.
      */
     public OfflineConfig callConfig(Set<String> allowedOrigins, Set<String> seen, Long runMaxAgeMs, Long callMaxAgeMs,
             ExtensionSettings extensions) {
         if (!attested) {
             return null;
         }
-        Map<String, PublicKey> keys = new LinkedHashMap<>();
-        request.clientKeyring().forEach((svc, key) -> {
-            PublicKey decoded = readOrNull(() -> Crypto.decodePublicKey(Base64Url.decode(key)));
-            if (decoded != null) {
-                keys.put(svc, decoded);
-            }
-        });
+        // Every key is kept: a request that read holds key texts alone, usable or not.
+        Map<String, VerifyKey> keys = new LinkedHashMap<>();
+        request.clientKeyring().forEach((svc, key) -> keys.put(svc, VerifyKey.parse(key)));
         SignedRoot root = request.clientRoot();
         byte[] rootBytes = readOrNull(root::rootBytes);
         return new OfflineConfig(List.of(new PinnedKeyring(Keyring.of(keys), Long.MAX_VALUE)),

@@ -14,13 +14,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.paztport.core.encoding.Base64Url;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.PolicyBuilder;
 import org.paztport.core.policy.SignedRoot;
@@ -56,9 +54,9 @@ class OverlapPathsTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(PaztportAutoConfiguration.class));
 
-    private final KeyPair policy = Crypto.generateEd25519KeyPair();
-    private final KeyPair gateway = Crypto.generateEd25519KeyPair();
-    private final KeyPair rotated = Crypto.generateEd25519KeyPair();
+    private final SigningKey policy = SigningKey.generate();
+    private final SigningKey gateway = SigningKey.generate();
+    private final SigningKey rotated = SigningKey.generate();
 
     /** This service's own root, which proves gateway to orders. */
     private final PolicyBuilder.Result own = root(List.of(List.of("gateway", "orders")));
@@ -68,16 +66,16 @@ class OverlapPathsTest {
             List.of("gateway", "payment")));
 
     private PolicyBuilder.Result root(List<List<String>> routes) {
-        return PolicyBuilder.build(routes, 4, NOT_AFTER, policy.getPrivate());
+        return PolicyBuilder.build(routes, 4, NOT_AFTER, policy);
     }
 
-    private static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    private static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 
-    private void keyring(Path file, KeyPair key, long notAfter, KeyPair signer) throws IOException {
+    private void keyring(Path file, SigningKey key, long notAfter, SigningKey signer) throws IOException {
         JSON.writeValue(file.toFile(), KeyringFile.sign(Map.of("gateway", pub(key)), pub(policy), notAfter,
-                signer.getPrivate()));
+                signer));
     }
 
     /** The service's own files: a keyring holding {@code gateway}, the root {@link #own}, and the pin. */
@@ -97,8 +95,8 @@ class OverlapPathsTest {
     }
 
     /** What the verifier says to a first hop from gateway to orders, signed by {@code key}, proven by {@code root}. */
-    private ReasonCode verdict(Verifier verifier, KeyPair key, PolicyBuilder.Result root, String rid) {
-        Stamper.Stamped sent = new Stamper("gateway", "gw-1", key.getPrivate(), true, () -> rid,
+    private ReasonCode verdict(Verifier verifier, SigningKey key, PolicyBuilder.Result root, String rid) {
+        Stamper.Stamped sent = new Stamper("gateway", "gw-1", key, true, () -> rid,
                 System::currentTimeMillis).next(null, "orders", "b", Block.EMPTY, root.bundles().get("gateway"));
         return verifier.verify(new VerifyInput(Chains.toJson(sent.chain()), "b", null, sent.proof().toJson(),
                 "orders", true, rid + "|gateway|orders|req", null)).reason();
@@ -132,7 +130,7 @@ class OverlapPathsTest {
     void theVerifierKeepsALiveClockAndRefusesOnceItsMaterialHasExpired(@TempDir Path dir) throws Exception {
         long notAfter = System.currentTimeMillis() + 4_000;
         PolicyBuilder.Result brief = PolicyBuilder.build(List.of(List.of("gateway", "orders")), 4, notAfter,
-                policy.getPrivate());
+                policy);
         Files.writeString(dir.resolve("policy.pub"), pub(policy) + "\n");
         keyring(dir.resolve("keyring.json"), gateway, notAfter, policy);
         JSON.writeValue(dir.resolve("root.json").toFile(), brief.signedRoot());
@@ -169,11 +167,11 @@ class OverlapPathsTest {
     @Test
     void anOverlapFileThatDoesNotVerifyUnderThePinFailsStartup(@TempDir Path dir) throws Exception {
         writeOwn(dir);
-        KeyPair other = Crypto.generateEd25519KeyPair();
+        SigningKey other = SigningKey.generate();
         keyring(dir.resolve("good.json"), rotated, NOT_AFTER, policy);
         keyring(dir.resolve("forged.json"), rotated, NOT_AFTER, other);
         JSON.writeValue(dir.resolve("forged-root.json").toFile(),
-                PolicyBuilder.build(List.of(List.of("gateway", "orders")), 4, NOT_AFTER, other.getPrivate())
+                PolicyBuilder.build(List.of(List.of("gateway", "orders")), 4, NOT_AFTER, other)
                         .signedRoot());
 
         runWith(dir, context -> {
@@ -194,14 +192,14 @@ class OverlapPathsTest {
     @Test
     void aSecondOverlapRootThatFailsOrNearsItsEndIsNamedByItsPlace(@TempDir Path dir) throws Exception {
         writeOwn(dir);
-        KeyPair other = Crypto.generateEd25519KeyPair();
+        SigningKey other = SigningKey.generate();
         long soon = System.currentTimeMillis() + StartupMaterial.WARN_WITHIN_MS - 60_000;
         JSON.writeValue(dir.resolve("renewed.json").toFile(), renewed.signedRoot());
         JSON.writeValue(dir.resolve("forged-root.json").toFile(),
-                PolicyBuilder.build(List.of(List.of("gateway", "orders")), 4, NOT_AFTER, other.getPrivate())
+                PolicyBuilder.build(List.of(List.of("gateway", "orders")), 4, NOT_AFTER, other)
                         .signedRoot());
         JSON.writeValue(dir.resolve("soon-root.json").toFile(),
-                PolicyBuilder.build(List.of(List.of("gateway", "orders")), 4, soon, policy.getPrivate())
+                PolicyBuilder.build(List.of(List.of("gateway", "orders")), 4, soon, policy)
                         .signedRoot());
         String first = "paztport.overlap.root-paths=" + dir.resolve("renewed.json") + ",";
 
@@ -222,11 +220,11 @@ class OverlapPathsTest {
     void aProblemWithTheServicesOwnHalfNamesItsOwnFileNotTheOverlapFile(@TempDir Path dir) {
         long now = System.currentTimeMillis();
         KeyringFile ownKeyring = KeyringFile.sign(Map.of("gateway", pub(gateway)), pub(policy), NOT_AFTER,
-                policy.getPrivate());
+                policy);
         KeyringFile overlapKeyring = KeyringFile.sign(Map.of("gateway", pub(rotated)), pub(policy), NOT_AFTER,
-                policy.getPrivate());
+                policy);
         SignedRoot lapsedRoot = PolicyBuilder.build(List.of(List.of("gateway", "orders")), 4, now - 1,
-                policy.getPrivate()).signedRoot();
+                policy).signedRoot();
         Path keyringFile = dir.resolve("keyring.json");
         Path rootFile = dir.resolve("root.json");
         Path overlapFile = dir.resolve("rotated.json");
@@ -245,7 +243,7 @@ class OverlapPathsTest {
         long past = System.currentTimeMillis() - 1;
         keyring(dir.resolve("old.json"), rotated, past, policy);
         JSON.writeValue(dir.resolve("old-root.json").toFile(),
-                PolicyBuilder.build(List.of(List.of("gateway", "orders")), 4, past, policy.getPrivate())
+                PolicyBuilder.build(List.of(List.of("gateway", "orders")), 4, past, policy)
                         .signedRoot());
 
         runWith(dir, context -> {
@@ -322,7 +320,7 @@ class OverlapPathsTest {
         keyring(dir.resolve("soon.json"), rotated, soon, policy);
         JSON.writeValue(dir.resolve("soon-root.json").toFile(),
                 PolicyBuilder.build(List.of(List.of("gateway", "orders"), List.of("gateway", "payment")), 4, soon,
-                        policy.getPrivate()).signedRoot());
+                        policy).signedRoot());
 
         List<String> warnings = warningsDuring(() -> runWith(dir, context -> assertThat(context).hasNotFailed(),
                 "paztport.overlap.keyring-paths=" + dir.resolve("far.json") + "," + dir.resolve("soon.json"),

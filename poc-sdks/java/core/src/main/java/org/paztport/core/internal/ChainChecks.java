@@ -3,15 +3,12 @@
 
 package org.paztport.core.internal;
 
-import java.security.PublicKey;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.offline.Signers;
 import org.paztport.core.policy.Keyring;
 import org.paztport.core.policy.MerkleProof;
@@ -29,7 +26,8 @@ import org.paztport.core.verify.VerifyResult;
 /**
  * The checks the live and the offline chain verifiers share, each written once, numbered as the spec's live order
  * (verification.md, The live order): 1 to 6 on the stamps, check 1 being {@link Chains#parse}; 8 on the last stamp;
- * 9a to 9c on the blocks; and 12 on the route, with the hand-over on OK. Internal, as the two verifiers sit in two
+ * 8b on the proof; 9a to 9c on the blocks; and 12 on the route, with the hand-over on OK. Internal, as the two
+ * verifiers sit in two
  * packages: callers choose the order and add their own checks (freshness, the peer, replay) around these. Each
  * verifier also judges here, once and at its own time, which pinned keyrings and roots are current, and hands only
  * those to the checks; the event verifier shares the keyrings' lookup. Nothing here reads an item: what an item means
@@ -75,19 +73,19 @@ public final class ChainChecks {
 
     /**
      * The keys {@code keyrings} give {@code svc}, looked up by its own name in each, each distinct key once (compared
-     * by its encoding), so a key two keyrings share is tried once. Empty when none has a key for it.
+     * as key text, so the same bytes under two suites are two keys), so a key two keyrings share is tried once. A key
+     * that cannot be used is among them: its service is known, and nothing verifies under it. Empty when none has a
+     * key for it.
      */
-    public static List<PublicKey> keysFor(List<Keyring> keyrings, String svc) {
-        List<PublicKey> keys = new ArrayList<>();
-        List<byte[]> encoded = new ArrayList<>();
+    public static List<VerifyKey> keysFor(List<Keyring> keyrings, String svc) {
+        Set<VerifyKey> keys = new LinkedHashSet<>();
         for (Keyring keyring : keyrings) {
-            PublicKey key = keyring.keyFor(svc);
-            if (key != null && encoded.stream().noneMatch(e -> Arrays.equals(e, key.getEncoded()))) {
+            VerifyKey key = keyring.keyFor(svc);
+            if (key != null) {
                 keys.add(key);
-                encoded.add(key.getEncoded());
             }
         }
-        return keys;
+        return List.copyOf(keys);
     }
 
     /**
@@ -104,8 +102,10 @@ public final class ChainChecks {
 
     /**
      * Checks 1 to 6: the chain reads (CHAIN_MISSING), the origin is allowed (BAD_ORIGIN), each stamp is signed under
-     * one of the keys {@code keyrings}, the current ones, give its service ({@link #keysFor}) and links to the one
-     * before (BAD_SIGNATURE, BROKEN_LINK), then each stamp's {@code rcv} addresses the next stamp's service, bare or
+     * one of the keys {@code keyrings}, the current ones, give its service ({@link #keysFor}), by that key's suite,
+     * and links to the one before, its {@code prev} being {@code ""} at the origin and {@link Stamp#prevOf} of the
+     * earlier stamp's {@code sig} after it (BAD_SIGNATURE, BROKEN_LINK), then each stamp's {@code rcv} addresses the
+     * next stamp's service, bare or
      * with {@code #} and an operation name, and the last's names the receiver exactly (BINDING_MISMATCH), every stamp
      * carries the rid (RID_MISMATCH) and the session (SESSION_UNKNOWN). With {@code signers}, a stamp from another
      * service or instance than expected is not one the expected key signed: BAD_ORIGIN for the origin's instance,
@@ -130,12 +130,12 @@ public final class ChainChecks {
         // 3. Signatures and links.
         for (int i = 0; i < stamps.size(); i++) {
             Stamp s = stamps.get(i);
-            if (keysFor(keyrings, s.svc()).stream().noneMatch(key -> signatureValid(key, s))
+            if (keysFor(keyrings, s.svc()).stream().noneMatch(s::verifiesUnder)
                     || (signers != null && (i >= signers.svcs().size() || !s.svc().equals(signers.svcs().get(i))
                             || !s.inst().equals(signers.inst())))) {
                 return fail(ReasonCode.BAD_SIGNATURE);
             }
-            if (!s.prev().equals(i == 0 ? "" : stamps.get(i - 1).sig())) {
+            if (!s.prev().equals(i == 0 ? "" : Stamp.prevOf(stamps.get(i - 1).sig()))) {
                 return fail(ReasonCode.BROKEN_LINK);
             }
         }
@@ -172,17 +172,38 @@ public final class ChainChecks {
         return new ParsedChain(List.of(), code);
     }
 
-    private static boolean signatureValid(PublicKey key, Stamp s) {
-        try {
-            return Crypto.verify(key, s.signingBytes(), Base64Url.decode(s.sig()));
-        } catch (RuntimeException e) {
-            return false;
-        }
-    }
-
     /** Check 8 alone: the last stamp binds what was received (BINDING_MISMATCH); null when it does. */
     public static ReasonCode checkBinding(Stamp last, String expectedBind) {
         return last.bind().equals(expectedBind) ? null : ReasonCode.BINDING_MISMATCH;
+    }
+
+    /**
+     * What check 8b gives: the proof received, null for none, which is the only proof check 12 then judges the route
+     * on; or the failure.
+     */
+    public record ProofCheck(MerkleProof proof, ReasonCode failure) {
+    }
+
+    /**
+     * Check 8b (spec verification.md, The live order): the stamp whose {@code rcv} is the route's last node, the last
+     * stamp when {@code receiverInRoute} and otherwise the one before it, has a {@code proof} equal to
+     * {@link MerkleProof#commit} of the proof received, compared as text; that is {@code ""} when none was received.
+     * {@code proof} is the JSON text received, null for none, and text that fails step 1 of the proof checks
+     * ({@link MerkleProof#parse}) is none received. A chain with no such stamp, a response chain of one stamp, fails:
+     * no stamp signed for the proof. The result carries the proof as read, or PROOF_MISMATCH.
+     */
+    public static ProofCheck checkProof(List<Stamp> stamps, boolean receiverInRoute, String proof) {
+        MerkleProof received;
+        try {
+            received = proof == null ? null : MerkleProof.parse(proof);
+        } catch (RuntimeException e) {
+            received = null;
+        }
+        int committing = stamps.size() - (receiverInRoute ? 1 : 2);
+        if (committing < 0 || !stamps.get(committing).proof().equals(MerkleProof.commit(received))) {
+            return new ProofCheck(null, ReasonCode.PROOF_MISMATCH);
+        }
+        return new ProofCheck(received, null);
     }
 
     /** What checks 9a to 9c give: the blocks, one per stamp, or the first failure, and then no blocks. */
@@ -274,27 +295,35 @@ public final class ChainChecks {
     /**
      * Check 12 and the result: the route {@link Chains#route} gives, the first service then each {@code rcv}, the
      * last left off unless {@code receiverInRoute}, proven against one of {@code roots}, the current ones, that has the
-     * proof's {@code rootId} (PATH_NOT_ALLOWED). OK names the last stamp, and a live verifier with a peer names the
-     * peer instead; an unproven route names no one, since no stamp covers the proof. On OK the result holds the
-     * hand-over, verified: for each name the settings act on, one entry per stamp of its block's items under it.
+     * proof's {@code rootId} (PATH_NOT_ALLOWED). {@code proof} is the one check 8b gave ({@link #checkProof}), null
+     * for none, so the route is judged on exactly the proof, or the absence of one, that its stamp signed for. OK
+     * names the last stamp. So does a call's unproven route ({@code receiverInRoute}): its last stamp committed to
+     * this proof, so no one who carried the request can have dropped or altered it. A response's unproven route names
+     * no one: its last signer signed for no proof. A live verifier with a peer names the peer in either case. On OK
+     * the result holds the hand-over, verified: for each name the settings act on, one entry per stamp of its
+     * block's items under it.
      */
-    public static VerifyResult checkRoute(List<Stamp> stamps, boolean receiverInRoute, String proof,
+    public static VerifyResult checkRoute(List<Stamp> stamps, boolean receiverInRoute, MerkleProof proof,
             List<PinnedRoot> roots, List<Block> blocks, ExtensionSettings settings) {
         Stamp last = stamps.get(stamps.size() - 1);
         if (!provesPath(proof, Chains.route(stamps, receiverInRoute), roots)) {
-            return new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, "", "", null);
+            return receiverInRoute ? new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, last.svc(), last.inst(), null)
+                    : new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, "", "", null);
         }
         return new VerifyResult(ReasonCode.OK, last.svc(), last.inst(), new HandOver(true, stamps, blocks, settings));
     }
 
     /**
      * Whether the proof proves the route against a root with the proof's {@code rootId}: only those are tried, a root
-     * and its renewals sharing one. Any malformed proof is "not proven".
+     * and its renewals sharing one. No proof, or one whose salt or siblings are not the lengths the tree's are, is
+     * "not proven".
      */
-    private static boolean provesPath(String proof, String route, List<PinnedRoot> roots) {
+    private static boolean provesPath(MerkleProof proof, String route, List<PinnedRoot> roots) {
+        if (proof == null) {
+            return false;
+        }
         try {
-            MerkleProof p = MerkleProof.parse(proof);
-            return roots.stream().anyMatch(r -> r.rootId().equals(p.rootId()) && p.verify(route, r.root()));
+            return roots.stream().anyMatch(r -> r.rootId().equals(proof.rootId()) && proof.verify(route, r.root()));
         } catch (RuntimeException e) {
             return false;
         }

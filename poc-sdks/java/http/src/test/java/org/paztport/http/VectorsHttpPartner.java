@@ -16,14 +16,14 @@ import static org.paztport.http.VectorsHttpRules.textList;
 import static org.paztport.http.VectorsHttpRules.textSet;
 import static org.paztport.http.VectorsHttpRules.texts;
 import static org.paztport.http.VectorsHttpRules.utf8;
-import static org.paztport.http.VectorsHttpV4Export.entries;
-import static org.paztport.http.VectorsHttpV4Export.entriesJson;
-import static org.paztport.http.VectorsHttpV4Export.handOverJson;
-import static org.paztport.http.VectorsHttpV4Export.hex;
-import static org.paztport.http.VectorsHttpV4Export.putSettings;
-import static org.paztport.http.VectorsHttpV4Export.settings;
-import static org.paztport.http.VectorsHttpV4Export.tree;
-import static org.paztport.http.VectorsHttpV4Export.unhex;
+import static org.paztport.http.VectorsHttpV5Export.entries;
+import static org.paztport.http.VectorsHttpV5Export.entriesJson;
+import static org.paztport.http.VectorsHttpV5Export.handOverJson;
+import static org.paztport.http.VectorsHttpV5Export.hex;
+import static org.paztport.http.VectorsHttpV5Export.putSettings;
+import static org.paztport.http.VectorsHttpV5Export.settings;
+import static org.paztport.http.VectorsHttpV5Export.tree;
+import static org.paztport.http.VectorsHttpV5Export.unhex;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -55,8 +55,10 @@ import java.util.TreeMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
+import org.paztport.core.RawEd25519;
 import org.paztport.core.Vectors;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.BoundaryInfluence;
 import org.paztport.core.influence.Influence;
@@ -66,6 +68,7 @@ import org.paztport.core.internal.JsonReader;
 import org.paztport.core.internal.JsonValue;
 import org.paztport.core.internal.JsonWriter;
 import org.paztport.core.policy.KeyringFile;
+import org.paztport.core.policy.MerkleProof;
 import org.paztport.core.session.Requirement;
 import org.paztport.core.session.SessionReply;
 import org.paztport.core.session.SessionRequest;
@@ -90,7 +93,7 @@ import org.paztport.http.wire.PaztportHeaders;
 import org.paztport.http.wire.RequestBinding;
 
 /**
- * The partner's and the egress's kinds in the {@code rules} section of {@code http-v4.json}. A partner case is a
+ * The partner's and the egress's kinds in the {@code rules} section of {@code http-v5.json}. A partner case is a
  * script run against one {@link PartnerSessions} and its {@link PartnerReceiver}, with the handshake served by
  * {@link HttpSessions#serve} and each call entered through {@link RequestContext#accept}; its clock is set to each
  * step's time. A partner chooses each session's id from a fresh nonce of its own, so a case names its sessions
@@ -196,8 +199,17 @@ final class VectorsHttpPartner {
             return "rid-b-" + (rids + 1);
         }
 
-        /** A boundary stamp from payment, in {@code sess}, over {@code body} and committing to {@code block}. */
+        /**
+         * A boundary stamp from payment, in {@code sess}, over {@code body}, committing to {@code block} and to the
+         * boundary route's proof, the one every stamped call here is sent with.
+         */
         ObjectNode stamp(long at, JsonNode sess, String key, byte[] body, Block block) {
+            return stamp(at, sess, key, body, block,
+                    MerkleProof.commit(shop.proofs().get(VectorsHttpRules.BOUNDARY_ROUTE)));
+        }
+
+        /** As above, its {@code proof} the text {@code proof}: a commitment, or "" for a stamp that commits to none. */
+        ObjectNode stamp(long at, JsonNode sess, String key, byte[] body, Block block, String proof) {
             ObjectNode st = obj();
             st.put("svc", "payment");
             st.put("inst", "pay-1");
@@ -206,6 +218,7 @@ final class VectorsHttpPartner {
             st.put("ts", at - 100);
             st.set("sess", sess);
             st.put("rcv", "psp");
+            st.put("proof", proof);
             st.put("key", key);
             st.put("body", hex(body));
             st.set("block", blockJson(block));
@@ -373,7 +386,7 @@ final class VectorsHttpPartner {
     /** A refused call: nothing handed on, and no handler to ask. */
     static ObjectNode refused(int status, ReasonCode reason) {
         ObjectNode e = obj();
-        e.set("refusal", VectorsHttpV4Export.refusal(status, reason));
+        e.set("refusal", VectorsHttpV5Export.refusal(status, reason));
         e.put("attested", false);
         e.putNull("handedOn");
         e.putNull("trustedRecord");
@@ -491,6 +504,22 @@ final class VectorsHttpPartner {
                 without((JsonValue.Obj) request.get("clientRoot"), "notAfter")));
         byte[] notANode = jcs(with(with(request, "clientKeyring", badNameKeyring(shop)), "clientKeyringSig",
                 new JsonValue.Str(badNameKeyringSig(fx, shop))));
+        // sessions.md, The request: a key that is a malformed key text refuses the request, as a key of an earlier
+        // wire version, which names no suite, is; and a client root sig that is not canonical base64url opens no
+        // session, there being no bytes to hash into a session id.
+        String policyKey = ((JsonValue.Str) request.get("clientPolicyKey")).value();
+        byte[] barePolicyKey = jcs(with(request, "clientPolicyKey",
+                new JsonValue.Str(policyKey.substring(policyKey.indexOf('.') + 1))));
+        Map<String, JsonValue> ring = new LinkedHashMap<>(((JsonValue.Obj) request.get("clientKeyring")).members());
+        String ordersKey = ((JsonValue.Str) ring.get("orders")).value();
+        ring.put("orders", new JsonValue.Str(ordersKey.substring(ordersKey.indexOf('.') + 1)));
+        byte[] bareRingKey = jcs(with(request, "clientKeyring", new JsonValue.Obj(ring)));
+        JsonValue.Obj root = (JsonValue.Obj) request.get("clientRoot");
+        String rootSig = ((JsonValue.Str) root.get("sig")).value();
+        // The same text but for its last character, whose unused bits are then not zero.
+        String notCanonical = rootSig.substring(0, rootSig.length() - 1) + (rootSig.endsWith("B") ? "D" : "B");
+        byte[] notCanonicalRootSig = jcs(with(request, "clientRoot",
+                with(root, "sig", new JsonValue.Str(notCanonical))));
         ArrayNode a = arr();
         a.add(new Script("a body that is not JSON", partner(), shop)
                 .handshakeBody(NOW, "shop", utf8("this is not JSON"), handshakeError(HttpSessions.INVALID_PARAMS)).c);
@@ -510,8 +539,16 @@ final class VectorsHttpPartner {
                 .handshakeBody(NOW, "shop", notANode, handshakeError(HttpSessions.INVALID_PARAMS)).c);
         a.add(new Script("a nonce of 15 bytes", partner(), shop)
                 .handshake(NOW, "shop", "short-nonce", null, handshakeError(HttpSessions.NO_SESSION)).c);
-        a.add(new Script("a client root signature of 63 bytes", partner(), shop)
-                .handshake(NOW, "shop", "short-root-sig", null, handshakeError(HttpSessions.NO_SESSION)).c);
+        a.add(new Script("a clientPolicyKey that is a malformed key text", partner(), shop)
+                .handshakeBody(NOW, "shop", barePolicyKey, handshakeError(HttpSessions.INVALID_PARAMS)).c);
+        a.add(new Script("a clientKeyring value that is a malformed key text", partner(), shop)
+                .handshakeBody(NOW, "shop", bareRingKey, handshakeError(HttpSessions.INVALID_PARAMS)).c);
+        a.add(new Script("a client root sig that is not canonical base64url", partner(), shop)
+                .handshakeBody(NOW, "shop", notCanonicalRootSig, handshakeError(HttpSessions.NO_SESSION)).c);
+        // The length of a root's sig is not looked at: one of 63 bytes is a signature that does not verify, so the
+        // session opens, unsafe (sessions.md, The session id).
+        a.add(new Script("a client root signature of 63 bytes opens an unsafe session", partner(), shop)
+                .handshake(NOW, "shop", "short-root-sig", "u1", opened("unsafe")).c);
         a.add(new Script("no client certificate", partner(), shop)
                 .handshake(NOW, null, "shop", null, handshakeError(HttpSessions.NO_SESSION)).c);
         a.add(new Script("a certificate that names no single service", partner(), shop)
@@ -543,7 +580,7 @@ final class VectorsHttpPartner {
 
     /** The shop policy key's signature over that keyring: genuine, so only the name rule refuses the request. */
     private static String badNameKeyringSig(Fixtures fx, Material shop) {
-        return Base64Url.encode(Crypto.sign(fx.privateKey("shop-policy"),
+        return Base64Url.encode(RawEd25519.sign(fx.privateKey("shop-policy"),
                 KeyringFile.signingBytes(shop.policyKey(), badNameServices(shop), shop.keyring().notAfter())));
     }
 
@@ -735,6 +772,33 @@ final class VectorsHttpPartner {
         a.add(item.call(NOW + 1_000, item.charge(NOW + 1_000, "shop", of("s1"),
                 Block.of(Map.of(Influence.NAME, List.of("\"not an entry\"")), List.of())),
                 refused(400, ReasonCode.INFLUENCE_MISMATCH)).c);
+        // verification.md, At a partner: the boundary stamp's proof commits to the proof received (check 8b).
+        // Answers by hand: each is 403 PROOF_MISMATCH, and a call refused there spends no key, so the call as the
+        // egress sent it, arriving after it, is served.
+        Script uncommitted = new Script("a boundary stamp that commits to no proof, sent with the boundary proof",
+                partner(), shop).handshake(NOW, "shop", "shop", "s1", opened("attested"));
+        Block uncommittedBlock = uncommitted.owned();
+        a.add(uncommitted.call(NOW + 1_000, uncommitted.call("shop", of("s1"), "POST", "/charge", "/charge", CHARGE,
+                uncommitted.stamp(NOW + 1_000, of("s1"), "payment", CHARGE, uncommittedBlock, ""), proof,
+                HttpWire.encodeBlocks(List.of(uncommittedBlock))), refused(ReasonCode.PROOF_MISMATCH)).c);
+        Script elsewhere = new Script("a boundary stamp that commits to another route's proof", partner(), shop)
+                .handshake(NOW, "shop", "shop", "s1", opened("attested"));
+        Block elsewhereBlock = elsewhere.owned();
+        a.add(elsewhere.call(NOW + 1_000, elsewhere.call("shop", of("s1"), "POST", "/charge", "/charge", CHARGE,
+                elsewhere.stamp(NOW + 1_000, of("s1"), "payment", CHARGE, elsewhereBlock,
+                        MerkleProof.commit(shop.proofs().get(VectorsHttpRules.MESH_ROUTE))), proof,
+                HttpWire.encodeBlocks(List.of(elsewhereBlock))), refused(ReasonCode.PROOF_MISMATCH)).c);
+        Script dropped = new Script("the boundary proof dropped on the way, then the call as the egress sent it",
+                partner(), shop).handshake(NOW, "shop", "shop", "s1", opened("attested"));
+        List<InfluenceEntry> droppedSent = dropped.ownedSent();
+        Block droppedBlock = Influence.block(droppedSent, List.of());
+        ObjectNode committing = dropped.stamp(NOW + 1_000, of("s1"), "payment", CHARGE, droppedBlock);
+        a.add(dropped.call(NOW + 1_000, dropped.call("shop", of("s1"), "POST", "/charge", "/charge", CHARGE,
+                        committing, null, HttpWire.encodeBlocks(List.of(droppedBlock))),
+                        refused(ReasonCode.PROOF_MISMATCH))
+                .call(NOW + 1_500, dropped.call("shop", of("s1"), "POST", "/charge", "/charge", CHARGE,
+                        committing.deepCopy(), proof, HttpWire.encodeBlocks(List.of(droppedBlock))),
+                        attested(droppedSent, true)).c);
         Script twice = new Script("the same call twice", partner(), shop)
                 .handshake(NOW, "shop", "shop", "s1", opened("attested"));
         List<InfluenceEntry> twiceSent = twice.ownedSent();
@@ -855,7 +919,7 @@ final class VectorsHttpPartner {
             Stamp stamp = Stamp.sign(st.get("svc").asText(), st.get("inst").asText(), st.get("rid").asText(),
                     st.get("ts").asLong(), sessionId(st.get("sess"), opened), st.get("rcv").asText(),
                     RequestBinding.compute(method, target, unhex(st.get("body"))), block(st.get("block")).commit(),
-                    "", fx.privateKey(st.get("key").asText()));
+                    st.get("proof").asText(), "", fx.privateKey(st.get("key").asText()));
             headers.put(PaztportHeaders.CHAIN, HttpWire.encodeChain(List.of(stamp)));
         }
         if (!call.get("proofHeader").isNull()) {
@@ -1018,7 +1082,7 @@ final class VectorsHttpPartner {
             return r;
         }
         ObjectNode stamp = call.putArray("stamps").addObject();
-        stamp.put("v", 4);
+        stamp.put("v", 5);
         stamp.put("svc", "payment");
         stamp.put("inst", "pay-1");
         stamp.put("rid", RID);
@@ -1026,6 +1090,8 @@ final class VectorsHttpPartner {
         stamp.put("rcv", "psp");
         stamp.put("bind", RequestBinding.compute("POST", "/charge", CHARGE));
         stamp.put("ext", block.commit());
+        // The boundary stamp commits to the proof the egress sends with it, the boundary route's.
+        stamp.put("proof", MerkleProof.commit(shop.proofs().get(VectorsHttpRules.BOUNDARY_ROUTE)));
         stamp.put("prev", "");
         call.put("stampSession", session);
         call.set("proof", tree(shop.proofs().get(VectorsHttpRules.BOUNDARY_ROUTE).toJson()));
@@ -1387,12 +1453,7 @@ final class VectorsHttpPartner {
         /** Whether {@code stamp}'s signature, over its own fields, verifies under its signer's key in the keyring. */
         private boolean signedBySvc(Stamp stamp) {
             String key = egressKeyring.services().get(stamp.svc());
-            try {
-                return key != null && Crypto.verify(Crypto.decodePublicKey(Base64Url.decode(key)),
-                        stamp.signingBytes(), Base64Url.decode(stamp.sig()));
-            } catch (IllegalArgumentException e) {
-                return false;
-            }
+            return key != null && stamp.verifiesUnder(VerifyKey.parse(key));
         }
 
         /** The position of the handshake whose reply issued {@code sess}, or null when none did. */

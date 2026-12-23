@@ -20,7 +20,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.KeyFiles;
+import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.internal.JsonReader;
 import org.paztport.core.internal.JsonWriter;
@@ -60,11 +62,35 @@ class KeygenMainTest {
         KeyringFile keyring = KeyringFile.load(dir.resolve("keyring.json"));
 
         String privB64 = Files.readString(dir.resolve("gateway.key")).trim();
-        var priv = Crypto.decodePrivateKey(Base64Url.decode(privB64));
-        var pub = Crypto.decodePublicKey(Base64Url.decode(keyring.services().get("gateway")));
+        var priv = SigningKey.parse(privB64);
+        var pub = VerifyKey.parse(keyring.services().get("gateway"));
 
         byte[] msg = "hop".getBytes(StandardCharsets.UTF_8);
-        assertTrue(Crypto.verify(pub, msg, Crypto.sign(priv, msg)));
+        assertTrue(pub.verify("paztport-stamp\n", msg, priv.sign("paztport-stamp\n", msg)));
+        assertEquals(pub, priv.verifyKey());
+    }
+
+    /**
+     * wire.md, Keys and files: every signature key keygen writes is key text in the suite ed25519, and the boundary
+     * key, which keys a MAC, is bare base64url.
+     */
+    @Test
+    void everySignatureKeyIsWrittenAsKeyTextAndTheBoundaryKeyIsNot(@TempDir Path dir) throws Exception {
+        KeygenMain.run(dir, SERVICES, TLS_ONLY, "shop");
+
+        for (String svc : SERVICES) {
+            String priv = Files.readString(dir.resolve(svc + ".key")).trim();
+            assertTrue(priv.startsWith("ed25519.MC4CAQAw"), svc + ".key");
+            assertEquals(KeyFiles.loadPrivateKey(dir.resolve(svc + ".key")).verifyKey().text(),
+                    KeyringFile.load(dir.resolve("keyring.json")).services().get(svc));
+        }
+        assertTrue(Files.readString(dir.resolve("policy.key")).trim().startsWith("ed25519.MC4CAQAw"));
+        String pin = KeyFiles.loadPolicyPin(dir.resolve("policy.pub"));
+        assertTrue(pin.startsWith("ed25519.MCowBQYDK2VwAyEA"));
+        assertEquals(pin, KeyringFile.load(dir.resolve("keyring.json")).policy());
+        String boundary = Files.readString(dir.resolve("boundary.key")).trim();
+        assertFalse(boundary.contains("."), "the boundary key names no suite");
+        assertEquals(32, Base64Url.decode(boundary).length);
     }
 
     @Test
@@ -98,8 +124,7 @@ class KeygenMainTest {
         String pin = Files.readString(dir.resolve("policy.pub")).trim();
         assertEquals(keyring.policy(), pin);
         assertTrue(keyring.verifies(pin));
-        assertTrue(!keyring.verifies(Base64Url.encode(
-                Crypto.encodePublicKey(Crypto.generateEd25519KeyPair().getPublic()))));
+        assertTrue(!keyring.verifies(SigningKey.generate().verifyKey().text()));
     }
 
     /**

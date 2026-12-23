@@ -16,7 +16,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
@@ -29,8 +28,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.PolicyBuilder;
 import org.paztport.core.session.ReplyCert;
@@ -81,35 +79,35 @@ class PartnerHandshakeTest {
     private static final long NOT_AFTER = 4_102_444_800_000L;
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final KeyPair SHOP_KEY = Crypto.generateEd25519KeyPair();
-    private static final KeyPair SHOP_POLICY = Crypto.generateEd25519KeyPair();
-    private static final KeyPair PSP_KEY = Crypto.generateEd25519KeyPair();
-    private static final KeyPair PSP_POLICY = Crypto.generateEd25519KeyPair();
+    private static final SigningKey SHOP_KEY = SigningKey.generate();
+    private static final SigningKey SHOP_POLICY = SigningKey.generate();
+    private static final SigningKey PSP_KEY = SigningKey.generate();
+    private static final SigningKey PSP_POLICY = SigningKey.generate();
     private static final String SHOP_PIN = pub(SHOP_POLICY);
     private static final String PSP_PIN = pub(PSP_POLICY);
     private static final KeyringFile SHOP_RING =
-            KeyringFile.sign(Map.of("payment", pub(SHOP_KEY)), SHOP_PIN, NOT_AFTER, SHOP_POLICY.getPrivate());
+            KeyringFile.sign(Map.of("payment", pub(SHOP_KEY)), SHOP_PIN, NOT_AFTER, SHOP_POLICY);
     /** The PSP's reply certificate for its entry key, valid for a week. */
     private static final ReplyCert CERT = ReplyCert.issue(PSP_PIN, "psp", pub(PSP_KEY),
-            System.currentTimeMillis() + 7 * 86_400_000L, PSP_POLICY.getPrivate());
+            System.currentTimeMillis() + 7 * 86_400_000L, PSP_POLICY);
     private static Path trust;
 
-    private static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    private static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 
     @DynamicPropertySource
     static void trustFiles(DynamicPropertyRegistry registry) throws IOException {
         trust = Files.createTempDirectory("paztport-partner");
         Files.writeString(trust.resolve("policy.pub"), PSP_PIN + "\n");
-        Files.writeString(trust.resolve("psp.key"), Base64Url.encode(Crypto.encodePrivateKey(PSP_KEY.getPrivate())));
+        Files.writeString(trust.resolve("psp.key"), PSP_KEY.text());
         Files.writeString(trust.resolve("reply-cert.json"), CERT.toJson());
         Files.writeString(trust.resolve("shop-policy.pub"), SHOP_PIN + "\n");
         JSON.writeValue(trust.resolve("keyring.json").toFile(),
-                KeyringFile.sign(Map.of("psp", pub(PSP_KEY)), PSP_PIN, NOT_AFTER, PSP_POLICY.getPrivate()));
+                KeyringFile.sign(Map.of("psp", pub(PSP_KEY)), PSP_PIN, NOT_AFTER, PSP_POLICY));
         JSON.writeValue(trust.resolve("root.json").toFile(),
                 PolicyBuilder.build(List.of(List.of("psp", "ledger")), 4,
-                        NOT_AFTER, PSP_POLICY.getPrivate()).signedRoot());
+                        NOT_AFTER, PSP_POLICY).signedRoot());
 
         // The partner trusts both CAs, so a foreign-orders certificate reaches the filter rather than the handshake.
         Path bothCas = trust.resolve("partner-trust.crt");
@@ -199,7 +197,7 @@ class PartnerHandshakeTest {
     private static SessionRequest request(String nonce) {
         return SessionRequest.of(
                 PolicyBuilder.build(List.of(List.of("payment", "x")), 4,
-                        NOT_AFTER, SHOP_POLICY.getPrivate()).signedRoot(),
+                        NOT_AFTER, SHOP_POLICY).signedRoot(),
                 SHOP_PIN, SHOP_RING, nonce);
     }
 

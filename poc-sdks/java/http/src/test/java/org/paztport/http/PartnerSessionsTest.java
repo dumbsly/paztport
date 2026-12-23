@@ -13,7 +13,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -26,8 +25,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.PolicyBuilder;
 import org.paztport.core.policy.SignedRoot;
@@ -58,29 +56,29 @@ class PartnerSessionsTest {
     private static final String FOREIGN_CA = "CN=foreign CA";
     private static final long IDLE_MS = 900_000;
 
-    private static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    private static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 
     /**
      * One organisation's trust material: a policy key, a keyring naming one service, that service's key and a
      * week's reply certificate for it, and a root over its mesh.
      */
-    private record Org(KeyPair policy, KeyringFile keyring, KeyPair key, ReplyCert cert, SignedRoot root) {
-        static Org of(String service, KeyPair policy) {
+    private record Org(SigningKey policy, KeyringFile keyring, SigningKey key, ReplyCert cert, SignedRoot root) {
+        static Org of(String service, SigningKey policy) {
             return of(service, policy, NOT_AFTER, NOT_AFTER);
         }
 
         /** The same, its root signed until {@code rootNotAfter} and its keyring until {@code ringNotAfter}. */
-        static Org of(String service, KeyPair policy, long rootNotAfter, long ringNotAfter) {
-            KeyPair key = Crypto.generateEd25519KeyPair();
+        static Org of(String service, SigningKey policy, long rootNotAfter, long ringNotAfter) {
+            SigningKey key = SigningKey.generate();
             return new Org(policy,
-                    KeyringFile.sign(Map.of(service, pub(key)), pub(policy), ringNotAfter, policy.getPrivate()),
+                    KeyringFile.sign(Map.of(service, pub(key)), pub(policy), ringNotAfter, policy),
                     key,
                     ReplyCert.issue(pub(policy), service, pub(key), System.currentTimeMillis() + 7 * 86_400_000L,
-                            policy.getPrivate()),
+                            policy),
                     PolicyBuilder.build(List.of(List.of(service, "x")), 4,
-                            rootNotAfter, policy.getPrivate()).signedRoot());
+                            rootNotAfter, policy).signedRoot());
         }
 
         String pin() {
@@ -88,14 +86,14 @@ class PartnerSessionsTest {
         }
     }
 
-    private final Org shop = Org.of("payment", Crypto.generateEd25519KeyPair());
-    private final Org psp = Org.of("psp", Crypto.generateEd25519KeyPair());
+    private final Org shop = Org.of("payment", SigningKey.generate());
+    private final Org psp = Org.of("psp", SigningKey.generate());
     /** The partner's clock, in milliseconds, which a test moves on by hand. */
     private final AtomicLong now = new AtomicLong(System.currentTimeMillis());
     private final PartnerSessions partner = partner(16);
 
     private PartnerSessions partner(int maxPerPeer) {
-        return new PartnerSessions(psp.root(), psp.keyring(), psp.pin(), "psp", psp.key().getPrivate(), psp.cert(),
+        return new PartnerSessions(psp.root(), psp.keyring(), psp.pin(), "psp", psp.key(), psp.cert(),
                 Set.of(shop.pin()), Set.of("payment"), DISABLED, new InMemoryNonceCache(15_000), now::get, 5000, 5000,
                 maxPerPeer, IDLE_MS, ExtensionSettings.NONE);
     }
@@ -148,12 +146,12 @@ class PartnerSessionsTest {
     @Test
     void certificateMustBeForThisServicesKey() {
         long later = System.currentTimeMillis() + 86_400_000L;
-        ReplyCert otherService = ReplyCert.issue(psp.pin(), "ledger", pub(psp.key()), later, psp.policy().getPrivate());
-        ReplyCert otherKey = ReplyCert.issue(psp.pin(), "psp", pub(Crypto.generateEd25519KeyPair()), later,
-                psp.policy().getPrivate());
+        ReplyCert otherService = ReplyCert.issue(psp.pin(), "ledger", pub(psp.key()), later, psp.policy());
+        ReplyCert otherKey = ReplyCert.issue(psp.pin(), "psp", pub(SigningKey.generate()), later,
+                psp.policy());
         for (ReplyCert cert : List.of(otherService, otherKey)) {
             assertThrows(IllegalArgumentException.class, () -> new PartnerSessions(psp.root(), psp.keyring(),
-                    psp.pin(), "psp", psp.key().getPrivate(), cert, Set.of(shop.pin()), Set.of("payment"), DISABLED,
+                    psp.pin(), "psp", psp.key(), cert, Set.of(shop.pin()), Set.of("payment"), DISABLED,
                     new InMemoryNonceCache(15_000), now::get, 5000, 5000, 16, IDLE_MS, ExtensionSettings.NONE));
         }
     }
@@ -187,7 +185,7 @@ class PartnerSessionsTest {
                 Org.of("psp", psp.policy(), NOT_AFTER, expiry))) {
             now.set(expiry - 1000);
             PartnerSessions degrading = new PartnerSessions(own.root(), own.keyring(), own.pin(), "psp",
-                    own.key().getPrivate(), own.cert(), Set.of(shop.pin()), Set.of("payment"), DISABLED,
+                    own.key(), own.cert(), Set.of(shop.pin()), Set.of("payment"), DISABLED,
                     new InMemoryNonceCache(15_000), now::get, 5000, 5000, 16, IDLE_MS, ExtensionSettings.NONE);
             String earlier = open(degrading, SHOP_CA, "orders");
             assertTrue(degrading.find(SHOP_CA, "orders", earlier).attested());
@@ -231,9 +229,9 @@ class PartnerSessionsTest {
     void theReplyListsWhatThePartnerActsOn() {
         ExtensionSettings settings = ExtensionSettings.of(Set.of("influence", "example"), null);
         PartnerSessions acting = new PartnerSessions(psp.root(), psp.keyring(), psp.pin(), "psp",
-                psp.key().getPrivate(), psp.cert(), Set.of(shop.pin()), Set.of("payment"), DISABLED,
+                psp.key(), psp.cert(), Set.of(shop.pin()), Set.of("payment"), DISABLED,
                 new InMemoryNonceCache(15_000), now::get, 5000, 5000, 16, IDLE_MS, settings);
-        Org stranger = Org.of("payment", Crypto.generateEd25519KeyPair());
+        Org stranger = Org.of("payment", SigningKey.generate());
 
         SessionReply attested = acting.open(request(shop, shop.root()), SHOP_CA, "orders");
         SessionReply unsafe = acting.open(request(stranger, stranger.root()), SHOP_CA, "orders");
@@ -253,7 +251,7 @@ class PartnerSessionsTest {
     void eachSessionsVerifierCarriesThePartnersSettings() {
         ExtensionSettings settings = ExtensionSettings.of(Set.of("influence"), Set.of("influence"));
         PartnerSessions acting = PartnerSessions.builder().ownRoot(psp.root()).ownKeyring(psp.keyring())
-                .ownPolicyKey(psp.pin()).ownService("psp").ownServiceKey(psp.key().getPrivate())
+                .ownPolicyKey(psp.pin()).ownService("psp").ownServiceKey(psp.key())
                 .ownReplyCert(psp.cert()).pinnedClientKeys(Set.of(shop.pin())).clientOrigins(Set.of("payment"))
                 .callMaxAgeMs(5000).extensions(settings).build();
 
@@ -266,7 +264,7 @@ class PartnerSessionsTest {
 
     @Test
     void unpinnedOrNoRootUnsafe() {
-        Org stranger = Org.of("payment", Crypto.generateEd25519KeyPair());
+        Org stranger = Org.of("payment", SigningKey.generate());
         SessionRequest unpinned = request(stranger, stranger.root());
         SessionReply unpinnedReply = partner.open(unpinned, SHOP_CA, "orders");
         assertEquals(ReplyCheck.UNSAFE, check(unpinnedReply, unpinned));
@@ -379,7 +377,7 @@ class PartnerSessionsTest {
     void limitsMustBePositive() {
         assertThrows(IllegalArgumentException.class, () -> partner(0));
         assertThrows(IllegalArgumentException.class, () -> new PartnerSessions(psp.root(), psp.keyring(), psp.pin(),
-                "psp", psp.key().getPrivate(), psp.cert(), Set.of(shop.pin()), Set.of("payment"), DISABLED,
+                "psp", psp.key(), psp.cert(), Set.of(shop.pin()), Set.of("payment"), DISABLED,
                 new InMemoryNonceCache(15_000), now::get, 5000, 5000, 16, 0, ExtensionSettings.NONE));
     }
 

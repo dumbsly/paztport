@@ -14,7 +14,6 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -23,8 +22,7 @@ import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.influence.InfluenceClass;
 import org.paztport.core.influence.InfluenceEntry;
@@ -67,15 +65,15 @@ class PartnerReceiverTest {
     private static final ExtensionSettings PARTNER = ExtensionSettings.of(Set.of(Influence.NAME),
             Set.of(Influence.NAME));
 
-    private final KeyPair shopPolicy = Crypto.generateEd25519KeyPair();
-    private final KeyPair shopKey = Crypto.generateEd25519KeyPair();
+    private final SigningKey shopPolicy = SigningKey.generate();
+    private final SigningKey shopKey = SigningKey.generate();
     private final KeyringFile shopKeyring = KeyringFile.sign(Map.of("orders", pub(shopKey)), pub(shopPolicy),
-            NOT_AFTER, shopPolicy.getPrivate());
+            NOT_AFTER, shopPolicy);
     private final PolicyBuilder.Result shopBuilt = PolicyBuilder.build(List.of(List.of("orders", "psp")), 4,
-            NOT_AFTER, shopPolicy.getPrivate());
+            NOT_AFTER, shopPolicy);
 
-    private final KeyPair pspPolicy = Crypto.generateEd25519KeyPair();
-    private final KeyPair pspKey = Crypto.generateEd25519KeyPair();
+    private final SigningKey pspPolicy = SigningKey.generate();
+    private final SigningKey pspKey = SigningKey.generate();
     private final PartnerSessions sessions = sessions(PARTNER);
     private final PartnerReceiver receiver = new PartnerReceiver(sessions, "psp");
 
@@ -83,14 +81,14 @@ class PartnerReceiverTest {
     private PartnerSessions sessions(ExtensionSettings extensions) {
         return PartnerSessions.builder()
                 .ownRoot(PolicyBuilder.build(List.of(List.of("psp", "ledger")), 4, NOT_AFTER,
-                        pspPolicy.getPrivate()).signedRoot())
+                        pspPolicy).signedRoot())
                 .ownKeyring(KeyringFile.sign(Map.of("psp", pub(pspKey)), pub(pspPolicy), NOT_AFTER,
-                        pspPolicy.getPrivate()))
+                        pspPolicy))
                 .ownPolicyKey(pub(pspPolicy))
                 .ownService("psp")
-                .ownServiceKey(pspKey.getPrivate())
+                .ownServiceKey(pspKey)
                 .ownReplyCert(ReplyCert.issue(pub(pspPolicy), "psp", pub(pspKey),
-                        System.currentTimeMillis() + 7 * 86_400_000L, pspPolicy.getPrivate()))
+                        System.currentTimeMillis() + 7 * 86_400_000L, pspPolicy))
                 .pinnedClientKeys(Set.of(pub(shopPolicy)))
                 .clientOrigins(Set.of("orders"))
                 .unsafeDisabled(List.of("POST /refund"))
@@ -102,8 +100,8 @@ class PartnerReceiverTest {
     private final ListAppender<ILoggingEvent> traces = new ListAppender<>();
     private final Logger traceLog = (Logger) LoggerFactory.getLogger("PAZTPORT_TRACE");
 
-    private static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    private static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 
     @BeforeEach
@@ -143,9 +141,9 @@ class PartnerReceiverTest {
 
     /** The same, its boundary stamp committing to {@code block}, which travels as its one block. */
     private Map<String, String> boundary(String sess, String rid, byte[] body, Block block) {
-        List<Stamp> internal = new Stamper("gateway", "gw-1", Crypto.generateEd25519KeyPair().getPrivate(), true,
+        List<Stamp> internal = new Stamper("gateway", "gw-1", SigningKey.generate(), true,
                 () -> rid, System::currentTimeMillis).next(null, "orders", "unused", Block.EMPTY, null).chain();
-        Stamper.Stamped stamped = new Stamper("orders", "orders-1", shopKey.getPrivate(), false, () -> "unused",
+        Stamper.Stamped stamped = new Stamper("orders", "orders-1", shopKey, false, () -> "unused",
                 System::currentTimeMillis).boundary(internal, sess, "psp", RequestBinding.compute("POST", "/charge",
                         body), block, shopBuilt.bundles().get("orders"));
         Map<String, String> headers = new HashMap<>();

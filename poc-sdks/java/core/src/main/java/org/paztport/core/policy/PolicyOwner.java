@@ -3,12 +3,10 @@
 
 package org.paztport.core.policy;
 
-import java.security.PrivateKey;
-import java.security.PublicKey;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.session.ReplyCert;
 
 /**
@@ -33,7 +31,7 @@ public final class PolicyOwner {
      * verify under the key it names. Re-signing vouches that each listed key is still its service's current key; a
      * retired key needs a new keyring, not a renewed one.
      */
-    public static KeyringFile renewKeyring(KeyringFile ring, long notAfter, PrivateKey policyKey) {
+    public static KeyringFile renewKeyring(KeyringFile ring, long notAfter, SigningKey policyKey) {
         if (ring.policy() == null || !ring.verifies(ring.policy())) {
             throw new IllegalArgumentException("keyring is not signed by its policy key");
         }
@@ -52,8 +50,8 @@ public final class PolicyOwner {
      * {@link #renewKeyring}. The result is for a verifier to pin beside the old keyring while the service moves to
      * the new key; vouching that the other keys are still current is the owner's, as for a renewal.
      */
-    public static KeyringFile rotateKeyring(KeyringFile current, String svc, PublicKey newKey, long notAfter,
-            PrivateKey policyKey) {
+    public static KeyringFile rotateKeyring(KeyringFile current, String svc, VerifyKey newKey, long notAfter,
+            SigningKey policyKey) {
         if (current.policy() == null || !current.verifies(current.policy())) {
             throw new IllegalArgumentException("keyring is not signed by its policy key");
         }
@@ -61,7 +59,7 @@ public final class PolicyOwner {
             throw new IllegalArgumentException("keyring has no key for service " + svc);
         }
         Map<String, String> services = new LinkedHashMap<>(current.services());
-        services.put(svc, Base64Url.encode(Crypto.encodePublicKey(newKey)));
+        services.put(svc, newKey.text());
         KeyringFile rotated = KeyringFile.sign(services, current.policy(), notAfter, policyKey);
         if (!rotated.verifies(current.policy())) {
             throw new IllegalArgumentException("keyring is not signed by this policy key");
@@ -72,13 +70,13 @@ public final class PolicyOwner {
     /**
      * The root signed again until {@code notAfter}, with the same {@code root} and {@code rootId} so existing proof
      * bundles stay valid. It must verify, expired or not, under {@code policyPublicKey}, the
-     * base64url key of the policy key that will sign the renewal (a keyring's {@code policy}, once
+     * key text of the policy key that will sign the renewal (a keyring's {@code policy}, once
      * {@link #renewKeyring} has accepted it), and {@code policyKey} must be that key's private half: otherwise the
      * renewed root would not verify under the key it was checked against. Renewing vouches that every route in the
      * tree is still allowed; a narrowed policy is a new tree, never a renewal.
      */
-    public static SignedRoot renewRoot(SignedRoot root, String policyPublicKey, long notAfter, PrivateKey policyKey) {
-        PublicKey publicKey = policyPublicKey(policyPublicKey);
+    public static SignedRoot renewRoot(SignedRoot root, String policyPublicKey, long notAfter, SigningKey policyKey) {
+        VerifyKey publicKey = policyPublicKey(policyPublicKey);
         if (!root.verify(publicKey)) {
             throw new IllegalArgumentException("root is not signed by this policy key");
         }
@@ -94,7 +92,7 @@ public final class PolicyOwner {
      * vouches that the key is {@code svc}'s in the keyring, so the keyring must verify under the policy key it
      * names, that key must be {@code policyKey}'s, and the keyring must hold a key for {@code svc}.
      */
-    public static ReplyCert issueReplyCert(KeyringFile ring, String svc, long notAfter, PrivateKey policyKey) {
+    public static ReplyCert issueReplyCert(KeyringFile ring, String svc, long notAfter, SigningKey policyKey) {
         if (ring.policy() == null || !ring.verifies(ring.policy())) {
             throw new IllegalArgumentException("keyring is not signed by its policy key");
         }
@@ -110,18 +108,19 @@ public final class PolicyOwner {
     }
 
     /**
-     * The base64url key {@link #renewRoot} checks against. A missing or malformed one is refused under the root's
-     * name, as the other refusals are, since the root is what could not be checked.
+     * The key {@link #renewRoot} checks against, from its key text. A missing or malformed one is refused under the
+     * root's name, as the other refusals are, since the root is what could not be checked; so is one this SDK cannot
+     * use, under which no root verifies. The refusal never quotes the key.
      */
-    private static PublicKey policyPublicKey(String policyPublicKey) {
-        String refusal = "root cannot be checked: the policy key is not an Ed25519 public key";
-        if (policyPublicKey == null) {
-            throw new IllegalArgumentException(refusal);
+    private static VerifyKey policyPublicKey(String policyPublicKey) {
+        if (!VerifyKey.isKeyText(policyPublicKey)) {
+            throw new IllegalArgumentException("root cannot be checked: the policy key is not a key text");
         }
-        try {
-            return Crypto.decodePublicKey(Base64Url.decode(policyPublicKey));
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException(refusal, e);
+        VerifyKey key = VerifyKey.parse(policyPublicKey);
+        if (!key.usable()) {
+            throw new IllegalArgumentException("root cannot be checked: the policy key is in a signature suite this"
+                    + " SDK does not implement, or is not a key of its suite");
         }
+        return key;
     }
 }

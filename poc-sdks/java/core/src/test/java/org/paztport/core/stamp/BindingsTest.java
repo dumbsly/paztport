@@ -18,7 +18,7 @@ class BindingsTest {
         assertNotEquals(Bindings.prompt("a?b"), Bindings.prompt("a\uD83D\uDE00b"));
     }
 
-    /** v4.json, bindResponse: the response binding is the result hash and the call id, with no labels. */
+    /** v5.json, bindResponse: the response binding is the result hash and the call id, with no labels. */
     @Test
     void theResponseBindingIsTheResultHashAndTheCallId() {
         assertEquals("Ecs64bp8x8_Ehoe7svvulYX563R0KNdS25sfSg0hzXw", Bindings.response("result-hash", "call-1"));

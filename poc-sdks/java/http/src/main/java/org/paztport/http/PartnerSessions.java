@@ -3,9 +3,6 @@
 
 package org.paztport.http;
 
-import java.nio.charset.StandardCharsets;
-import java.security.PrivateKey;
-import java.security.PublicKey;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -16,8 +13,8 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.OwnMaterial;
 import org.paztport.core.policy.SignedRoot;
@@ -121,8 +118,8 @@ public final class PartnerSessions {
     private final SignedRoot ownRoot;
     private final KeyringFile ownKeyring;
     private final String ownPolicyKey;
-    private final PublicKey ownPolicyPublic;
-    private final PrivateKey ownServiceKey;
+    private final VerifyKey ownPolicyPublic;
+    private final SigningKey ownServiceKey;
     private final ReplyCert ownReplyCert;
     private final Set<String> pinnedClientKeys;
     private final Set<String> clientOrigins;
@@ -160,7 +157,7 @@ public final class PartnerSessions {
      * @param extensions the extensions this side acts on and the names its session verifiers carry
      */
     PartnerSessions(SignedRoot ownRoot, KeyringFile ownKeyring, String ownPolicyKey, String ownService,
-            PrivateKey ownServiceKey, ReplyCert ownReplyCert, Set<String> pinnedClientKeys, Set<String> clientOrigins,
+            SigningKey ownServiceKey, ReplyCert ownReplyCert, Set<String> pinnedClientKeys, Set<String> clientOrigins,
             List<String> unsafeDisabled, NonceCache nonces, LongSupplier clock, long callMaxAgeMs, long runMaxAgeMs,
             int maxSessionsPerPeer, long sessionIdleMs, ExtensionSettings extensions) {
         if (maxSessionsPerPeer < 1) {
@@ -176,7 +173,7 @@ public final class PartnerSessions {
         this.ownRoot = ownRoot;
         this.ownKeyring = ownKeyring;
         this.ownPolicyKey = ownPolicyKey;
-        this.ownPolicyPublic = Crypto.decodePublicKey(Base64Url.decode(ownPolicyKey));
+        this.ownPolicyPublic = VerifyKey.parse(ownPolicyKey);
         this.ownServiceKey = ownServiceKey;
         this.ownReplyCert = ownReplyCert;
         this.pinnedClientKeys = Set.copyOf(pinnedClientKeys);
@@ -365,6 +362,11 @@ public final class PartnerSessions {
 
     /** What {@link Builder#build} found wrong with a partner's own material, in the order it checks. */
     public enum Fault {
+        /**
+         * The pinned policy key is not a key text, or is one this SDK cannot use: it is in a signature suite the SDK
+         * does not implement, or its bytes are not a key of its suite. Nothing verifies under such a pin.
+         */
+        POLICY_KEY_UNUSABLE,
         /** The keyring or the root does not verify under the pin, or has expired. */
         OWN_MATERIAL,
         /** The keyring holds no key for the entry service. */
@@ -412,7 +414,7 @@ public final class PartnerSessions {
         private KeyringFile ownKeyring;
         private String ownPolicyKey;
         private String ownService;
-        private PrivateKey ownServiceKey;
+        private SigningKey ownServiceKey;
         private ReplyCert ownReplyCert;
         private Set<String> pinnedClientKeys = Set.of();
         private Set<String> clientOrigins = Set.of();
@@ -453,7 +455,7 @@ public final class PartnerSessions {
         }
 
         /** The entry service's private key. */
-        public Builder ownServiceKey(PrivateKey key) {
+        public Builder ownServiceKey(SigningKey key) {
             this.ownServiceKey = key;
             return this;
         }
@@ -558,6 +560,9 @@ public final class PartnerSessions {
             if (clientOrigins.isEmpty()) {
                 throw new IllegalArgumentException("no client origin is allowed, so no call could verify");
             }
+            if (!VerifyKey.isKeyText(ownPolicyKey) || !VerifyKey.parse(ownPolicyKey).usable()) {
+                throw new InvalidMaterial(Fault.POLICY_KEY_UNUSABLE);
+            }
             long now = clock.getAsLong();
             if (!OwnMaterial.check(ownKeyring, ownRoot, ownPolicyKey, now).isEmpty()) {
                 throw new InvalidMaterial(Fault.OWN_MATERIAL);
@@ -589,15 +594,12 @@ public final class PartnerSessions {
                     run, maxSessionsPerPeer, sessionIdleMs, extensions);
         }
 
-        /** Whether {@code key} is the private half of {@code publicKey}, by signing a probe; never throws. */
-        private static boolean belongsTo(PrivateKey key, String publicKey) {
-            byte[] probe = "paztport-partner-probe".getBytes(StandardCharsets.UTF_8);
-            try {
-                return Crypto.verify(Crypto.decodePublicKey(Base64Url.decode(publicKey)), probe,
-                        Crypto.sign(key, probe));
-            } catch (RuntimeException e) {
-                return false;
-            }
+        /**
+         * Whether {@code key} is the private half of {@code publicKey}, a key text: its own public key has that
+         * text, suite included. Keys are compared as text.
+         */
+        private static boolean belongsTo(SigningKey key, String publicKey) {
+            return key.verifyKey().text().equals(publicKey);
         }
     }
 }

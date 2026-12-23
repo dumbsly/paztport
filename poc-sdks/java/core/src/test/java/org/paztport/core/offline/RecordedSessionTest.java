@@ -18,7 +18,6 @@ import static org.paztport.core.offline.Handshake.text;
 import static org.paztport.core.offline.Handshake.with;
 import static org.paztport.core.offline.Handshake.without;
 
-import java.security.KeyPair;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -28,7 +27,7 @@ import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.internal.JsonValue;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.SignedRoot;
@@ -55,16 +54,16 @@ class RecordedSessionTest {
         RecordedSession s = h.recorded();
         assertTrue(s.attested());
         assertFalse(Handshake.with(o -> o.status = "unsafe").recorded().attested());
-        assertFalse(Handshake.recorded(h.request, h.reply, Handshake.key(Crypto.generateEd25519KeyPair()), ENTRY)
+        assertFalse(Handshake.recorded(h.request, h.reply, Handshake.key(SigningKey.generate()), ENTRY)
                 .attested());
         assertFalse(Handshake.recorded(h.request, h.reply, h.pin, "tools").attested());
         String otherRootSig = SignedRoot.sign(h.clientTree.root(), "c1", FAR,
-                Crypto.generateEd25519KeyPair().getPrivate()).sig();
+                SigningKey.generate()).sig();
         JsonValue.Obj badClientRoot = inMember(h.request, "clientRoot",
                 r -> with(r, "sig", new JsonValue.Str(otherRootSig)));
         assertFalse(Handshake.recorded(badClientRoot, h.reply, h.pin, ENTRY).attested());
         String otherRingSig = KeyringFile.sign(Map.of("session", Handshake.key(h.session), "pi", Handshake.key(h.pi)),
-                Handshake.key(h.clientPolicy), FAR, Crypto.generateEd25519KeyPair().getPrivate()).sig();
+                Handshake.key(h.clientPolicy), FAR, SigningKey.generate()).sig();
         JsonValue.Obj badRing = with(h.request, "clientKeyringSig", new JsonValue.Str(otherRingSig));
         assertFalse(Handshake.recorded(badRing, h.reply, h.pin, ENTRY).attested());
     }
@@ -162,11 +161,11 @@ class RecordedSessionTest {
     void theResponseLimitCountsOnlyOnceTheServersSignaturesVerify() {
         Handshake h = Handshake.with(o -> o.serverKeyring = NOW + 1);
         assertEquals(OptionalLong.of(NOW + 1), h.recorded().responseNotAfter());
-        KeyPair other = Crypto.generateEd25519KeyPair();
+        SigningKey other = SigningKey.generate();
         Handshake p = Handshake.with(o -> o.policyKeyForm = true);
-        String otherRoot = SignedRoot.sign(h.serverTree.root(), "s1", FAR, other.getPrivate()).sig();
+        String otherRoot = SignedRoot.sign(h.serverTree.root(), "s1", FAR, other).sig();
         String otherRing = KeyringFile.sign(Map.of(ENTRY, Handshake.key(h.entry), "tools", Handshake.key(h.entry)),
-                h.pin, NOW + 1, other.getPrivate()).sig();
+                h.pin, NOW + 1, other).sig();
         List<RecordedSession> none = List.of(
                 Handshake.recorded(h.request, h.resigned(r -> with(r, "serverRoot", new JsonValue.Null())), h.pin,
                         ENTRY),
@@ -202,7 +201,7 @@ class RecordedSessionTest {
     void theResponseLimitIsTheServersWhateverTheClientsSide() {
         Handshake h = Handshake.with(o -> o.serverRoot = NOW + 1);
         String otherRingSig = KeyringFile.sign(Map.of("session", Handshake.key(h.session), "pi", Handshake.key(h.pi)),
-                Handshake.key(h.clientPolicy), FAR, Crypto.generateEd25519KeyPair().getPrivate()).sig();
+                Handshake.key(h.clientPolicy), FAR, SigningKey.generate()).sig();
         List<RecordedSession> clientSideFails = List.of(
                 Handshake.recorded(with(h.request, "clientKeyringSig", new JsonValue.Str(otherRingSig)), h.reply, h.pin,
                         ENTRY),
@@ -312,8 +311,8 @@ class RecordedSessionTest {
         OfflineConfig cfg = h.recorded().callConfig(Set.of("session"), seen, 60_000L, 5000L, settings);
         assertEquals(1, cfg.keyrings().size());
         PinnedKeyring ring = cfg.keyrings().get(0);
-        assertArrayEquals(h.session.getPublic().getEncoded(), ring.keys().keyFor("session").getEncoded());
-        assertArrayEquals(h.pi.getPublic().getEncoded(), ring.keys().keyFor("pi").getEncoded());
+        assertEquals(h.session.verifyKey(), ring.keys().keyFor("session"));
+        assertEquals(h.pi.verifyKey(), ring.keys().keyFor("pi"));
         assertNull(ring.keys().keyFor("tools"), "the server's services are not the client's");
         assertEquals(Long.MAX_VALUE, ring.notAfter());
         assertEquals(1, cfg.roots().size());

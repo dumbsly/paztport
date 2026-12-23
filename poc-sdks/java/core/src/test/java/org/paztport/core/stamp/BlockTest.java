@@ -110,7 +110,7 @@ class BlockTest {
     @Test
     void theDeepestItemABlockTakesRoundTripsInTheArrayOfBlocks() {
         // inside the array of blocks the item sits under 3 containers (array, block, items) and the item's
-        // array under items' member: v4.json's "an item at the depth limit" has 28 levels, at JsonReader.MAX_DEPTH 32
+        // array under items' member: v5.json's "an item at the depth limit" has 28 levels, at JsonReader.MAX_DEPTH 32
         Block b = Block.of(Map.of("example", List.of(nested(28))), List.of());
         List<Block> one = List.of(b);
         assertEquals(one, Block.parseAll(Block.toJson(one)));

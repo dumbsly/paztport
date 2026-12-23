@@ -16,18 +16,22 @@ public enum ReasonCode {
     /** Every check held. Not a refusal. */
     OK,
     /**
-     * Check 1: no chain, or one that does not read (a stamp whose {@code v} is not 4 included), or a transport field
+     * Check 1: no chain, or one that does not read (a stamp whose {@code v} is not 5 included, one of
+     * an earlier version among them), or a transport field
      * around it that does not read. 403.
      */
     CHAIN_MISSING,
     /** Check 2: the origin's service is not an allowed origin (offline, also: not the expected instance). 403. */
     BAD_ORIGIN,
     /**
-     * Check 3: a stamp's service has no key in a current keyring, or its signature fails (offline, also: it is not by
-     * the expected signer). 403.
+     * Check 3: a stamp's service has no key in a current keyring, or its signature verifies under none of its keys,
+     * a wrong key or one that cannot be used (offline, also: it is not by the expected signer). 403.
      */
     BAD_SIGNATURE,
-    /** Check 3: a stamp's {@code prev} is not the previous stamp's {@code sig}, or not empty at the origin. 403. */
+    /**
+     * Check 3: a stamp's {@code prev} is not the hash of the {@code sig} of the stamp before it, or not empty at the
+     * origin. 403.
+     */
     BROKEN_LINK,
     /**
      * Check 7: the last stamp is outside the call window, or the origin outside the run's lifetime (offline, outside
@@ -46,12 +50,21 @@ public enum ReasonCode {
      */
     BINDING_MISMATCH,
     /**
+     * Check 8b: the proof is not the one its stamp signed for: the {@code proof} of the stamp whose {@code rcv} ends
+     * the route is not the commitment of the proof received, or is not empty when none was. 403. Without a peer it
+     * names no one, since whoever carried the request could have dropped or altered the proof.
+     */
+    PROOF_MISMATCH,
+    /**
      * Check 11: the nonce key was seen before, or the nonce cache forgets keys sooner than the run window and the
      * call window together.
      * 403.
      */
     REPLAY,
-    /** Check 12: the route is not proven against a current pinned root. 403. */
+    /**
+     * Check 12: the route is not proven against a current pinned root. 403. Without a peer a call's names its last
+     * signer, whose stamp committed to the proof, and a response's names no one.
+     */
     PATH_NOT_ALLOWED,
     /**
      * Check 6: a stamp names another session. Over HTTP, also a call whose {@code X-Path-Session} names no live

@@ -23,7 +23,7 @@ import org.paztport.core.verify.ReasonCode;
 public final class Chains {
 
     private static final Set<String> MEMBERS =
-            Set.of("v", "svc", "inst", "rid", "ts", "sess", "rcv", "bind", "ext", "prev", "sig");
+            Set.of("v", "svc", "inst", "rid", "ts", "sess", "rcv", "bind", "ext", "proof", "prev", "sig");
 
     private Chains() {
     }
@@ -32,8 +32,9 @@ public final class Chains {
      * Check 1: the chain is read from its bytes (spec wire.md, Chains and Stamp field rules): the JCS text of a
      * non-empty array of stamps, each with exactly the stamp's members, {@code v} {@link Stamp#VERSION}, {@code ts} a
      * protocol integer, the rest strings, {@code sig} canonical base64url. Anything else, null included, is
-     * {@code CHAIN_MISSING}. A field holding {@code |} reads, and {@code ext} is never decoded: check 9a compares it
-     * as text.
+     * {@code CHAIN_MISSING}: a stamp of an earlier version, or one with no {@code proof}, among them. A field holding
+     * {@code |} reads, and no length is checked: a {@code sig}'s is its key's suite's to judge, and {@code ext},
+     * {@code proof} and {@code prev} are never decoded, only compared as text.
      */
     public static ParsedChain parse(String json) {
         if (json == null) {
@@ -104,6 +105,7 @@ public final class Chains {
         }
         return new Stamp(JsonFields.string(o, "svc"), JsonFields.string(o, "inst"), JsonFields.string(o, "rid"),
                 JsonFields.integer(o, "ts"), JsonFields.string(o, "sess"), JsonFields.string(o, "rcv"),
-                JsonFields.string(o, "bind"), JsonFields.string(o, "ext"), JsonFields.string(o, "prev"), sig);
+                JsonFields.string(o, "bind"), JsonFields.string(o, "ext"), JsonFields.string(o, "proof"),
+                JsonFields.string(o, "prev"), sig);
     }
 }

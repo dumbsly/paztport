@@ -9,11 +9,11 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.security.PrivateKey;
 import java.time.Duration;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.LongSupplier;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.event.AttestationEvent;
 import org.paztport.core.event.EventEnvelope;
 import org.paztport.core.event.ResponderEvent;
@@ -51,7 +51,7 @@ public final class ResponderEventPublisher implements EventPublisher {
     private final Duration timeout;
     private final String responderUrl;
     private final String signer;
-    private final PrivateKey key;
+    private final SigningKey key;
     private final LongSupplier clock;
 
     /**
@@ -64,7 +64,7 @@ public final class ResponderEventPublisher implements EventPublisher {
      * @throws IllegalArgumentException when {@code timeout} is not positive
      */
     public ResponderEventPublisher(HttpClient http, Duration timeout, String responderUrl, String signer,
-            PrivateKey key, LongSupplier clock) {
+            SigningKey key, LongSupplier clock) {
         this.http = Objects.requireNonNull(http, "http");
         this.timeout = Objects.requireNonNull(timeout, "timeout");
         if (timeout.isNegative() || timeout.isZero()) {

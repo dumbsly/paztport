@@ -18,7 +18,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -28,8 +27,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.PolicyBuilder;
 import org.paztport.core.policy.ProofBundle;
@@ -71,23 +69,23 @@ class MeshRoundTripTest {
     private static final long NOT_AFTER = 4_102_444_800_000L;
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final KeyPair APP = Crypto.generateEd25519KeyPair();
+    private static final SigningKey APP = SigningKey.generate();
     private static final String ADMIN_TOKEN = "admin-" + UUID.randomUUID();
     private static Path trust;
 
     @DynamicPropertySource
     static void trustFiles(DynamicPropertyRegistry registry) throws IOException {
         trust = Files.createTempDirectory("paztport-mesh");
-        KeyPair policy = Crypto.generateEd25519KeyPair();
-        String policyPub = Base64Url.encode(Crypto.encodePublicKey(policy.getPublic()));
+        SigningKey policy = SigningKey.generate();
+        String policyPub = policy.verifyKey().text();
         PolicyBuilder.Result built =
-                PolicyBuilder.build(List.of(List.of("localhost", "localhost")), 4, NOT_AFTER, policy.getPrivate());
+                PolicyBuilder.build(List.of(List.of("localhost", "localhost")), 4, NOT_AFTER, policy);
 
-        Files.writeString(trust.resolve("localhost.key"), Base64Url.encode(Crypto.encodePrivateKey(APP.getPrivate())));
+        Files.writeString(trust.resolve("localhost.key"), APP.text());
         Files.writeString(trust.resolve("policy.pub"), policyPub);
         JSON.writeValue(trust.resolve("keyring.json").toFile(), KeyringFile.sign(
-                Map.of("localhost", Base64Url.encode(Crypto.encodePublicKey(APP.getPublic()))), policyPub, NOT_AFTER,
-                policy.getPrivate()));
+                Map.of("localhost", APP.verifyKey().text()), policyPub, NOT_AFTER,
+                policy));
         JSON.writeValue(trust.resolve("root.json").toFile(), built.signedRoot());
         JSON.writeValue(trust.resolve("proofs-localhost.json").toFile(), built.bundles().get("localhost"));
 
@@ -159,7 +157,7 @@ class MeshRoundTripTest {
         Map<String, String> body;
         try (HttpClient http = TestHttp.newClient()) {
             RestClient origin = TestHttp.restClient(http).requestInterceptor(new OutboundInterceptor(
-                    new Stamper("localhost", "origin-1", APP.getPrivate(), true,
+                    new Stamper("localhost", "origin-1", APP, true,
                             () -> UUID.randomUUID().toString(), System::currentTimeMillis), bundle, verifier,
                     "localhost", ExtensionSettings.NONE, ObservationRegistry.NOOP)).build();
             body = origin.get()

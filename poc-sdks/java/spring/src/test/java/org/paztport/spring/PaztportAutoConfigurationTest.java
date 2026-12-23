@@ -31,7 +31,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.time.Clock;
@@ -57,7 +56,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.event.AttestationEvent;
 import org.paztport.core.policy.KeyringFile;
@@ -136,21 +135,21 @@ class PaztportAutoConfigurationTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(PaztportAutoConfiguration.class));
 
-    private final KeyPair gateway = Crypto.generateEd25519KeyPair();
-    private final KeyPair policy = Crypto.generateEd25519KeyPair();
+    private final SigningKey gateway = SigningKey.generate();
+    private final SigningKey policy = SigningKey.generate();
 
-    private static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    private static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 
     /** A world shaped like keygen and policy-tool output: a signed keyring, its pin, a root and a bundle. */
     private Path writeWorld(Path dir) throws Exception {
-        Files.writeString(dir.resolve("gateway.key"), Base64Url.encode(Crypto.encodePrivateKey(gateway.getPrivate())));
+        Files.writeString(dir.resolve("gateway.key"), gateway.text());
         Files.writeString(dir.resolve("policy.pub"), pub(policy) + "\n");
         JSON.writeValue(dir.resolve("keyring.json").toFile(),
-                KeyringFile.sign(Map.of("gateway", pub(gateway)), pub(policy), NOT_AFTER, policy.getPrivate()));
+                KeyringFile.sign(Map.of("gateway", pub(gateway)), pub(policy), NOT_AFTER, policy));
         PolicyBuilder.Result built = PolicyBuilder.build(List.of(List.of("gateway", "orders")), 4,
-                NOT_AFTER, policy.getPrivate());
+                NOT_AFTER, policy);
         JSON.writeValue(dir.resolve("root.json").toFile(), built.signedRoot());
         JSON.writeValue(dir.resolve("proofs-gateway.json").toFile(), built.bundles().get("gateway"));
         return dir;
@@ -230,7 +229,7 @@ class PaztportAutoConfigurationTest {
                     assertThat(mine.ttlMs()).isEqualTo(20_000);
 
                     // A request through the verifier spends its key in the application's cache.
-                    Stamper.Stamped sent = new Stamper("gateway", "gw-1", gateway.getPrivate(), true,
+                    Stamper.Stamped sent = new Stamper("gateway", "gw-1", gateway, true,
                             () -> "rid-mine", System::currentTimeMillis)
                             .next(null, "orders", "b", Block.EMPTY,
                                     ProofBundle.load(dir.resolve("proofs-gateway.json")));
@@ -256,7 +255,7 @@ class PaztportAutoConfigurationTest {
 
                     // A check through the response verifier spends its key in its own cache, never in the
                     // application's, and the same key again is a replay there.
-                    Stamper.Stamped sent = new Stamper("gateway", "gw-1", gateway.getPrivate(), true,
+                    Stamper.Stamped sent = new Stamper("gateway", "gw-1", gateway, true,
                             () -> "rid-resp", System::currentTimeMillis)
                             .next(null, "orders", "b", Block.EMPTY,
                                     ProofBundle.load(dir.resolve("proofs-gateway.json")));
@@ -472,12 +471,69 @@ class PaztportAutoConfigurationTest {
                 .run(context -> assertThat(context).hasFailed());
     }
 
+    /**
+     * wire.md, Keys and files: key material written for an earlier wire version names no signature suite, so each
+     * reader refuses it and names the file. The start fails saying to make new keys, and never quotes a key: the
+     * bare key's fixed header appears nowhere in the failure.
+     */
+    @Test
+    void keyMaterialOfAnEarlierWireVersionFailsAtStartupNamingTheFile(@TempDir Path dir) throws Exception {
+        writeWorld(dir);
+        String pin = Files.readString(dir.resolve("policy.pub")).trim();
+        Files.writeString(dir.resolve("policy.pub"), pin.substring("ed25519.".length()) + "\n");
+        runner.withPropertyValues(VERIFIER_PROPS).withPropertyValues(trust(dir)).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause().hasMessage(dir.resolve("policy.pub")
+                    + ": not a key text (<suite>.<base64url>): a key that names no signature suite was written for an"
+                    + " earlier wire version, so make new keys");
+            assertThat(stackTrace(context.getStartupFailure())).doesNotContain("MCowBQYDK2VwAyEA");
+        });
+        Files.writeString(dir.resolve("policy.pub"), pin + "\n");
+        Files.writeString(dir.resolve("gateway.key"), gateway.text().substring("ed25519.".length()) + "\n");
+        runner.withPropertyValues("paztport.service-name=gateway", "paztport.origin=true",
+                "paztport.key-path=" + dir.resolve("gateway.key")).run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure()).rootCause().hasMessage(dir.resolve("gateway.key")
+                            + ": not a key text (<suite>.<base64url>): a key that names no signature suite was written"
+                            + " for an earlier wire version, so make new keys");
+                    assertThat(stackTrace(context.getStartupFailure())).doesNotContain("MC4CAQAwBQYDK2VwBCIEI");
+                });
+        Files.writeString(dir.resolve("gateway.key"), gateway.text() + "\n");
+        KeyringFile ring = KeyringFile.load(dir.resolve("keyring.json"));
+        Files.writeString(dir.resolve("keyring.json"), ring.toFile().replace("ed25519.", ""));
+        runner.withPropertyValues(VERIFIER_PROPS).withPropertyValues(trust(dir)).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause().hasMessageContaining(
+                    "paztport.keyring-path is malformed (member ").hasMessageContaining("not a key text");
+            assertThat(stackTrace(context.getStartupFailure())).doesNotContain("MCowBQYDK2VwAyEA");
+        });
+    }
+
+    /**
+     * A pin in a suite this SDK does not implement reads, and nothing verifies under it: the start fails, naming it.
+     */
+    @Test
+    void aPinTheSdkCannotUseFailsAtStartupNamingItsProperty(@TempDir Path dir) throws Exception {
+        writeWorld(dir);
+        String pin = Files.readString(dir.resolve("policy.pub")).trim();
+        for (String unusable : List.of("mldsa44" + pin.substring("ed25519".length()), "ed25519.AAAA")) {
+            Files.writeString(dir.resolve("policy.pub"), unusable + "\n");
+            runner.withPropertyValues(VERIFIER_PROPS).withPropertyValues(trust(dir)).run(context -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause().hasMessage("paztport.policy-key-path holds a key"
+                        + " that cannot be used: it is in a signature suite this SDK does not implement, or its bytes"
+                        + " are not a key of its suite");
+                assertThat(stackTrace(context.getStartupFailure())).doesNotContain("MCowBQYDK2VwAyEA");
+            });
+        }
+    }
+
     @Test
     void aKeyringSignedUnderAnotherKeyFailsAtStartup(@TempDir Path dir) throws Exception {
         writeWorld(dir);
-        KeyPair other = Crypto.generateEd25519KeyPair();
+        SigningKey other = SigningKey.generate();
         JSON.writeValue(dir.resolve("keyring.json").toFile(),
-                KeyringFile.sign(Map.of("gateway", pub(gateway)), pub(other), NOT_AFTER, other.getPrivate()));
+                KeyringFile.sign(Map.of("gateway", pub(gateway)), pub(other), NOT_AFTER, other));
         runner.withPropertyValues(VERIFIER_PROPS)
                 .withPropertyValues(trust(dir))
                 .run(context -> assertThat(context).hasFailed());
@@ -493,7 +549,7 @@ class PaztportAutoConfigurationTest {
                 assertThat(context.getStartupFailure()).rootCause().hasMessageContaining(word);
             }
             assertThat(stackTrace(context.getStartupFailure())).doesNotContain(pub(policy))
-                    .doesNotContain(Base64Url.encode(Crypto.encodePrivateKey(policy.getPrivate())));
+                    .doesNotContain(policy.text());
         });
     }
 
@@ -501,7 +557,7 @@ class PaztportAutoConfigurationTest {
     void verifierRefusesExpiredKeyring(@TempDir Path dir) throws Exception {
         writeWorld(dir);
         JSON.writeValue(dir.resolve("keyring.json").toFile(), KeyringFile.sign(Map.of("gateway", pub(gateway)),
-                pub(policy), System.currentTimeMillis() - 1, policy.getPrivate()));
+                pub(policy), System.currentTimeMillis() - 1, policy));
         verifierFails(dir, "paztport.keyring-path", "expired");
     }
 
@@ -509,7 +565,7 @@ class PaztportAutoConfigurationTest {
     void verifierRefusesExpiredRoot(@TempDir Path dir) throws Exception {
         writeWorld(dir);
         JSON.writeValue(dir.resolve("root.json").toFile(), PolicyBuilder.build(List.of(List.of("gateway", "orders")),
-                4, System.currentTimeMillis() - 1, policy.getPrivate()).signedRoot());
+                4, System.currentTimeMillis() - 1, policy).signedRoot());
         verifierFails(dir, "paztport.root-path", "expired");
     }
 
@@ -628,7 +684,7 @@ class PaztportAutoConfigurationTest {
         writeWorld(dir);
         long notAfter = System.currentTimeMillis() + StartupMaterial.WARN_WITHIN_MS - 60_000;
         JSON.writeValue(dir.resolve("keyring.json").toFile(),
-                KeyringFile.sign(Map.of("gateway", pub(gateway)), pub(policy), notAfter, policy.getPrivate()));
+                KeyringFile.sign(Map.of("gateway", pub(gateway)), pub(policy), notAfter, policy));
 
         List<String> warnings = warningsDuring(() -> runner.withPropertyValues(VERIFIER_PROPS)
                 .withPropertyValues(trust(dir))
@@ -644,7 +700,7 @@ class PaztportAutoConfigurationTest {
         writeWorld(dir);
         long notAfter = System.currentTimeMillis() + StartupMaterial.WARN_WITHIN_MS + 60_000;
         JSON.writeValue(dir.resolve("keyring.json").toFile(),
-                KeyringFile.sign(Map.of("gateway", pub(gateway)), pub(policy), notAfter, policy.getPrivate()));
+                KeyringFile.sign(Map.of("gateway", pub(gateway)), pub(policy), notAfter, policy));
 
         assertThat(warningsDuring(() -> runner.withPropertyValues(VERIFIER_PROPS).withPropertyValues(trust(dir))
                 .run(context -> assertThat(context).hasNotFailed()))).isEmpty();
@@ -676,7 +732,7 @@ class PaztportAutoConfigurationTest {
                         assertThat(Math.floorDiv(ttlMs, 2)).isGreaterThanOrEqualTo(maxAge);
 
                         // The guard holds, so a fresh request verifies rather than failing closed as a replay.
-                        Stamper.Stamped sent = new Stamper("gateway", "gw-1", gateway.getPrivate(), true,
+                        Stamper.Stamped sent = new Stamper("gateway", "gw-1", gateway, true,
                                 () -> "rid-" + maxAge, System::currentTimeMillis)
                                 .next(null, "orders", "b", Block.EMPTY,
                                         ProofBundle.load(dir.resolve("proofs-gateway.json")));
@@ -687,7 +743,7 @@ class PaztportAutoConfigurationTest {
 
                         // The property is the call window: a stamp ten seconds old is expired under 5000 ms
                         // and current under 20000 ms.
-                        Stamper.Stamped aged = new Stamper("gateway", "gw-1", gateway.getPrivate(), true,
+                        Stamper.Stamped aged = new Stamper("gateway", "gw-1", gateway, true,
                                 () -> "rid-aged-" + maxAge, () -> System.currentTimeMillis() - 10_000)
                                 .next(null, "orders", "b", Block.EMPTY,
                                         ProofBundle.load(dir.resolve("proofs-gateway.json")));
@@ -780,8 +836,8 @@ class PaztportAutoConfigurationTest {
                         .isInstanceOf(LoggingEventPublisher.class));
     }
 
-    private final KeyPair psp = Crypto.generateEd25519KeyPair();
-    private final KeyPair ledger = Crypto.generateEd25519KeyPair();
+    private final SigningKey psp = SigningKey.generate();
+    private final SigningKey ledger = SigningKey.generate();
     private static final long DAY_MS = 86_400_000L;
 
     /**
@@ -789,17 +845,17 @@ class PaztportAutoConfigurationTest {
      * a week's reply certificate for it, a root, and the pin of the one organisation it attests.
      */
     private Path writePartner(Path dir) throws Exception {
-        Files.writeString(dir.resolve("psp.key"), Base64Url.encode(Crypto.encodePrivateKey(psp.getPrivate())));
-        Files.writeString(dir.resolve("ledger.key"), Base64Url.encode(Crypto.encodePrivateKey(ledger.getPrivate())));
+        Files.writeString(dir.resolve("psp.key"), psp.text());
+        Files.writeString(dir.resolve("ledger.key"), ledger.text());
         Files.writeString(dir.resolve("policy.pub"), pub(policy) + "\n");
-        Files.writeString(dir.resolve("shop-policy.pub"), pub(Crypto.generateEd25519KeyPair()) + "\n");
+        Files.writeString(dir.resolve("shop-policy.pub"), pub(SigningKey.generate()) + "\n");
         JSON.writeValue(dir.resolve("keyring.json").toFile(),
                 KeyringFile.sign(Map.of("psp", pub(psp), "ledger", pub(ledger)), pub(policy),
-                        NOT_AFTER, policy.getPrivate()));
+                        NOT_AFTER, policy));
         JSON.writeValue(dir.resolve("root.json").toFile(),
-                PolicyBuilder.build(List.of(List.of("psp", "ledger")), 4, NOT_AFTER, policy.getPrivate()).signedRoot());
+                PolicyBuilder.build(List.of(List.of("psp", "ledger")), 4, NOT_AFTER, policy).signedRoot());
         writeCert(dir, ReplyCert.issue(pub(policy), "psp", pub(psp), System.currentTimeMillis() + 7 * DAY_MS,
-                policy.getPrivate()));
+                policy));
         return dir;
     }
 
@@ -828,9 +884,9 @@ class PaztportAutoConfigurationTest {
                 .run(context -> {
                     assertThat(context).hasFailed().getFailure().hasStackTraceContaining(property);
                     String trace = stackTrace(context.getStartupFailure());
-                    for (KeyPair k : List.of(psp, ledger, policy)) {
+                    for (SigningKey k : List.of(psp, ledger, policy)) {
                         assertThat(trace).doesNotContain(pub(k))
-                                .doesNotContain(Base64Url.encode(Crypto.encodePrivateKey(k.getPrivate())));
+                                .doesNotContain(k.text());
                     }
                 });
     }
@@ -876,9 +932,9 @@ class PaztportAutoConfigurationTest {
     @Test
     void partnerKeyringMustVerifyUnderThePin(@TempDir Path dir) throws Exception {
         writePartner(dir);
-        KeyPair other = Crypto.generateEd25519KeyPair();
+        SigningKey other = SigningKey.generate();
         JSON.writeValue(dir.resolve("keyring.json").toFile(),
-                KeyringFile.sign(Map.of("psp", pub(psp)), pub(other), NOT_AFTER, other.getPrivate()));
+                KeyringFile.sign(Map.of("psp", pub(psp)), pub(other), NOT_AFTER, other));
         partnerFails(dir, "does not verify under");
     }
 
@@ -886,7 +942,7 @@ class PaztportAutoConfigurationTest {
     void partnerKeyringMustHoldTheService(@TempDir Path dir) throws Exception {
         writePartner(dir);
         JSON.writeValue(dir.resolve("keyring.json").toFile(),
-                KeyringFile.sign(Map.of("ledger", pub(ledger)), pub(policy), NOT_AFTER, policy.getPrivate()));
+                KeyringFile.sign(Map.of("ledger", pub(ledger)), pub(policy), NOT_AFTER, policy));
         partnerFails(dir, "paztport.keyring-path has no key for paztport.service-name");
     }
 
@@ -900,7 +956,7 @@ class PaztportAutoConfigurationTest {
     void partnerRefusesExpiredAtStartup(@TempDir Path dir) throws Exception {
         writePartner(dir);
         JSON.writeValue(dir.resolve("root.json").toFile(), PolicyBuilder.build(List.of(List.of("psp", "ledger")), 4,
-                System.currentTimeMillis() - 1, policy.getPrivate()).signedRoot());
+                System.currentTimeMillis() - 1, policy).signedRoot());
         partnerFails(dir, "paztport.root-path has expired");
         partnerFails(dir, "re-sign with the policy tool");
     }
@@ -920,7 +976,8 @@ class PaztportAutoConfigurationTest {
                 .run(context -> {
                     assertThat(context).hasFailed().getFailure()
                             .hasStackTraceContaining("paztport.partner.reply-cert-path is malformed");
-                    assertThat(stackTrace(context.getStartupFailure())).doesNotContain("MC4CAQAwBQYDK2VwBCIEI");
+                    assertThat(stackTrace(context.getStartupFailure())).doesNotContain("MC4CAQAwBQYDK2VwBCIEI")
+                            .doesNotContain(psp.text());
                 });
     }
 
@@ -929,7 +986,7 @@ class PaztportAutoConfigurationTest {
     void partnerCertificateMustVerifyUnderThePin(@TempDir Path dir) throws Exception {
         writePartner(dir);
         ReplyCert forged = ReplyCert.issue(pub(policy), "psp", pub(psp), System.currentTimeMillis() + DAY_MS,
-                Crypto.generateEd25519KeyPair().getPrivate());
+                SigningKey.generate());
         writeCert(dir, forged);
         partnerFails(dir, "paztport.partner.reply-cert-path does not verify under paztport.policy-key-path");
     }
@@ -938,7 +995,7 @@ class PaztportAutoConfigurationTest {
     void partnerCertificateMustNotHaveExpired(@TempDir Path dir) throws Exception {
         writePartner(dir);
         writeCert(dir, ReplyCert.issue(pub(policy), "psp", pub(psp), System.currentTimeMillis() - 1,
-                policy.getPrivate()));
+                policy));
         partnerFails(dir, "paztport.partner.reply-cert-path has expired");
     }
 
@@ -946,7 +1003,7 @@ class PaztportAutoConfigurationTest {
     void partnerCertificateMustBeForThisService(@TempDir Path dir) throws Exception {
         writePartner(dir);
         writeCert(dir, ReplyCert.issue(pub(policy), "ledger", pub(ledger), System.currentTimeMillis() + DAY_MS,
-                policy.getPrivate()));
+                policy));
         partnerFails(dir, "paztport.partner.reply-cert-path is not for paztport.service-name");
     }
 
@@ -954,7 +1011,7 @@ class PaztportAutoConfigurationTest {
     void partnerCertificateMustBeForThisKey(@TempDir Path dir) throws Exception {
         writePartner(dir);
         writeCert(dir, ReplyCert.issue(pub(policy), "psp", pub(ledger), System.currentTimeMillis() + DAY_MS,
-                policy.getPrivate()));
+                policy));
         partnerFails(dir, "paztport.partner.reply-cert-path is not for the key at paztport.key-path");
     }
 
@@ -998,7 +1055,7 @@ class PaztportAutoConfigurationTest {
     private static void publishInsideARequest(EventPublisher publisher) {
         try (RequestContext.Scope scope = RequestContext.open()) {
             RequestContext.setInboundChain(List.of(Stamp.sign("gateway", "gw-1", "rid-1", 1L, "", "payment",
-                    "b", "", "", Crypto.generateEd25519KeyPair().getPrivate())));
+                    "b", "", "", "", SigningKey.generate())));
             publisher.publish(EVENT);
         }
     }
@@ -1288,7 +1345,7 @@ class PaztportAutoConfigurationTest {
                 "paztportTlsRestClientCustomizer",
                 "paztportVerifier");
         // paztport.boundary.url: an egress to a partner, with everything its client needs.
-        Files.writeString(dir.resolve("partner-policy.pub"), pub(Crypto.generateEd25519KeyPair()) + "\n");
+        Files.writeString(dir.resolve("partner-policy.pub"), pub(SigningKey.generate()) + "\n");
         // Only the blinding key's length is checked at startup.
         Files.writeString(dir.resolve("boundary.key"), Base64Url.encode(new byte[32]) + "\n");
         assertStarterBeans(new ApplicationContextRunner()
@@ -1354,7 +1411,7 @@ class PaztportAutoConfigurationTest {
      * partner's pin and a boundary key, and the bundle presented to the partner. The partner is never called.
      */
     private String[] egress(Path dir) throws IOException {
-        Files.writeString(dir.resolve("partner-policy.pub"), pub(Crypto.generateEd25519KeyPair()) + "\n");
+        Files.writeString(dir.resolve("partner-policy.pub"), pub(SigningKey.generate()) + "\n");
         Files.writeString(dir.resolve("boundary.key"), Base64Url.encode(new byte[32]) + "\n");
         List<String> props = new ArrayList<>(List.of(trust(dir)));
         props.addAll(List.of(
@@ -1543,7 +1600,7 @@ class PaztportAutoConfigurationTest {
     void aRouteEndingAtAnOperationIsReachedByItsService(@TempDir Path dir) throws Exception {
         writeWorld(dir);
         PolicyBuilder.Result built = PolicyBuilder.build(List.of(List.of("gateway", "orders#place")), 4,
-                NOT_AFTER, policy.getPrivate());
+                NOT_AFTER, policy);
         JSON.writeValue(dir.resolve("proofs-ops.json").toFile(), built.bundles().get("gateway"));
         String[] caller = {
             "paztport.service-name=gateway", "paztport.origin=true", "paztport.key-path=" + dir.resolve("gateway.key"),

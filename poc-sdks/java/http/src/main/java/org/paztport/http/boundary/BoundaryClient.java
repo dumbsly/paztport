@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.BoundaryInfluence;
 import org.paztport.core.influence.Influence;
@@ -591,10 +591,24 @@ public final class BoundaryClient implements AutoCloseable {
         IDLE_PERIOD,
         /** The partner URL has a path, a query or a fragment, or no authority. */
         NOT_AN_ORIGIN,
+        /**
+         * This side's policy key is not a key text, or is one this SDK cannot use: it is in a signature suite the
+         * SDK does not implement, or its bytes are not a key of its suite.
+         */
+        POLICY_KEY_UNUSABLE,
+        /** The pinned partner policy key is such a key: no reply of the partner's could verify under it. */
+        PARTNER_KEY_UNUSABLE,
         /** This side's root or keyring does not verify under its policy key. */
         OWN_UNVERIFIED,
         /** This side's root or keyring has passed its {@code notAfter}. */
         OWN_EXPIRED
+    }
+
+    private static final String UNUSABLE_KEY = "cannot be used: it is not a key text (<suite>.<base64url>), or is in a"
+            + " signature suite this SDK does not implement, or its bytes are not a key of its suite";
+
+    private static boolean usableKey(String keyText) {
+        return VerifyKey.isKeyText(keyText) && VerifyKey.parse(keyText).usable();
     }
 
     private static final String NODE_RULE =
@@ -852,9 +866,17 @@ public final class BoundaryClient implements AutoCloseable {
                 throw new InvalidSetting(Fault.NOT_AN_ORIGIN, "the partner URL must be a scheme and an authority only: "
                         + partnerUrl);
             }
+            // Nothing verifies under a key that cannot be used, so neither pin is taken: the message names the
+            // setting and never the key.
+            if (!usableKey(ownPolicyKey)) {
+                throw new InvalidSetting(Fault.POLICY_KEY_UNUSABLE, "the policy key (ownPolicyKey) " + UNUSABLE_KEY);
+            }
+            if (!usableKey(pinnedPartnerKey)) {
+                throw new InvalidSetting(Fault.PARTNER_KEY_UNUSABLE,
+                        "the pinned partner policy key (pinnedPartnerKey) " + UNUSABLE_KEY);
+            }
             // A root or keyring the partner cannot verify could never open an attested session, so it fails here.
-            if (!ownKeyring.verifies(ownPolicyKey)
-                    || !ownRoot.verify(Crypto.decodePublicKey(Base64Url.decode(ownPolicyKey)))) {
+            if (!ownKeyring.verifies(ownPolicyKey) || !ownRoot.verify(VerifyKey.parse(ownPolicyKey))) {
                 throw new InvalidSetting(Fault.OWN_UNVERIFIED,
                         "the root and keyring must both verify under the policy key");
             }

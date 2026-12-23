@@ -10,9 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.security.Provider;
-import java.security.PublicKey;
 import java.security.Security;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
@@ -32,108 +30,66 @@ class CryptoTest {
     }
 
     @Test
-    void signedMessageVerifiesWithMatchingPublicKey() {
-        KeyPair kp = Crypto.generateEd25519KeyPair();
-        byte[] msg = bytes("svc|inst|rid|ts|bind|prev");
-        byte[] sig = Crypto.sign(kp.getPrivate(), msg);
-        assertTrue(Crypto.verify(kp.getPublic(), msg, sig));
-    }
-
-    @Test
-    void verifyIsFalseForAnEmptySignature() {
-        KeyPair kp = Crypto.generateEd25519KeyPair();
-        assertFalse(Crypto.verify(kp.getPublic(), bytes("m"), new byte[0]));
-    }
-
-    @Test
-    void verifyIsFalseForANullSignature() {
-        KeyPair kp = Crypto.generateEd25519KeyPair();
-        assertFalse(Crypto.verify(kp.getPublic(), bytes("m"), null));
-    }
-
-    @Test
-    void verifyIsFalseForANullKey() {
-        assertFalse(Crypto.verify(null, bytes("m"), new byte[64]));
-    }
-
-    @Test
-    void verifyIsFalseForANullMessage() {
-        KeyPair kp = Crypto.generateEd25519KeyPair();
-        byte[] sig = Crypto.sign(kp.getPrivate(), bytes("m"));
-        assertFalse(Crypto.verify(kp.getPublic(), null, sig));
-    }
-
-    /**
-     * The SDK names the JDK's SunEC for Ed25519, so a JDK without it fails closed: verify answers false and the
-     * other methods throw the exceptions they already throw, rather than falling back to whatever provider is left.
-     */
-    @Test
-    void withoutSunEcVerifyIsFalseAndTheRestThrow() {
-        KeyPair kp = Crypto.generateEd25519KeyPair();
-        byte[] msg = bytes("m");
-        byte[] sig = Crypto.sign(kp.getPrivate(), msg);
-        byte[] spki = Crypto.encodePublicKey(kp.getPublic());
-        byte[] pkcs8 = Crypto.encodePrivateKey(kp.getPrivate());
-        Provider sunEc = Security.getProvider("SunEC");
-        int position = Arrays.asList(Security.getProviders()).indexOf(sunEc) + 1;
-        Security.removeProvider("SunEC");
-        try {
-            assertFalse(Crypto.verify(kp.getPublic(), msg, sig));
-            assertThrows(IllegalStateException.class, Crypto::generateEd25519KeyPair);
-            assertThrows(IllegalStateException.class, () -> Crypto.sign(kp.getPrivate(), msg));
-            assertThrows(IllegalArgumentException.class, () -> Crypto.decodePublicKey(spki));
-            assertThrows(IllegalArgumentException.class, () -> Crypto.decodePrivateKey(pkcs8));
-        } finally {
-            Security.insertProviderAt(sunEc, position);
-        }
-        assertTrue(Crypto.verify(kp.getPublic(), msg, sig));
-    }
-
-    @Test
-    void verifyFailsWhenMessageTampered() {
-        KeyPair kp = Crypto.generateEd25519KeyPair();
-        byte[] sig = Crypto.sign(kp.getPrivate(), bytes("original"));
-        assertFalse(Crypto.verify(kp.getPublic(), bytes("tampered"), sig));
-    }
-
-    @Test
-    void verifyFailsWithWrongKey() {
-        KeyPair signer = Crypto.generateEd25519KeyPair();
-        KeyPair other = Crypto.generateEd25519KeyPair();
-        byte[] msg = bytes("message");
-        byte[] sig = Crypto.sign(signer.getPrivate(), msg);
-        assertFalse(Crypto.verify(other.getPublic(), msg, sig));
-    }
-
-    @Test
     void randomBytesHasRequestedLengthAndVaries() {
         byte[] a = Crypto.randomBytes(16);
         byte[] b = Crypto.randomBytes(16);
         assertEquals(16, a.length);
-        assertFalse(java.util.Arrays.equals(a, b), "two random draws must differ");
+        assertFalse(Arrays.equals(a, b), "two random draws must differ");
     }
 
+    /** wire.md, Suites: the domain prefix, the suite's name and one line feed, then the body, and nothing else. */
     @Test
-    void publicKeyEncodeDecodeRoundTripsAndStillVerifies() {
-        KeyPair kp = Crypto.generateEd25519KeyPair();
-        byte[] msg = bytes("message");
-        byte[] sig = Crypto.sign(kp.getPrivate(), msg);
-
-        byte[] encoded = Crypto.encodePublicKey(kp.getPublic());
-        PublicKey decoded = Crypto.decodePublicKey(encoded);
-
-        assertTrue(Crypto.verify(decoded, msg, sig));
+    void signedBytesAreThePrefixTheSuiteALineFeedAndTheBody() {
+        assertEquals("paztport-stamp\ned25519\n{\"v\":5}",
+                new String(Crypto.signedBytes("paztport-stamp\n", "ed25519", bytes("{\"v\":5}")),
+                        StandardCharsets.UTF_8));
+        assertEquals("paztport-root\ned25519-mldsa44\n",
+                new String(Crypto.signedBytes("paztport-root\n", "ed25519-mldsa44", new byte[0]),
+                        StandardCharsets.UTF_8));
+        // the body's bytes are carried as they are, not as text
+        byte[] body = {0, (byte) 0xff, 10};
+        byte[] signed = Crypto.signedBytes("d\n", "s", body);
+        assertArrayEquals(new byte[] {'d', 10, 's', 10, 0, (byte) 0xff, 10}, signed);
     }
 
+    /** The raw check takes the message whole: what verifies over the signed bytes does not over the body alone. */
     @Test
-    void privateKeyEncodeDecodeRoundTripsAndStillSigns() {
-        KeyPair kp = Crypto.generateEd25519KeyPair();
-        byte[] msg = bytes("message");
+    void theRawCheckAddsNothingToTheMessage() {
+        SigningKey key = SigningKey.generate();
+        byte[] body = bytes("body");
+        byte[] sig = key.sign("paztport-stamp\n", body);
+        byte[] spki = org.paztport.core.encoding.Base64Url.decode(key.verifyKey().text().substring(8));
+        assertTrue(Crypto.verifyEd25519(spki, Crypto.signedBytes("paztport-stamp\n", "ed25519", body), sig));
+        assertFalse(Crypto.verifyEd25519(spki, body, sig));
+        assertFalse(Crypto.verifyEd25519(spki, bytes("paztport-stamp\nbody"), sig));
+        assertFalse(Crypto.verifyEd25519(null, body, sig));
+        assertFalse(Crypto.verifyEd25519(spki, null, sig));
+        assertFalse(Crypto.verifyEd25519(spki, body, null));
+        assertFalse(Crypto.verifyEd25519(Arrays.copyOf(spki, 43), body, sig));
+        assertFalse(Crypto.verifyEd25519(Arrays.copyOf(spki, 45), body, sig));
+    }
 
-        byte[] encoded = Crypto.encodePrivateKey(kp.getPrivate());
-        java.security.PrivateKey decoded = Crypto.decodePrivateKey(encoded);
-
-        byte[] sig = Crypto.sign(decoded, msg);
-        assertTrue(Crypto.verify(kp.getPublic(), msg, sig));
+    /**
+     * The SDK names the JDK's SunEC for Ed25519, so a JDK without it fails closed: verify answers false and the
+     * other methods throw, rather than falling back to whatever provider is left.
+     */
+    @Test
+    void withoutSunEcVerifyIsFalseAndTheRestThrow() {
+        SigningKey key = SigningKey.generate();
+        byte[] msg = bytes("m");
+        byte[] sig = key.sign("d\n", msg);
+        String privateText = key.text();
+        Provider sunEc = Security.getProvider("SunEC");
+        int position = Arrays.asList(Security.getProviders()).indexOf(sunEc) + 1;
+        Security.removeProvider("SunEC");
+        try {
+            assertFalse(key.verifyKey().verify("d\n", msg, sig));
+            assertThrows(IllegalStateException.class, SigningKey::generate);
+            assertThrows(IllegalStateException.class, () -> key.sign("d\n", msg));
+            assertThrows(IllegalArgumentException.class, () -> SigningKey.parse(privateText));
+        } finally {
+            Security.insertProviderAt(sunEc, position);
+        }
+        assertTrue(key.verifyKey().verify("d\n", msg, sig));
     }
 }

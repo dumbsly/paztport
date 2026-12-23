@@ -4,13 +4,13 @@
 package org.paztport.core.session;
 
 import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.security.PrivateKey;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.encoding.MalformedJsonException;
 import org.paztport.core.internal.JsonFields;
@@ -26,7 +26,8 @@ import org.paztport.core.internal.JsonWriter;
  * signed could otherwise sign accepted replies forever. A certificate expires instead: retiring a key means not
  * reissuing its certificate, and the lifetime is the revocation delay.
  *
- * <p>The signature covers {@code utf8("paztport-reply-cert\n") || JCS({key, notAfter, policy, svc})}, and a
+ * <p>The signature covers {@code utf8("paztport-reply-cert\n") || utf8(suite) || 0x0A || JCS({key, notAfter, policy,
+ * svc})}, and a
  * certificate has no other member but {@code sig}. {@code notAfter} is an integer in [0, 2^53 &minus; 1], the range
  * every SDK prints the same way.
  *
@@ -45,16 +46,27 @@ public record ReplyCert(String policy, String svc, String key, long notAfter, St
      * Signs a certificate for {@code svc}'s {@code key} under the policy key. The caller must already have checked
      * that {@code key} is {@code svc}'s key in its current keyring, signed by {@code policyKey}.
      */
-    public static ReplyCert issue(String policyPublicKey, String svc, String key, long notAfter, PrivateKey policyKey) {
-        byte[] sig = Crypto.sign(policyKey, signingBytes(policyPublicKey, svc, key, notAfter));
+    public static ReplyCert issue(String policyPublicKey, String svc, String key, long notAfter, SigningKey policyKey) {
+        if (!VerifyKey.isKeyText(policyPublicKey) || !VerifyKey.isKeyText(key)) {
+            throw new IllegalArgumentException("a reply certificate holds key texts: its policy key or its key is"
+                    + " not one");
+        }
+        byte[] sig = policyKey.sign(DOMAIN, body(policyPublicKey, svc, key, notAfter));
         return new ReplyCert(policyPublicKey, svc, key, notAfter, Base64Url.encode(sig));
     }
 
     /**
-     * The bytes the signature covers: a domain prefix, then the JCS of the four signed fields. Throws
-     * {@link IllegalArgumentException} for a null field or a {@code notAfter} out of range, which nothing signs.
+     * The bytes the signature covers: the domain prefix, the name of the suite {@code policy} names and a line feed,
+     * then the JCS of the four signed fields. Throws {@link IllegalArgumentException} for a null field, a
+     * {@code policy} that is not a key text or a {@code notAfter} out of range, which nothing signs.
      */
     public static byte[] signingBytes(String policy, String svc, String key, long notAfter) {
+        byte[] body = body(policy, svc, key, notAfter);
+        return Crypto.signedBytes(DOMAIN, VerifyKey.parse(policy).suite(), body);
+    }
+
+    /** The JCS bytes the signature covers after the prefix and the suite. */
+    private static byte[] body(String policy, String svc, String key, long notAfter) {
         if (policy == null || svc == null || key == null) {
             throw new IllegalArgumentException("a reply certificate needs a policy key, a service and a key");
         }
@@ -66,26 +78,22 @@ public record ReplyCert(String policy, String svc, String key, long notAfter, St
         o.put("notAfter", new JsonValue.Int(notAfter));
         o.put("policy", new JsonValue.Str(policy));
         o.put("svc", new JsonValue.Str(svc));
-        byte[] body = JsonWriter.wire(new JsonValue.Obj(o));
-        byte[] prefix = DOMAIN.getBytes(StandardCharsets.UTF_8);
-        byte[] out = new byte[prefix.length + body.length];
-        System.arraycopy(prefix, 0, out, 0, prefix.length);
-        System.arraycopy(body, 0, out, prefix.length, body.length);
-        return out;
+        return JsonWriter.wire(new JsonValue.Obj(o));
     }
 
     /**
      * True only when this certificate names the pinned policy key and its signature verifies under it; never
      * throws. Says nothing about time: the caller compares {@code notAfter} with the time it judges. As for the
-     * keyring, the signature text must be the canonical base64url encoding, as every decoded value must.
+     * keyring, the signature text must be the canonical base64url encoding, as every decoded value must, and
+     * nothing verifies under a pin this SDK cannot use.
      */
     public boolean verifies(String pinnedPolicyKey) {
         if (sig == null || policy == null || pinnedPolicyKey == null || !policy.equals(pinnedPolicyKey)) {
             return false;
         }
         try {
-            return Crypto.verify(Crypto.decodePublicKey(Base64Url.decode(pinnedPolicyKey)),
-                    signingBytes(policy, svc, key, notAfter), Base64Url.decode(sig));
+            return VerifyKey.parse(pinnedPolicyKey).verify(DOMAIN, body(policy, svc, key, notAfter),
+                    Base64Url.decode(sig));
         } catch (RuntimeException e) {
             return false;
         }
@@ -113,8 +121,9 @@ public record ReplyCert(String policy, String svc, String key, long notAfter, St
 
     /**
      * Reads a certificate as a file reads, in any member order and spacing. Throws {@link IllegalArgumentException}
-     * unless {@code json} is an object of exactly string {@code policy}, {@code svc}, {@code key} and {@code sig}
-     * and an integer {@code notAfter}: a protocol integer by its text, so {@code 1.0} and {@code 1e3} are refused,
+     * unless {@code json} is an object of exactly string {@code policy}, {@code svc}, {@code key} and {@code sig},
+     * {@code policy} and {@code key} each a key text, and an integer {@code notAfter}: a protocol integer by its
+     * text, so {@code 1.0} and {@code 1e3} are refused,
      * as is any other member. The refusal names the member, or is a {@link MalformedJsonException} for text that
      * does not read.
      */
@@ -137,7 +146,7 @@ public record ReplyCert(String policy, String svc, String key, long notAfter, St
     static ReplyCert fromTree(JsonValue value) {
         JsonValue.Obj o = JsonFields.object(value);
         JsonFields.exactly(o, MEMBERS, Set.of());
-        return new ReplyCert(JsonFields.string(o, "policy"), JsonFields.string(o, "svc"), JsonFields.string(o, "key"),
+        return new ReplyCert(JsonFields.keyText(o, "policy"), JsonFields.string(o, "svc"), JsonFields.keyText(o, "key"),
                 JsonFields.integer(o, "notAfter"), JsonFields.string(o, "sig"));
     }
 }

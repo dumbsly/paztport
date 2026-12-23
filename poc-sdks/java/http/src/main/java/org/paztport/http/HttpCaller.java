@@ -36,7 +36,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * A service's caller for version 4 over HTTP, with no web framework: it stamps each call this service makes, and checks
+ * A service's caller for version 5 over HTTP, with no web framework: it stamps each call this service makes, and checks
  * each response against the chain it sent. A framework's adapter hands it the call as it will go on the wire, sets
  * the headers {@link #stampFromContext} returns, sends it, reads the response whole, and hands that to
  * {@link #recordToContext} before the application sees it.

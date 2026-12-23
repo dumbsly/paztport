@@ -4,6 +4,7 @@
 package org.paztport.core.offline;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.paztport.core.offline.Handshake.ENTRY;
@@ -15,7 +16,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.policy.Keyring;
+import org.paztport.core.policy.MerkleProof;
 import org.paztport.core.stamp.Bindings;
 import org.paztport.core.stamp.Chains;
 import org.paztport.core.stamp.Stamp;
@@ -41,10 +44,10 @@ class RecordSetTest {
 
     /** A two-stamp call chain in the handshake's session, its last stamp at {@code ts}, signed by its client keys. */
     private static String call(Handshake h, long ts) {
-        Stamp origin = Stamp.sign("session", "pi-1", "rid-1", ts - 1, h.sess(), "pi", Bindings.prompt("p"), "",
-                "", h.session.getPrivate());
-        Stamp hop = Stamp.sign("pi", "pi-1", "rid-1", ts, h.sess(), "orders", "call-bind", "", origin.sig(),
-                h.pi.getPrivate());
+        Stamp origin = Stamp.sign("session", "pi-1", "rid-1", ts - 1, h.sess(), "pi", Bindings.prompt("p"), "", "",
+                "", h.session);
+        Stamp hop = Stamp.sign("pi", "pi-1", "rid-1", ts, h.sess(), "orders", "call-bind", "",
+                MerkleProof.commit(h.clientTree.proofFor("session/pi/orders")), Stamp.prevOf(origin.sig()), h.pi);
         return Chains.toJson(List.of(origin, hop));
     }
 
@@ -72,17 +75,38 @@ class RecordSetTest {
         });
     }
 
-    // The config a session gives its calls holds the client material as the request signed it; a key or a root whose
-    // text does not decode verifies nothing, so a call that relies on it is refused by the check that needs it.
+    // The config a session gives its calls holds the client material as the request signed it. "The client policy
+    // key signed their text, so a key there that cannot be used can stand in a signed request: it is kept and
+    // verifies nothing, so a stamp under it is BAD_SIGNATURE."
     @Test
-    void aRecordedKeyThatDoesNotDecodeSignsNoCall() {
-        Handshake h = Handshake.with(o -> o.piKey = "not-a-key");
-        assertTrue(h.recorded().attested(), "the policy key signed the keyring's text");
-        assertNull(h.recorded().callConfig(Set.of("session"), new HashSet<>(), null, null, ExtensionSettings.NONE)
-                .keyrings().get(0).keys().keyFor("pi"));
-        assertEquals(ReasonCode.BAD_SIGNATURE, checkCall(h, call(h, NOW), NOW, new RecordSet().spent()));
+    void aRecordedKeyTheVerifierCannotUseIsKeptAndSignsNoCall() {
+        Handshake keys = Handshake.attested();
+        // pi's own bytes under a suite this SDK does not implement, and ed25519 over bytes that are not a key
+        for (String unusable : List.of("mldsa44" + Handshake.key(keys.pi).substring(7), "ed25519.AAAA")) {
+            Handshake h = Handshake.with(o -> o.piKey = unusable);
+            assertTrue(h.recorded().attested(), "the policy key signed the keyring's text");
+            VerifyKey kept = h.recorded().callConfig(Set.of("session"), new HashSet<>(), null, null,
+                    ExtensionSettings.NONE).keyrings().get(0).keys().keyFor("pi");
+            assertEquals(unusable, kept.text(), "the key is kept: its service is known");
+            assertFalse(kept.usable());
+            assertEquals(ReasonCode.BAD_SIGNATURE, checkCall(h, call(h, NOW), NOW, new RecordSet().spent()));
+        }
         Handshake good = Handshake.attested();
         assertEquals(ReasonCode.OK, checkCall(good, call(good, NOW), NOW, new RecordSet().spent()));
+    }
+
+    // "A malformed key is another matter: the request that holds one does not read, so the session it opened is not
+    // attested, and a call made in it has no result here, as in any session that is not attested."
+    @Test
+    void aRecordedRequestHoldingAMalformedKeyDoesNotReadSoItsSessionGivesNoConfig() {
+        String bare = Handshake.key(Handshake.attested().pi).substring("ed25519.".length());
+        for (String malformed : List.of("not-a-key", bare, "")) {
+            Handshake h = Handshake.with(o -> o.piKey = malformed);
+            assertFalse(h.recorded().attested(), "the request does not read, though the policy key signed its text");
+            assertFalse(h.recorded().attestedAt(NOW));
+            assertNull(h.recorded().callConfig(Set.of("session"), new HashSet<>(), null, null,
+                    ExtensionSettings.NONE));
+        }
     }
 
     @Test
@@ -162,11 +186,13 @@ class RecordSetTest {
      * reply's keyring and the server's root, the session's response limit, and the record set's response cache.
      */
     private static ReasonCode checkResponse(Handshake h, long policyNotAfter, NonceCache nonces, long at) {
-        Stamp s0 = Stamp.sign(ENTRY, "e-1", "rid-1", NOW, h.sess(), "tools", "b0", "", "",
-                h.entry.getPrivate());
-        Stamp s1 = Stamp.sign("tools", "t-1", "rid-1", NOW, h.sess(), "pi", "response-bind", "", s0.sig(),
-                h.entry.getPrivate());
-        Keyring keyring = Keyring.of(Map.of(ENTRY, h.entry.getPublic(), "tools", h.entry.getPublic()));
+        // The entry's stamp hands to the last signer, so it commits to the proof for the server's route.
+        Stamp s0 = Stamp.sign(ENTRY, "e-1", "rid-1", NOW, h.sess(), "tools", "b0", "",
+                MerkleProof.commit(h.serverTree.proofFor("mcp-entry/tools")), "", h.entry);
+        Stamp s1 = Stamp.sign("tools", "t-1", "rid-1", NOW, h.sess(), "pi", "response-bind", "", "",
+                Stamp.prevOf(s0.sig()),
+                h.entry);
+        Keyring keyring = Keyring.of(Map.of(ENTRY, h.entry.verifyKey(), "tools", h.entry.verifyKey()));
         // The session's one keyring and root, each until the session's response limit.
         VerifierConfig cfg = new VerifierConfig(List.of(new PinnedKeyring(keyring, policyNotAfter)),
                 List.of(new PinnedRoot(h.serverTree.root(), "s1", policyNotAfter)), policyNotAfter, Set.of(ENTRY),

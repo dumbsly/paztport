@@ -19,7 +19,6 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -32,8 +31,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.intent.Intent;
 import org.paztport.core.intent.IntentFacts;
 import org.paztport.core.policy.KeyringFile;
@@ -376,24 +374,24 @@ class IntentCheckTest {
      * that it attests, and gateway's keys and proofs to call it with. Gateway may call payment by its name alone and
      * each of its operations.
      */
-    private record Service(ConfigurableApplicationContext app, KeyPair gateway, PolicyBuilder.Result built, int port)
+    private record Service(ConfigurableApplicationContext app, SigningKey gateway, PolicyBuilder.Result built, int port)
             implements AutoCloseable {
 
         static Service start(Path dir, Class<?> app, String mode, String... more) throws IOException {
             Files.createDirectories(dir);
-            KeyPair policy = Crypto.generateEd25519KeyPair();
-            KeyPair gateway = Crypto.generateEd25519KeyPair();
-            KeyPair payment = Crypto.generateEd25519KeyPair();
+            SigningKey policy = SigningKey.generate();
+            SigningKey gateway = SigningKey.generate();
+            SigningKey payment = SigningKey.generate();
             String pin = pub(policy);
             PolicyBuilder.Result built = PolicyBuilder.build(List.of(List.of("gateway", "payment"),
                     List.of("gateway", "payment#charge"), List.of("gateway", "payment#plain"),
-                    List.of("gateway", "payment#later"), PAYMENT.route()), 4, NOT_AFTER, policy.getPrivate());
+                    List.of("gateway", "payment#later"), PAYMENT.route()), 4, NOT_AFTER, policy);
             Files.writeString(dir.resolve("policy.pub"), pin + "\n");
             Files.writeString(dir.resolve("payment.key"),
-                    Base64Url.encode(Crypto.encodePrivateKey(payment.getPrivate())));
+                    payment.text());
             Files.writeString(dir.resolve("keyring.json"), KeyringFile.sign(
                     Map.of("gateway", pub(gateway), "payment", pub(payment)), pin, NOT_AFTER,
-                    policy.getPrivate()).toFile());
+                    policy).toFile());
             Files.writeString(dir.resolve("root.json"), built.signedRoot().toFile());
             Files.writeString(dir.resolve("proofs-payment.json"), built.bundles().get("payment").toFile());
             Files.writeString(dir.resolve("ops-payment.json"), PAYMENT.toFile());
@@ -424,8 +422,8 @@ class IntentCheckTest {
                     Integer.parseInt(context.getEnvironment().getProperty("local.server.port")));
         }
 
-        private static String pub(KeyPair k) {
-            return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+        private static String pub(SigningKey k) {
+            return k.verifyKey().text();
         }
 
         /** Switches payment's mode, as an operator would at runtime. */
@@ -453,7 +451,7 @@ class IntentCheckTest {
             String rid = UUID.randomUUID().toString();
             Block block = facts == null ? Block.EMPTY : Block.of(Map.of(Intent.NAME, List.of(facts.toItem())),
                     List.of());
-            Stamper.Stamped sent = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> rid,
+            Stamper.Stamped sent = new Stamper("gateway", "gw-1", gateway, true, () -> rid,
                     System::currentTimeMillis).next(null, rcv, RequestBinding.compute("POST", target,
                     "{}".getBytes(StandardCharsets.UTF_8)), block, built.bundles().get("gateway"));
             HttpRequest.Builder request = TestHttp.request(URI.create("http://127.0.0.1:" + port + target))

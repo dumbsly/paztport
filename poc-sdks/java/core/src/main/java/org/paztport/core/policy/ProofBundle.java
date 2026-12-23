@@ -51,18 +51,39 @@ public record ProofBundle(String service, String rootId, Map<String, MerkleProof
     /**
      * Reads {@code proofs-<service>.json} as a file, in any member order and spacing: exactly a string
      * {@code service}, a string {@code rootId} and a {@code proofs} object, each of whose names is a route and each
-     * of whose values a proof object. Anything else throws {@link IllegalArgumentException}, naming the member, and
-     * a file that cannot be read {@link UncheckedIOException}.
+     * of whose values a proof object, held to those of the proof checks that need no root: steps 1 and 3 (spec
+     * wire.md, Proof bundles), so a salt that is not 16 bytes or a sibling that is not 32 refuses the file, where the
+     * same proof received with a request reads and proves nothing. Anything else throws
+     * {@link IllegalArgumentException}, naming the member, and a file that cannot be read
+     * {@link UncheckedIOException}.
      */
     public static ProofBundle load(Path file) {
-        JsonValue.Obj o = JsonFields.object(JsonReader.file(file));
+        return fromTree(JsonReader.file(file));
+    }
+
+    /**
+     * Reads a bundle's text as a file reads, by {@link #load}'s rules; malformed content throws
+     * {@link IllegalArgumentException}, naming the member.
+     */
+    public static ProofBundle parse(String json) {
+        if (json == null) {
+            throw new IllegalArgumentException("a proof bundle must be a JSON object");
+        }
+        return fromTree(JsonReader.fileText(json));
+    }
+
+    /** The bundle's schema, each proof held to the proof checks that need no root. */
+    private static ProofBundle fromTree(JsonValue value) {
+        JsonValue.Obj o = JsonFields.object(value);
         JsonFields.exactly(o, MEMBERS, Set.of());
         Map<String, MerkleProof> proofs = new LinkedHashMap<>();
         JsonFields.object(o, "proofs").members().forEach((route, proof) -> {
             if (!isRoute(route)) {
                 throw new IllegalArgumentException("member proofs holds a name that is not a route");
             }
-            proofs.put(route, MerkleProof.fromTree(proof));
+            MerkleProof read = MerkleProof.fromTree(proof);
+            read.requireSizes();
+            proofs.put(route, read);
         });
         return new ProofBundle(JsonFields.string(o, "service"), JsonFields.string(o, "rootId"), proofs);
     }

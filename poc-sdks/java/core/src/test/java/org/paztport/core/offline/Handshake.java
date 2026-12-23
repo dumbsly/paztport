@@ -3,14 +3,14 @@
 
 package org.paztport.core.offline;
 
-import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
+import org.paztport.core.RawEd25519;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.internal.JsonReader;
 import org.paztport.core.internal.JsonValue;
@@ -52,11 +52,11 @@ final class Handshake {
         String clientRootText;
     }
 
-    final KeyPair clientPolicy = Crypto.generateEd25519KeyPair();
-    final KeyPair serverPolicy = Crypto.generateEd25519KeyPair();
-    final KeyPair entry = Crypto.generateEd25519KeyPair();
-    final KeyPair session = Crypto.generateEd25519KeyPair();
-    final KeyPair pi = Crypto.generateEd25519KeyPair();
+    final SigningKey clientPolicy = SigningKey.generate();
+    final SigningKey serverPolicy = SigningKey.generate();
+    final SigningKey entry = SigningKey.generate();
+    final SigningKey session = SigningKey.generate();
+    final SigningKey pi = SigningKey.generate();
     final MerkleTree clientTree =
             MerkleTree.build(List.of(new MerkleLeaf(Crypto.randomBytes(16), "session/pi/orders")), 4, "c1");
     final MerkleTree serverTree =
@@ -69,26 +69,29 @@ final class Handshake {
     private Handshake(Options o) {
         String clientKey = key(clientPolicy);
         String rootText = o.clientRootText == null ? Base64Url.encode(clientTree.root()) : o.clientRootText;
-        SignedRoot clientRoot = new SignedRoot("c1", rootText, Base64Url.encode(Crypto.sign(clientPolicy.getPrivate(),
-                SignedRoot.signingBytes("c1", rootText, o.clientRoot))), o.clientRoot);
+        SignedRoot clientRoot = new SignedRoot("c1", rootText, Base64Url.encode(RawEd25519.sign(clientPolicy,
+                SignedRoot.signingBytes("ed25519", "c1", rootText, o.clientRoot))), o.clientRoot);
         Map<String, String> clientServices = Map.of("session", key(session), "pi", o.piKey == null ? key(pi) : o.piKey);
-        KeyringFile clientRing = KeyringFile.sign(clientServices, clientKey, o.clientKeyring,
-                clientPolicy.getPrivate());
+        // Signed over the keyring's bytes whatever its values hold, as a policy key could: a signer of this SDK
+        // refuses a value that is not a key text, and a test needs a signed request holding one.
+        KeyringFile clientRing = new KeyringFile(clientServices, clientKey, Base64Url.encode(RawEd25519.sign(
+                clientPolicy, KeyringFile.signingBytes(clientKey, clientServices, o.clientKeyring))),
+                o.clientKeyring);
         SessionRequest req = SessionRequest.of(clientRoot, clientKey, clientRing, Sessions.newNonce());
         request = tree(req.toJson());
 
-        SignedRoot serverRoot = SignedRoot.sign(serverTree.root(), "s1", o.serverRoot, serverPolicy.getPrivate());
+        SignedRoot serverRoot = SignedRoot.sign(serverTree.root(), "s1", o.serverRoot, serverPolicy);
         Map<String, String> serverServices = Map.of(ENTRY, key(entry), "tools", key(entry));
-        KeyringFile serverRing = KeyringFile.sign(serverServices, pin, o.serverKeyring, serverPolicy.getPrivate());
+        KeyringFile serverRing = KeyringFile.sign(serverServices, pin, o.serverKeyring, serverPolicy);
         String nonce = Sessions.newNonce();
         String sess = Sessions.deriveSessionId(clientRoot.sig(), serverRoot.sig(), req.nonce(), nonce, clientKey,
                 clientServices);
         boolean entryKey = !o.policyKeyForm;
         SessionReply unsigned = new SessionReply(serverRoot, pin, serverServices,
                 entryKey ? serverRing.sig() : null, entryKey ? serverRing.notAfter() : null,
-                entryKey ? ReplyCert.issue(pin, ENTRY, key(entry), o.cert, serverPolicy.getPrivate()) : null,
+                entryKey ? ReplyCert.issue(pin, ENTRY, key(entry), o.cert, serverPolicy) : null,
                 nonce, sess, o.status, List.of(), List.of(), null);
-        reply = tree(Sessions.signReply(unsigned, entryKey ? entry.getPrivate() : serverPolicy.getPrivate())
+        reply = tree(Sessions.signReply(unsigned, entryKey ? entry : serverPolicy)
                 .toJson());
     }
 
@@ -104,8 +107,8 @@ final class Handshake {
         return new Handshake(o);
     }
 
-    static String key(KeyPair pair) {
-        return Base64Url.encode(Crypto.encodePublicKey(pair.getPublic()));
+    static String key(SigningKey pair) {
+        return pair.verifyKey().text();
     }
 
     static JsonValue.Obj tree(String json) {
@@ -155,12 +158,8 @@ final class Handshake {
      */
     JsonValue.Obj resigned(UnaryOperator<JsonValue.Obj> edit) {
         JsonValue.Obj body = edit.apply(without(reply, "sig"));
-        byte[] prefix = "paztport-session-reply\n".getBytes(StandardCharsets.UTF_8);
-        byte[] json = JsonWriter.wire(body);
-        byte[] signed = new byte[prefix.length + json.length];
-        System.arraycopy(prefix, 0, signed, 0, prefix.length);
-        System.arraycopy(json, 0, signed, prefix.length, json.length);
-        KeyPair signer = reply.get("serverKeyringSig") != null ? entry : serverPolicy;
-        return with(body, "sig", new JsonValue.Str(Base64Url.encode(Crypto.sign(signer.getPrivate(), signed))));
+        SigningKey signer = reply.get("serverKeyringSig") != null ? entry : serverPolicy;
+        return with(body, "sig", new JsonValue.Str(Base64Url.encode(
+                signer.sign("paztport-session-reply\n", JsonWriter.wire(body)))));
     }
 }

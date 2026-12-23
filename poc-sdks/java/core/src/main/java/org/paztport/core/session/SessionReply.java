@@ -110,10 +110,10 @@ public record SessionReply(SignedRoot serverRoot, String serverPolicyKey, Map<St
                 throw new IllegalArgumentException("no member serverKeyringNotAfter");
             }
         }
-        Map<String, String> keyring = JsonFields.stringMap(o, "serverKeyring");
+        Map<String, String> keyring = JsonFields.keyTextMap(o, "serverKeyring");
         KeyringNames.requireRouteNodes(keyring, "serverKeyring");
         return new SessionReply(root instanceof JsonValue.Null ? null : RootJson.read(root),
-                JsonFields.string(o, "serverPolicyKey"), keyring, ringSig,
+                JsonFields.keyText(o, "serverPolicyKey"), keyring, ringSig,
                 o.get("serverKeyringNotAfter") == null ? null : JsonFields.integer(o, "serverKeyringNotAfter"),
                 o.get("serverReplyCert") == null ? null : ReplyCert.fromTree(o.get("serverReplyCert")),
                 JsonFields.string(o, "nonce"), JsonFields.string(o, "sess"), status, disabled, extensions,

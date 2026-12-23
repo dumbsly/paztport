@@ -16,7 +16,6 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
-import java.security.KeyPair;
 import java.security.KeyStore;
 import java.security.PrivateKey;
 import java.security.cert.Certificate;
@@ -35,8 +34,7 @@ import java.util.concurrent.Executors;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.PolicyBuilder;
 import org.paztport.core.policy.SignedRoot;
@@ -80,17 +78,17 @@ public final class StubPartner implements AutoCloseable {
     private record Answer(int status, String body) {
     }
 
-    final KeyPair policy = Crypto.generateEd25519KeyPair();
+    final SigningKey policy = SigningKey.generate();
     /** The entry service {@code psp}'s key, which signs entry-key replies. */
-    final KeyPair entry = Crypto.generateEd25519KeyPair();
+    final SigningKey entry = SigningKey.generate();
     private final KeyringFile keyring = KeyringFile.sign(Map.of("psp", pub(entry)), pub(policy),
-            NOT_AFTER, policy.getPrivate());
+            NOT_AFTER, policy);
     private final SignedRoot root;
     private final HttpsServer server;
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final List<Received> received = new CopyOnWriteArrayList<>();
     private final List<String> issued = new CopyOnWriteArrayList<>();
-    private final Deque<KeyPair> nextSigners = new ArrayDeque<>();
+    private final Deque<SigningKey> nextSigners = new ArrayDeque<>();
     private final Deque<Answer> nextAnswers = new ArrayDeque<>();
     private final Deque<Integer> handshakeFailures = new ArrayDeque<>();
     private final Deque<SilentPeer.Stall> nextStalls = new ArrayDeque<>();
@@ -109,7 +107,7 @@ public final class StubPartner implements AutoCloseable {
      * client trusts ({@link #fixtureContext}); it asks for no client certificate.
      */
     public StubPartner() throws IOException {
-        root = PolicyBuilder.build(List.of(List.of("psp", "ledger")), 4, NOT_AFTER, policy.getPrivate()).signedRoot();
+        root = PolicyBuilder.build(List.of(List.of("psp", "ledger")), 4, NOT_AFTER, policy).signedRoot();
         server = HttpsServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.setHttpsConfigurator(new HttpsConfigurator(fixtureContext("payment")));
         server.setExecutor(executor);
@@ -202,7 +200,7 @@ public final class StubPartner implements AutoCloseable {
     }
 
     /** The next handshake is signed, and names its policy key, as {@code key}. */
-    synchronized void signNextHandshakeWith(KeyPair key) {
+    synchronized void signNextHandshakeWith(SigningKey key) {
         nextSigners.add(key);
     }
 
@@ -311,13 +309,13 @@ public final class StubPartner implements AutoCloseable {
     }
 
     private SessionReply reply(SessionRequest req) {
-        KeyPair signer;
+        SigningKey signer;
         synchronized (this) {
             signer = nextSigners.isEmpty() ? policy : nextSigners.poll();
         }
         SignedRoot serverRoot = signer == policy ? root
                 : PolicyBuilder.build(List.of(List.of("psp", "ledger")), 4,
-                        NOT_AFTER, signer.getPrivate()).signedRoot();
+                        NOT_AFTER, signer).signedRoot();
         String nonce = Sessions.newNonce();
         String sess = Sessions.deriveSessionId(req.clientRoot() == null ? null : req.clientRoot().sig(),
                 serverRoot.sig(), req.nonce(), nonce, req.clientPolicyKey(), req.clientKeyring());
@@ -327,19 +325,19 @@ public final class StubPartner implements AutoCloseable {
         SessionReply reply;
         if (signer != policy || policyKeyForm) {
             reply = Sessions.signReply(new SessionReply(serverRoot, pub(signer), keyring.services(), null, null, null,
-                    nonce, sess, replyStatus, disabled, extensions, null), signer.getPrivate());
+                    nonce, sess, replyStatus, disabled, extensions, null), signer);
         } else {
-            ReplyCert cert = ReplyCert.issue(pub(policy), "psp", pub(entry), replyCertNotAfter, policy.getPrivate());
+            ReplyCert cert = ReplyCert.issue(pub(policy), "psp", pub(entry), replyCertNotAfter, policy);
             reply = Sessions.signReply(new SessionReply(serverRoot, pub(policy), keyring.services(), keyring.sig(),
                     keyring.notAfter(), cert, nonce, sess, replyStatus, disabled, extensions, null),
-                    entry.getPrivate());
+                    entry);
         }
         replies.add(reply);
         return reply;
     }
 
-    private static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    private static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 
     private static void send(HttpExchange exchange, int status, String body) throws IOException {

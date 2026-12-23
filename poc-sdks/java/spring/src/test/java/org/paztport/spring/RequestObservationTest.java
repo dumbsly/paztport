@@ -24,7 +24,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
@@ -36,8 +35,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.influence.InfluenceClass;
 import org.paztport.core.influence.InfluenceEntry;
@@ -94,12 +92,12 @@ class RequestObservationTest {
             "attested", "unsafe", "unknown");
 
     private final TestObservationRegistry registry = TestObservationRegistry.create();
-    private final KeyPair gateway = Crypto.generateEd25519KeyPair();
-    private final KeyPair orders = Crypto.generateEd25519KeyPair();
-    private final KeyPair payment = Crypto.generateEd25519KeyPair();
+    private final SigningKey gateway = SigningKey.generate();
+    private final SigningKey orders = SigningKey.generate();
+    private final SigningKey payment = SigningKey.generate();
     private final PolicyBuilder.Result policy = PolicyBuilder.build(
             List.of(List.of("gateway", "orders", "payment"), List.of("gateway", "orders")), 4, NOT_AFTER,
-            Crypto.generateEd25519KeyPair().getPrivate());
+            SigningKey.generate());
 
     @AfterEach
     void cleanup() {
@@ -171,8 +169,8 @@ class RequestObservationTest {
     private Verifier paymentVerifier(NonceCache nonces) {
         long notAfter = policy.signedRoot().notAfter();
         return new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.getPublic(), "orders",
-                        orders.getPublic())), notAfter)),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gateway.verifyKey(), "orders",
+                        orders.verifyKey())), notAfter)),
                 List.of(new PinnedRoot(policy.signedRoot().rootBytes(), policy.signedRoot().rootId(), notAfter)),
                 notAfter, Set.of("gateway"), "",
                 nonces, () -> NOW, 5000, 5000, PAYMENT_SETTINGS));
@@ -201,7 +199,7 @@ class RequestObservationTest {
     private InboundFilter attestingFilter(boolean verifyRequests) {
         return new InboundFilter(paymentVerifier(), verifyRequests, false, "payment",
                 verifyRequests ? new ModeHolder(VerificationMode.ENFORCE) : null, verifyRequests ? event -> { } : null,
-                null, new Stamper("payment", "pay-1", payment.getPrivate(), false, () -> "x", () -> NOW), null,
+                null, new Stamper("payment", "pay-1", payment, false, () -> "x", () -> NOW), null,
                 registry, List.of(), PAYMENT_SETTINGS);
     }
 
@@ -211,10 +209,10 @@ class RequestObservationTest {
     /** A chain gateway to orders to payment; gateway signs the empty block, orders one naming {@code influence}. */
     private Headers headers(String rid, List<InfluenceEntry> influence) {
         Block own = Influence.block(influence, List.of());
-        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> rid, () -> NOW)
+        Stamper.Stamped gw = new Stamper("gateway", "gw-1", gateway, true, () -> rid, () -> NOW)
                 .next(null, "orders", RequestBinding.compute("POST", "/orders", "{}".getBytes()), Block.EMPTY,
                         policy.bundles().get("gateway"));
-        Stamper.Stamped ord = new Stamper("orders", "ord-1", orders.getPrivate(), false, () -> "x", () -> NOW)
+        Stamper.Stamped ord = new Stamper("orders", "ord-1", orders, false, () -> "x", () -> NOW)
                 .next(gw.chain(), "payment", RequestBinding.compute("POST", "/pay", TO_PAYMENT), own,
                         policy.bundles().get("orders"));
         return new Headers(HttpWire.encodeChain(ord.chain()), HttpWire.encodeProof(ord.proof()),
@@ -248,14 +246,14 @@ class RequestObservationTest {
 
     // The partner's side --------------------------------------------------------------------------------------
 
-    private final KeyPair shopPolicy = Crypto.generateEd25519KeyPair();
-    private final KeyPair shopKey = Crypto.generateEd25519KeyPair();
+    private final SigningKey shopPolicy = SigningKey.generate();
+    private final SigningKey shopKey = SigningKey.generate();
     private final KeyringFile shopKeyring = KeyringFile.sign(Map.of("orders", pub(shopKey)), pub(shopPolicy),
-            NOT_AFTER, shopPolicy.getPrivate());
+            NOT_AFTER, shopPolicy);
     private final PolicyBuilder.Result shopBuilt = PolicyBuilder.build(List.of(List.of("orders", "psp")), 4,
-            NOT_AFTER, shopPolicy.getPrivate());
-    private final KeyPair pspPolicy = Crypto.generateEd25519KeyPair();
-    private final KeyPair pspKey = Crypto.generateEd25519KeyPair();
+            NOT_AFTER, shopPolicy);
+    private final SigningKey pspPolicy = SigningKey.generate();
+    private final SigningKey pspKey = SigningKey.generate();
     /** Set once a session is open, to make the next call's verification throw from the replay cache. */
     private final AtomicReference<RuntimeException> nonceFailure = new AtomicReference<>();
     private final PartnerSessions sessions = PartnerSessions.builder()
@@ -276,15 +274,15 @@ class RequestObservationTest {
                     return delegate.ttlMs();
                 }
             })
-            .ownRoot(PolicyBuilder.build(List.of(List.of("psp", "ledger")), 4, NOT_AFTER, pspPolicy.getPrivate())
+            .ownRoot(PolicyBuilder.build(List.of(List.of("psp", "ledger")), 4, NOT_AFTER, pspPolicy)
                     .signedRoot())
             .ownKeyring(KeyringFile.sign(Map.of("psp", pub(pspKey)), pub(pspPolicy), NOT_AFTER,
-                    pspPolicy.getPrivate()))
+                    pspPolicy))
             .ownPolicyKey(pub(pspPolicy))
             .ownService("psp")
-            .ownServiceKey(pspKey.getPrivate())
+            .ownServiceKey(pspKey)
             .ownReplyCert(ReplyCert.issue(pub(pspPolicy), "psp", pub(pspKey),
-                    System.currentTimeMillis() + 7 * 86_400_000L, pspPolicy.getPrivate()))
+                    System.currentTimeMillis() + 7 * 86_400_000L, pspPolicy))
             .pinnedClientKeys(Set.of(pub(shopPolicy)))
             .clientOrigins(Set.of("orders"))
             .callMaxAgeMs(5000)
@@ -302,8 +300,8 @@ class RequestObservationTest {
         }
     }
 
-    private static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    private static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 
     /** The fixture certificate of the shop's egress, which the partner's mutual TLS would have authenticated. */
@@ -324,9 +322,9 @@ class RequestObservationTest {
 
     /** A boundary call to {@code /charge} in {@code sess}; {@code sent} is the body it carries, bound or not. */
     private MockHttpServletRequest charge(String sess, byte[] sent) throws Exception {
-        List<Stamp> internal = new Stamper("gateway", "gw-1", Crypto.generateEd25519KeyPair().getPrivate(), true,
+        List<Stamp> internal = new Stamper("gateway", "gw-1", SigningKey.generate(), true,
                 () -> "rid-1", System::currentTimeMillis).next(null, "orders", "unused", Block.EMPTY, null).chain();
-        Stamper.Stamped stamped = new Stamper("orders", "orders-1", shopKey.getPrivate(), false, () -> "unused",
+        Stamper.Stamped stamped = new Stamper("orders", "orders-1", shopKey, false, () -> "unused",
                 System::currentTimeMillis).boundary(internal, sess, "psp",
                         RequestBinding.compute("POST", "/charge", CHARGE), Block.EMPTY,
                         shopBuilt.bundles().get("orders"));

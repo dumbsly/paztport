@@ -10,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.internal.JsonValue;
 import org.paztport.core.internal.JsonWriter;
@@ -196,9 +196,9 @@ class OperationTableTest {
     @Test
     void coveredByTheRootThatHoldsItsRoute() {
         OperationTable t = orders();
-        KeyPair key = Crypto.generateEd25519KeyPair();
+        SigningKey key = SigningKey.generate();
         PolicyBuilder.Result r = PolicyBuilder.build(
-                List.of(t.route(), List.of("gateway", "orders#getOrder")), 8, NOT_AFTER, key.getPrivate());
+                List.of(t.route(), List.of("gateway", "orders#getOrder")), 8, NOT_AFTER, key);
         List<SignedRoot> roots = List.of(r.signedRoot());
 
         assertTrue(t.coveredBy(r.bundles().get("orders"), roots));
@@ -211,7 +211,7 @@ class OperationTableTest {
         assertFalse(more.coveredBy(r.bundles().get("gateway"), roots));
 
         PolicyBuilder.Result other = PolicyBuilder.build(
-                List.of(t.route(), List.of("gateway", "orders#getOrder")), 8, NOT_AFTER, key.getPrivate());
+                List.of(t.route(), List.of("gateway", "orders#getOrder")), 8, NOT_AFTER, key);
         assertFalse(t.coveredBy(r.bundles().get("orders"), List.of(other.signedRoot())));
     }
 

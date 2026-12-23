@@ -11,7 +11,6 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import java.security.PrivateKey;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -19,7 +18,7 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.intent.Intent;
 import org.paztport.core.intent.IntentFacts;
@@ -42,11 +41,11 @@ class OriginIntentTest {
     private static final Block ORIGIN = Block.of(Map.of(Intent.NAME, List.of(FACTS.toItem())), List.of());
     private static final Block UNREAD = Block.of(Map.of(Intent.NAME, List.of("{\"facts\":{}}")), List.of());
 
-    private final PrivateKey key = Crypto.generateEd25519KeyPair().getPrivate();
+    private final SigningKey key = SigningKey.generate();
     /** gateway, the origin, to orders, then orders to payment. */
     private final List<Stamp> chain = List.of(
-            Stamp.sign("gateway", "gw-1", "rid-1", 1L, "", "orders", "b", "", "", key),
-            Stamp.sign("orders", "ord-1", "rid-1", 2L, "", "payment", "b", "", "", key));
+            Stamp.sign("gateway", "gw-1", "rid-1", 1L, "", "orders", "b", "", "", "", key),
+            Stamp.sign("orders", "ord-1", "rid-1", 2L, "", "payment", "b", "", "", "", key));
 
     private final OriginIntent intent = new OriginIntent("payment");
     private final ListAppender<ILoggingEvent> traces = new ListAppender<>();

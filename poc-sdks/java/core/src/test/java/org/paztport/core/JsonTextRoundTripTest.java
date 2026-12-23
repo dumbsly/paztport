@@ -26,9 +26,10 @@ import org.paztport.core.session.SessionRequest;
 import org.paztport.core.stamp.Block;
 import org.paztport.core.stamp.Chains;
 import org.paztport.core.stamp.ParsedChain;
+import org.paztport.core.stamp.Stamp;
 
 /**
- * Every wire object in {@code v4.json} that has an SDK value type is read by that type and
+ * Every wire object in {@code v5.json} that has an SDK value type is read by that type and
  * written back; what comes back is canonical text, and the value read from it is the value that went in, or the one
  * the type normalises it to. This pins the JSON forms while the public API changes from Jackson trees to JSON
  * text: the cases and their outcomes stay fixed, and only the adapters at the bottom follow the API.
@@ -46,6 +47,15 @@ class JsonTextRoundTripTest {
     /** The objects the readers refuse, by case. */
     private static final Set<String> REFUSED = Set.of(
             "keyring/a keyring name that is not a route node",
+            // A key text that is malformed refuses the object that holds it.
+            "keyring/a malformed policy key",
+            "keyring/a malformed service key",
+            "replyCert/a malformed certified key",
+            "replyCert/a malformed policy key",
+            "sessionReply/a certificate whose key is malformed/reply",
+            "sessionReply/a certificate whose policy is malformed/reply",
+            "sessionReply/a malformed serverKeyring value/reply",
+            "sessionReply/a malformed serverPolicyKey/reply",
             "keyring/no notAfter",
             "keyring/notAfter 2^53",
             "keyring/notAfter not an integer",
@@ -78,7 +88,9 @@ class JsonTextRoundTripTest {
             // A block with a member blocks do not have: the verify case's expected is EXTENSION_MISMATCH.
             "verify/a block with a member blocks do not have/blocks",
             // Stamps that do not read: each verify case's expected is CHAIN_MISSING.
+            "verify/a non-string proof/1",
             "verify/a stamp with infl in place of ext/1",
+            "verify/a stamp with no proof, as version 4 had/1",
             "verify/non-string rcv/1",
             "verify/stamp ts of -2^63/1",
             "verify/stamp with no rcv/1");
@@ -87,14 +99,14 @@ class JsonTextRoundTripTest {
     private static final Set<String> NORMALISED = Set.of();
 
     /** How many distinct objects of each kind are checked, so a case can't silently fall out of the walk. */
-    private static final Map<Kind, Integer> CASES = Map.of(Kind.KEYRING, 13, Kind.ROOT, 22, Kind.PROOF, 9,
-            Kind.STAMP, 68, Kind.BLOCKS, 24, Kind.REQUEST, 7, Kind.CERT, 10, Kind.REPLY, 47);
+    private static final Map<Kind, Integer> CASES = Map.of(Kind.KEYRING, 20, Kind.ROOT, 29, Kind.PROOF, 9,
+            Kind.STAMP, 100, Kind.BLOCKS, 24, Kind.REQUEST, 11, Kind.CERT, 16, Kind.REPLY, 58);
 
     private enum Outcome { SAME, NORMALISED, REFUSED }
 
     @Test
     void everyWireObjectRoundTrips() throws IOException {
-        Map<String, Case> cases = cases(Vectors.load("v4.json"));
+        Map<String, Case> cases = cases(Vectors.load("v5.json"));
         Set<String> refused = new TreeSet<>();
         Set<String> normalised = new TreeSet<>();
         for (Case c : cases.values()) {
@@ -133,7 +145,7 @@ class JsonTextRoundTripTest {
     /**
      * Each object once, named by where it first appears; the same object reached from another case is the same
      * check. A case's blocks are their readable value, which is null where no token was received and where the token
-     * does not read as an array (v4.json's {@code about}); a null value is no object, and is skipped.
+     * does not read as an array (v5.json's {@code about}); a null value is no object, and is skipped.
      */
     private static Map<String, Case> cases(JsonNode v) {
         Map<String, Case> out = new LinkedHashMap<>();
@@ -150,8 +162,8 @@ class JsonTextRoundTripTest {
             for (JsonNode c : v.get(section)) {
                 JsonNode chain = c.get("chain");
                 for (int i = 0; chain.isArray() && i < chain.size(); i++) {
-                    // A stamp whose v is not 4 is only ever read; nothing writes one.
-                    if (chain.get(i).path("v").asInt() == 4) {
+                    // A stamp of another version is only ever read; nothing writes one.
+                    if (chain.get(i).path("v").asInt() == Stamp.VERSION) {
                         add(out, seen, Kind.STAMP, section + "/" + c.get("name").textValue() + "/" + i,
                                 chain.get(i));
                     }

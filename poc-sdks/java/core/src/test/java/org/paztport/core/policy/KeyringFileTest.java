@@ -14,40 +14,40 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.RawEd25519;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.encoding.MalformedJsonException;
 import org.paztport.core.encoding.MalformedJsonException.Step;
 
 class KeyringFileTest {
 
-    private static final KeyPair POLICY = Crypto.generateEd25519KeyPair();
-    private static final KeyPair OTHER = Crypto.generateEd25519KeyPair();
+    private static final SigningKey POLICY = SigningKey.generate();
+    private static final SigningKey OTHER = SigningKey.generate();
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final long NOT_AFTER = 1_798_761_600_000L;
     private static final long MAX_SAFE = (1L << 53) - 1;
-    private static final Map<String, String> SERVICES = Map.of("pi", pub(Crypto.generateEd25519KeyPair()));
+    private static final Map<String, String> SERVICES = Map.of("pi", pub(SigningKey.generate()));
 
     private static KeyringFile signedRing() {
-        return KeyringFile.sign(SERVICES, pub(POLICY), NOT_AFTER, POLICY.getPrivate());
+        return KeyringFile.sign(SERVICES, pub(POLICY), NOT_AFTER, POLICY);
     }
 
     private static JsonNode json(String text) throws Exception {
         return JSON.readTree(text);
     }
 
-    private static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    private static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 
     private static KeyringFile signed() {
-        return KeyringFile.sign(Map.of("pi", pub(Crypto.generateEd25519KeyPair())), pub(POLICY), NOT_AFTER,
-                POLICY.getPrivate());
+        return KeyringFile.sign(Map.of("pi", pub(SigningKey.generate())), pub(POLICY), NOT_AFTER,
+                POLICY);
     }
 
     @Test
@@ -96,12 +96,84 @@ class KeyringFileTest {
 
     @Test
     void signsTheWindowUnderTheDomainPrefix() {
-        assertEquals("paztport-keyring\n{\"notAfter\":1798761600000,\"policy\":\"P\",\"services\":{\"a\":\"K\"}}",
-                new String(KeyringFile.signingBytes("P", Map.of("a", "K"), NOT_AFTER), StandardCharsets.UTF_8));
-        assertEquals("paztport-keyring\n{\"notAfter\":9007199254740991,\"policy\":\"P\",\"services\":{}}",
-                new String(KeyringFile.signingBytes("P", Map.of(), MAX_SAFE), StandardCharsets.UTF_8));
-        assertThrows(IllegalArgumentException.class, () -> KeyringFile.signingBytes("P", Map.of(), -1));
-        assertThrows(IllegalArgumentException.class, () -> KeyringFile.signingBytes("P", Map.of(), MAX_SAFE + 1));
+        // the suite line is the suite the policy key names, whatever it is
+        assertEquals("paztport-keyring\ned25519\n{\"notAfter\":1798761600000,\"policy\":\"ed25519.AAAA\","
+                + "\"services\":{\"a\":\"K\"}}",
+                new String(KeyringFile.signingBytes("ed25519.AAAA", Map.of("a", "K"), NOT_AFTER),
+                        StandardCharsets.UTF_8));
+        assertEquals("paztport-keyring\nmldsa44\n{\"notAfter\":9007199254740991,\"policy\":\"mldsa44.AAAA\","
+                + "\"services\":{}}",
+                new String(KeyringFile.signingBytes("mldsa44.AAAA", Map.of(), MAX_SAFE), StandardCharsets.UTF_8));
+        assertThrows(IllegalArgumentException.class, () -> KeyringFile.signingBytes("ed25519.AAAA", Map.of(), -1));
+        assertThrows(IllegalArgumentException.class,
+                () -> KeyringFile.signingBytes("ed25519.AAAA", Map.of(), MAX_SAFE + 1));
+        // a policy key that names no suite gives no signed bytes
+        assertThrows(IllegalArgumentException.class, () -> KeyringFile.signingBytes("P", Map.of(), NOT_AFTER));
+    }
+
+    /**
+     * wire.md, The signed keyring: each key is a key text, wherever a keyring is read, and a signer refuses to sign
+     * one that is not. A key in a suite this SDK does not implement, or whose bytes are not a key of its suite, is
+     * kept; a malformed one, a key of an earlier wire version among them, refuses the keyring, though the policy key
+     * signed it. No refusal quotes a key.
+     */
+    @Test
+    void aKeyringHoldsKeyTextsAndKeepsThoseItCannotUse() {
+        String good = SERVICES.get("pi");
+        String bare = good.substring("ed25519.".length());
+        assertTrue(bare.startsWith("MCow"));
+        for (String kept : new String[] {"mldsa44.AAAA", "mldsa44." + bare, "ed25519.AAAA", "ed25519-mldsa44.AA"}) {
+            KeyringFile signed = KeyringFile.sign(Map.of("pi", good, "next", kept), pub(POLICY), NOT_AFTER, POLICY);
+            KeyringFile read = KeyringFile.parse(signed.toFile());
+            assertEquals(kept, read.services().get("next"), kept);
+            assertTrue(read.verifies(pub(POLICY)), kept);
+            assertTrue(Keyring.fromFile(read).keyFor("pi").usable());
+            assertFalse(Keyring.fromFile(read).keyFor("next").usable(), kept);
+        }
+        for (String malformed : new String[] {bare, "", "k", "ed25519.", "Ed25519.AAAA", "ed25519.AB"}) {
+            Map<String, String> services = Map.of("pi", good, "next", malformed);
+            IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+                    () -> KeyringFile.sign(services, pub(POLICY), NOT_AFTER, POLICY), malformed);
+            assertFalse(refused.getMessage().contains("MCow"));
+            // signed by the policy key all the same, as another signer could: the reader refuses it
+            String sig = Base64Url.encode(RawEd25519.sign(POLICY,
+                    KeyringFile.signingBytes(pub(POLICY), services, NOT_AFTER)));
+            KeyringFile built = new KeyringFile(services, pub(POLICY), sig, NOT_AFTER);
+            assertTrue(built.verifies(pub(POLICY)), "the control: the policy key signed it");
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                    () -> KeyringFile.parse(built.toFile()), malformed);
+            assertEquals("member services holds a value that is not a key text", e.getMessage());
+        }
+        // a malformed policy key
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> KeyringFile.parse(
+                new KeyringFile(SERVICES, bare, "AAAA", NOT_AFTER).toFile()));
+        assertEquals("member policy is not a key text", e.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> KeyringFile.sign(SERVICES, bare, NOT_AFTER, POLICY));
+    }
+
+    /** Nothing verifies under a pin this SDK cannot use, whichever suite line the signature was made over. */
+    @Test
+    void nothingVerifiesUnderAPinInAnotherSuite() {
+        String pin = "mldsa44" + pub(POLICY).substring(7);
+        String overItsOwn = Base64Url.encode(RawEd25519.sign(POLICY,
+                KeyringFile.signingBytes(pin, SERVICES, NOT_AFTER)));
+        assertFalse(new KeyringFile(SERVICES, pin, overItsOwn, NOT_AFTER).verifies(pin));
+        String asEd25519 = Base64Url.encode(POLICY.sign("paztport-keyring\n", new String(
+                KeyringFile.signingBytes(pin, SERVICES, NOT_AFTER), StandardCharsets.UTF_8)
+                .substring("paztport-keyring\nmldsa44\n".length()).getBytes(StandardCharsets.UTF_8)));
+        assertFalse(new KeyringFile(SERVICES, pin, asEd25519, NOT_AFTER).verifies(pin));
+        // the control: the same services under the genuine key, signed as ed25519, verify
+        assertTrue(KeyringFile.sign(SERVICES, pub(POLICY), NOT_AFTER, POLICY).verifies(pub(POLICY)));
+    }
+
+    /** A keyring signed over an earlier wire version's bytes, the same but for the suite line, does not verify. */
+    @Test
+    void aKeyringSignedWithoutTheSuiteLineDoesNotVerify() {
+        String v5 = new String(KeyringFile.signingBytes(pub(POLICY), SERVICES, NOT_AFTER), StandardCharsets.UTF_8);
+        assertTrue(v5.startsWith("paztport-keyring\ned25519\n{"));
+        String v4 = "paztport-keyring\n" + v5.substring("paztport-keyring\ned25519\n".length());
+        String sig = Base64Url.encode(RawEd25519.sign(POLICY, v4.getBytes(StandardCharsets.UTF_8)));
+        assertFalse(new KeyringFile(SERVICES, pub(POLICY), sig, NOT_AFTER).verifies(pub(POLICY)));
     }
 
     @Test
@@ -132,8 +204,8 @@ class KeyringFileTest {
     @Test
     void aSignatureOverTheServicesAndPolicyKeyAloneFails() {
         String body = "{\"policy\":\"" + pub(POLICY) + "\",\"services\":{\"pi\":\"" + SERVICES.get("pi") + "\"}}";
-        String sig = Base64Url.encode(Crypto.sign(POLICY.getPrivate(),
-                ("paztport-keyring\n" + body).getBytes(StandardCharsets.UTF_8)));
+        // version 5's bytes of the keyring without its window, so a verifier that left notAfter out would accept
+        String sig = Base64Url.encode(POLICY.sign("paztport-keyring\n", body.getBytes(StandardCharsets.UTF_8)));
         assertFalse(new KeyringFile(SERVICES, pub(POLICY), sig, NOT_AFTER).verifies(pub(POLICY)),
                 "a window must not be lent to a signature that never covered one");
     }
@@ -147,8 +219,8 @@ class KeyringFileTest {
 
     @Test
     void renewedKeepsServicesAndPolicy() {
-        KeyringFile old = KeyringFile.sign(SERVICES, pub(POLICY), 1000, POLICY.getPrivate());
-        KeyringFile renewed = old.renewed(NOT_AFTER + 5, POLICY.getPrivate());
+        KeyringFile old = KeyringFile.sign(SERVICES, pub(POLICY), 1000, POLICY);
+        KeyringFile renewed = old.renewed(NOT_AFTER + 5, POLICY);
         assertEquals(old.services(), renewed.services());
         assertEquals(old.policy(), renewed.policy());
         assertEquals(NOT_AFTER + 5, renewed.notAfter());
@@ -198,7 +270,7 @@ class KeyringFileTest {
     void aServiceNameThatIsNotARouteNodeIsMalformed() {
         for (String name : new String[] {"", ".", "..", "a/b", "a\\b", "a|b"}) {
             Map<String, String> services = Map.of(name, SERVICES.get("pi"));
-            String sig = Base64Url.encode(Crypto.sign(POLICY.getPrivate(),
+            String sig = Base64Url.encode(RawEd25519.sign(POLICY,
                     KeyringFile.signingBytes(pub(POLICY), services, NOT_AFTER)));
             String text = new KeyringFile(services, pub(POLICY), sig, NOT_AFTER).toFile();
             assertEquals("member services holds a name that is not a route node",
@@ -211,7 +283,7 @@ class KeyringFileTest {
     void signRefusesAServiceNameThatIsNotARouteNode() {
         for (String name : new String[] {"", ".", "..", "a/b", "a\\b", "a|b"}) {
             String message = assertThrows(IllegalArgumentException.class, () -> KeyringFile.sign(
-                    Map.of(name, SERVICES.get("pi")), pub(POLICY), NOT_AFTER, POLICY.getPrivate()), name).getMessage();
+                    Map.of(name, SERVICES.get("pi")), pub(POLICY), NOT_AFTER, POLICY), name).getMessage();
             assertTrue(message.contains("route node"), message);
         }
     }
@@ -236,8 +308,7 @@ class KeyringFileTest {
     @Test
     void aKeyringWithoutNotAfterIsRefused(@TempDir Path dir) throws Exception {
         String body = "{\"policy\":\"" + pub(POLICY) + "\",\"services\":{\"pi\":\"" + SERVICES.get("pi") + "\"}}";
-        String sig = Base64Url.encode(Crypto.sign(POLICY.getPrivate(),
-                ("paztport-keyring\n" + body).getBytes(StandardCharsets.UTF_8)));
+        String sig = Base64Url.encode(POLICY.sign("paztport-keyring\n", body.getBytes(StandardCharsets.UTF_8)));
         String text = body.substring(0, body.length() - 1) + ",\"sig\":\"" + sig + "\"}";
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> KeyringFile.parse(text));
         assertEquals("no member notAfter", e.getMessage());
@@ -293,8 +364,8 @@ class KeyringFileTest {
 
     @Test
     void signRefusesAServiceNameWithHash() {
-        KeyPair key = Crypto.generateEd25519KeyPair();
+        SigningKey key = SigningKey.generate();
         assertThrows(IllegalArgumentException.class,
-                () -> KeyringFile.sign(Map.of("a#b", pub(key)), pub(POLICY), NOT_AFTER, POLICY.getPrivate()));
+                () -> KeyringFile.sign(Map.of("a#b", pub(key)), pub(POLICY), NOT_AFTER, POLICY));
     }
 }

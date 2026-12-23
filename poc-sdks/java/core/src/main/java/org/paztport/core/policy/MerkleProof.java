@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import org.paztport.core.crypto.Crypto;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.encoding.Text;
 import org.paztport.core.internal.JsonFields;
@@ -102,17 +103,28 @@ public record MerkleProof(String leafSalt, List<String> siblings, String dirs, S
         return new JsonValue.Obj(o);
     }
 
+    /**
+     * The commitment a stamp's {@code proof} holds to the route proof its signer sends with it (spec wire.md, The
+     * proof commitment): {@code ""} for {@code null}, no proof sent, and otherwise the base64url of the SHA-256 of
+     * the proof's JCS bytes, the form of a block's commitment. Those bytes are {@link #toJson}'s, the object of the
+     * proof's four members that {@link #encode} also sends, so a signer commits to exactly the proof it sends. The
+     * one place the commitment is computed: every writer of a stamp and check 8b come here.
+     */
+    public static String commit(MerkleProof proof) {
+        return proof == null ? "" : Base64Url.encode(Crypto.sha256(JsonWriter.wire(proof.tree())));
+    }
+
     /** Reads the header form: a token of the proof's JCS bytes, by {@link #parse}'s checks. */
     public static MerkleProof decode(String header) {
         return fromTree(JsonReader.token(header));
     }
 
     /**
-     * Reads a proof object off the wire from its bytes: the proof-object checks that need no root. {@code json} must
-     * be the JCS text of an object with exactly the proof's four members, all strings but {@code siblings}, an
-     * array of them; {@code dirs} only {@code L}/{@code R} with one per sibling, the salt exactly
-     * {@link #SALT_BYTES} and each sibling exactly one hash. Anything else throws {@link IllegalArgumentException},
-     * which a verifier turns into "not proven".
+     * Reads a proof object off the wire from its bytes: step 1 of the proof checks (spec wire.md, Proof object).
+     * {@code json} must be the JCS text of an object with exactly the proof's four members, all strings but
+     * {@code siblings}, an array of them, and {@code dirs} only {@code L}/{@code R} with one per sibling. Anything
+     * else throws {@link IllegalArgumentException}: such a proof is none received. A proof that reads may still
+     * prove nothing: the salt's and the siblings' lengths are {@link #verify}'s to check, with the root.
      */
     public static MerkleProof parse(String json) {
         if (json == null) {
@@ -121,26 +133,40 @@ public record MerkleProof(String leafSalt, List<String> siblings, String dirs, S
         return fromTree(JsonReader.wireText(json));
     }
 
-    /** The proof's schema, the checks of wire.md's proof object that need no root, in the order they are made. */
+    /** The proof's schema, step 1 of wire.md's proof checks, in the order the checks are made. */
     static MerkleProof fromTree(JsonValue value) {
         JsonValue.Obj o = JsonFields.object(value);
         JsonFields.exactly(o, MEMBERS, Set.of());
         List<String> siblings = new ArrayList<>();
         for (JsonValue s : JsonFields.array(o, "siblings")) {
-            if (!(s instanceof JsonValue.Str sibling) || decodedLength(sibling.value()) != HASH_BYTES) {
-                throw new IllegalArgumentException("member siblings holds a value that is not 32 bytes of base64url");
+            if (!(s instanceof JsonValue.Str sibling)) {
+                throw new IllegalArgumentException("member siblings holds a value that is not a string");
             }
             siblings.add(sibling.value());
         }
         String salt = JsonFields.string(o, "leafSalt");
-        if (decodedLength(salt) != SALT_BYTES) {
-            throw new IllegalArgumentException("member leafSalt is not 16 bytes of base64url");
-        }
         String dirs = JsonFields.string(o, "dirs");
         if (!dirs.matches("[LR]*") || dirs.length() != siblings.size()) {
             throw new IllegalArgumentException("member dirs is not one L or R per sibling");
         }
         return new MerkleProof(salt, siblings, dirs, JsonFields.string(o, "rootId"));
+    }
+
+    /**
+     * Step 3 of the proof checks, the one a proof bundle's reader makes beside step 1, since it needs no root: the
+     * salt decodes to exactly {@link #SALT_BYTES} and each sibling to exactly one hash.
+     *
+     * @throws IllegalArgumentException naming the member that does not
+     */
+    void requireSizes() {
+        for (String sibling : siblings) {
+            if (decodedLength(sibling) != HASH_BYTES) {
+                throw new IllegalArgumentException("member siblings holds a value that is not 32 bytes of base64url");
+            }
+        }
+        if (decodedLength(leafSalt) != SALT_BYTES) {
+            throw new IllegalArgumentException("member leafSalt is not 16 bytes of base64url");
+        }
     }
 
     /** The length of what canonical base64url {@code text} decodes to, or -1 when it does not decode. */

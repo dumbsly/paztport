@@ -8,17 +8,16 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.security.KeyPair;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
-import org.paztport.core.encoding.Base64Url;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.PolicyBuilder;
 import org.paztport.core.policy.SignedRoot;
 import org.paztport.core.session.ReplyCert;
+import org.paztport.core.session.SessionReply;
 import org.paztport.core.session.SessionRequest;
 import org.paztport.core.session.Sessions;
 
@@ -32,20 +31,20 @@ class PartnerSessionsBuilderTest {
     private static final long NOT_AFTER = 4_102_444_800_000L;
     private static final long WEEK = 7 * 86_400_000L;
 
-    private final KeyPair policy = Crypto.generateEd25519KeyPair();
-    private final KeyPair key = Crypto.generateEd25519KeyPair();
+    private final SigningKey policy = SigningKey.generate();
+    private final SigningKey key = SigningKey.generate();
     private final KeyringFile keyring = KeyringFile.sign(Map.of("psp", pub(key)), pub(policy), NOT_AFTER,
-            policy.getPrivate());
+            policy);
     private final SignedRoot root = PolicyBuilder.build(List.of(List.of("psp", "x")), 4, NOT_AFTER,
-            policy.getPrivate()).signedRoot();
+            policy).signedRoot();
     private final long now = System.currentTimeMillis();
 
-    private static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    private static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 
-    private ReplyCert cert(String service, KeyPair certified, long notAfter, KeyPair signer) {
-        return ReplyCert.issue(pub(policy), service, pub(certified), notAfter, signer.getPrivate());
+    private ReplyCert cert(String service, SigningKey certified, long notAfter, SigningKey signer) {
+        return ReplyCert.issue(pub(policy), service, pub(certified), notAfter, signer);
     }
 
     /** Everything a partner needs, all of it sound. */
@@ -55,9 +54,9 @@ class PartnerSessionsBuilderTest {
                 .ownKeyring(keyring)
                 .ownPolicyKey(pub(policy))
                 .ownService("psp")
-                .ownServiceKey(key.getPrivate())
+                .ownServiceKey(key)
                 .ownReplyCert(cert("psp", key, now + WEEK, policy))
-                .pinnedClientKeys(Set.of(pub(Crypto.generateEd25519KeyPair())))
+                .pinnedClientKeys(Set.of(pub(SigningKey.generate())))
                 .clientOrigins(Set.of("payment"))
                 .clock(() -> now)
                 .callMaxAgeMs(5000);
@@ -65,6 +64,37 @@ class PartnerSessionsBuilderTest {
 
     private static PartnerSessions.Fault fault(PartnerSessions.Builder builder) {
         return assertThrows(PartnerSessions.InvalidMaterial.class, builder::build).fault();
+    }
+
+    /**
+     * wire.md, Suites: nothing is accepted under a pin that cannot be used, so a partner whose own policy key is one
+     * is refused at construction, with a fault that names the key, before anything is judged under it. The refusal
+     * carries no key material.
+     */
+    @Test
+    void anOwnPolicyKeyThatCannotBeUsedIsRefusedAtConstruction() {
+        String bare = pub(policy).substring("ed25519.".length());
+        for (String unusable : List.of("mldsa44." + bare, "ed25519.AAAA", bare, "")) {
+            PartnerSessions.InvalidMaterial e = assertThrows(PartnerSessions.InvalidMaterial.class,
+                    () -> sound().ownPolicyKey(unusable).build(), unusable);
+            assertEquals(PartnerSessions.Fault.POLICY_KEY_UNUSABLE, e.fault());
+            assertEquals("the partner's own material is unusable: POLICY_KEY_UNUSABLE", e.getMessage());
+        }
+    }
+
+    /** A pinned client policy key the partner cannot use is no refusal: that client's sessions open unsafe. */
+    @Test
+    void aPinnedClientKeyThatCannotBeUsedOpensThatClientsSessionsUnsafe() {
+        SigningKey client = SigningKey.generate();
+        String relabelled = "mldsa44" + pub(client).substring("ed25519".length());
+        KeyringFile ring = KeyringFile.sign(Map.of("payment", pub(SigningKey.generate())), relabelled, NOT_AFTER,
+                client);
+        SignedRoot clientRoot = PolicyBuilder.build(List.of(List.of("payment", "psp")), 4, NOT_AFTER, client)
+                .signedRoot();
+        PartnerSessions sessions = sound().pinnedClientKeys(Set.of(relabelled)).build();
+        SessionReply reply = sessions.open(SessionRequest.of(clientRoot, relabelled, ring, Sessions.newNonce()),
+                "CN=shop CA", "payment");
+        assertEquals("unsafe", reply.status());
     }
 
     @Test
@@ -80,24 +110,24 @@ class PartnerSessionsBuilderTest {
 
     @Test
     void ownMaterialMustVerifyUnderThePinAndBeCurrent() {
-        KeyPair other = Crypto.generateEd25519KeyPair();
+        SigningKey other = SigningKey.generate();
         assertEquals(PartnerSessions.Fault.OWN_MATERIAL, fault(sound().ownPolicyKey(pub(other))));
         assertEquals(PartnerSessions.Fault.OWN_MATERIAL, fault(sound().ownKeyring(
-                KeyringFile.sign(Map.of("psp", pub(key)), pub(policy), now - 1, policy.getPrivate()))));
+                KeyringFile.sign(Map.of("psp", pub(key)), pub(policy), now - 1, policy))));
         assertEquals(PartnerSessions.Fault.OWN_MATERIAL, fault(sound().ownRoot(
-                SignedRoot.sign(root.rootBytes(), root.rootId(), now - 1, policy.getPrivate()))));
+                SignedRoot.sign(root.rootBytes(), root.rootId(), now - 1, policy))));
     }
 
     @Test
     void theKeyringMustHoldTheEntryServicesKey() {
         assertEquals(PartnerSessions.Fault.NO_ENTRY_KEY, fault(sound().ownService("ledger")));
         assertEquals(PartnerSessions.Fault.KEY_MISMATCH,
-                fault(sound().ownServiceKey(Crypto.generateEd25519KeyPair().getPrivate())));
+                fault(sound().ownServiceKey(SigningKey.generate())));
     }
 
     @Test
     void theReplyCertificateMustVerifyNameTheServiceAndItsKeyAndBeCurrent() {
-        KeyPair other = Crypto.generateEd25519KeyPair();
+        SigningKey other = SigningKey.generate();
         assertEquals(PartnerSessions.Fault.CERT_UNVERIFIED, fault(sound().ownReplyCert(cert("psp", key,
                 now + WEEK, other))));
         assertEquals(PartnerSessions.Fault.CERT_WRONG_SERVICE, fault(sound().ownReplyCert(cert("ledger", key,
@@ -114,8 +144,8 @@ class PartnerSessionsBuilderTest {
         assertEquals(PartnerSessions.Fault.NO_ENTRY_KEY, fault(sound().ownService("ledger")
                 .ownReplyCert(cert("psp", key, now - 1, policy))));
         assertEquals(PartnerSessions.Fault.KEY_MISMATCH, fault(sound()
-                .ownServiceKey(Crypto.generateEd25519KeyPair().getPrivate())
-                .ownReplyCert(cert("psp", key, now + WEEK, Crypto.generateEd25519KeyPair()))));
+                .ownServiceKey(SigningKey.generate())
+                .ownReplyCert(cert("psp", key, now + WEEK, SigningKey.generate()))));
     }
 
     @Test

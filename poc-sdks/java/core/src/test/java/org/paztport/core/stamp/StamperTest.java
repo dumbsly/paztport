@@ -12,7 +12,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -20,6 +19,7 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.policy.Keyring;
 import org.paztport.core.policy.KeyringFile;
@@ -47,22 +47,22 @@ class StamperTest {
     private static final String RID = "rid-1";
     private static final Block NOTED = Block.of(Map.of("example", List.of("{\"note\":\"n1\"}", "7")), List.of());
 
-    private final KeyPair gatewayKey = Crypto.generateEd25519KeyPair();
-    private final KeyPair ordersKey = Crypto.generateEd25519KeyPair();
-    private final KeyPair paymentKey = Crypto.generateEd25519KeyPair();
-    private final KeyPair policyKey = Crypto.generateEd25519KeyPair();
+    private final SigningKey gatewayKey = SigningKey.generate();
+    private final SigningKey ordersKey = SigningKey.generate();
+    private final SigningKey paymentKey = SigningKey.generate();
+    private final SigningKey policyKey = SigningKey.generate();
     private final PolicyBuilder.Result policy = PolicyBuilder.build(
-            List.of(List.of("gateway", "orders", "payment")), 4, NOT_AFTER, policyKey.getPrivate());
+            List.of(List.of("gateway", "orders", "payment")), 4, NOT_AFTER, policyKey);
 
-    private Stamper stamper(String svc, KeyPair key, boolean origin) {
-        return new Stamper(svc, svc + "-1", key.getPrivate(), origin, () -> RID, () -> NOW);
+    private Stamper stamper(String svc, SigningKey key, boolean origin) {
+        return new Stamper(svc, svc + "-1", key, origin, () -> RID, () -> NOW);
     }
 
     private Verifier verifier() {
         long notAfter = policy.signedRoot().notAfter();
         return new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gatewayKey.getPublic(), "orders",
-                        ordersKey.getPublic(), "payment", paymentKey.getPublic())), notAfter)),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gatewayKey.verifyKey(), "orders",
+                        ordersKey.verifyKey(), "payment", paymentKey.verifyKey())), notAfter)),
                 List.of(new PinnedRoot(policy.signedRoot().rootBytes(), policy.signedRoot().rootId(), notAfter)),
                 notAfter, Set.of("gateway"), "",
                 new InMemoryNonceCache(330_000), () -> NOW, 30_000, 300_000, ExtensionSettings.NONE));
@@ -91,31 +91,85 @@ class StamperTest {
     }
 
     /**
-     * Why a service must verify a chain before it attests a response to it. A response stamp is shaped like a
-     * request stamp, and {@link Stamper#respond} checks nothing: on a forged one-stamp chain with an empty
-     * {@code sig} (which parses, since {@code ""} is canonical base64url), the origin's response has {@code prev}
-     * {@code ""} and so is a valid origin stamp, addressed to whichever service the forgery named. That service, once
-     * handed it as a chain, appends its own stamp, and the receiver after it accepts a request tree the origin never
-     * started. The Spring filter therefore attests only a chain it verified, and an origin never attests.
+     * Why a service must verify a chain before it attests a response to it (spec verification.md, A response, at the
+     * responder). A response stamp is shaped like a request stamp, and {@link Stamper#respond} checks nothing: on a
+     * forged chain the response's {@code rid}, {@code sess} and {@code rcv} are the forger's choice, and its
+     * {@code prev} links it after any stamp whose {@code sig} the forger holds. Here the forger holds a genuine
+     * request to payment and has payment answer a one-stamp forgery carrying that request's last {@code sig}: the
+     * answer verifies as payment's response to a caller the forger named, for a result payment never gave it. The
+     * Spring filter therefore attests only a chain it verified, and an origin never attests.
+     *
+     * <p>Under version 4 the link was the signature itself, so a forgery with an empty {@code sig} had the answer be
+     * a valid origin stamp. It is one no longer: the link of an empty signature is a hash, never {@code ""}.
      */
     @Test
-    void aResponseToAnUncheckedChainIsAValidOriginStamp() {
-        List<Stamp> forged = List.of(new Stamp("orders", "x", RID, NOW, "", "x", "b", "", "", ""));
+    void aResponseToAnUncheckedChainIsAHandOverTheServiceNeverMade() {
+        Stamper.Stamped genuine = toPayment(toOrders("b1", Block.EMPTY));
+        String heldSig = genuine.chain().get(1).sig();
+        List<Stamp> forged = List.of(new Stamp("orders", "x", RID, NOW, "", "x", "b", "", "", "", heldSig));
 
-        Stamp minted = stamper("gateway", gatewayKey, true).respond(forged, "h", RID, Block.EMPTY);
-        Stamper.Stamped driven = stamper("orders", ordersKey, false).next(List.of(minted), "payment", "b2",
-                Block.EMPTY, policy.bundles().get("orders"));
+        Stamp minted = stamper("payment", paymentKey, false).respond(forged, "h", RID, Block.EMPTY);
+        List<Stamp> spliced = new ArrayList<>(genuine.chain());
+        spliced.add(minted);
 
-        VerifyResult r = verifier().verify(new VerifyInput(json(driven.chain()), "b2",
-                null, json(driven.proof()), "payment", true, RID + "|orders|req",
-                new Peer("orders", "10.0.0.3")));
+        VerifyResult r = verifier().verify(new VerifyInput(json(spliced), Bindings.response("h", RID), null,
+                json(genuine.proof()), "orders", false, RID + "|payment|resp", null));
         assertEquals(ReasonCode.OK, r.reason(), "the attack the filter's rule closes");
+
+        // and the version 4 form of it is closed by the link: the answer to an empty sig is no origin stamp
+        Stamp toEmpty = stamper("gateway", gatewayKey, true).respond(
+                List.of(new Stamp("orders", "x", RID, NOW, "", "x", "b", "", "", "", "")), "h", RID, Block.EMPTY);
+        assertEquals(Stamp.prevOf(""), toEmpty.prev());
+        assertFalse(toEmpty.prev().isEmpty());
+    }
+
+    /** wire.md, The proof commitment: a call's stamp commits to the proof sent with it, and to none when none is. */
+    @Test
+    void aCallsStampCommitsToTheProofItIsSentWith() {
+        Stamper.Stamped first = toOrders("b1", Block.EMPTY);
+        assertNull(first.proof());
+        assertEquals("", first.chain().get(0).proof(), "no proof sent, none committed to");
+        Stamper.Stamped second = toPayment(first);
+        assertEquals(MerkleProof.commit(second.proof()), second.chain().get(1).proof());
+        assertEquals(43, second.chain().get(1).proof().length());
+        assertEquals("", second.chain().get(0).proof(), "the earlier stamp is carried as it was signed");
+        // the commitment is over the bytes sent: the token's own
+        assertEquals(Base64Url.encode(Crypto.sha256(Base64Url.decode(second.proof().encode()))),
+                second.chain().get(1).proof());
+        // with no bundle, or one with no proof for the route, the stamp commits to none
+        Stamper orders = stamper("orders", ordersKey, false);
+        assertEquals("", orders.next(first.chain(), "payment", "b2", Block.EMPTY, null).chain().get(1).proof());
+        Stamper.Stamped elsewhere = orders.next(first.chain(), "ledger", "b2", Block.EMPTY,
+                policy.bundles().get("orders"));
+        assertNull(elsewhere.proof());
+        assertEquals("", elsewhere.chain().get(1).proof());
+    }
+
+    @Test
+    void aBoundaryStampCommitsToTheBoundaryProofAndAResponseStampToNone() {
+        Stamper.Stamped b = boundary(SESS, egress.bundles().get("payment"));
+        assertEquals(MerkleProof.commit(b.proof()), b.chain().get(0).proof());
+        assertEquals("", boundary(SESS, null).chain().get(0).proof());
+        assertEquals("", boundary(SESS, policy.bundles().get("payment")).chain().get(0).proof());
+        assertEquals("", response().stamp().proof(), "a response sends no proof");
+    }
+
+    /** Each stamp after the origin links to the one before by the hash of its signature; a boundary stamp to none. */
+    @Test
+    void eachStampLinksToTheOneBeforeByTheHashOfItsSignature() {
+        Stamper.Stamped second = toPayment(toOrders("b1", Block.EMPTY));
+        assertEquals("", second.chain().get(0).prev());
+        assertEquals(Stamp.prevOf(second.chain().get(0).sig()), second.chain().get(1).prev());
+        assertEquals(43, second.chain().get(1).prev().length());
+        assertEquals(Stamp.prevOf(second.chain().get(1).sig()),
+                stamper("payment", paymentKey, false).respond(second.chain(), "h", RID, Block.EMPTY).prev());
+        assertEquals("", boundary(SESS, null).chain().get(0).prev());
     }
 
     private static final String SESS = "sess-1";
 
     private final PolicyBuilder.Result egress = PolicyBuilder.build(
-            List.of(List.of("payment", "psp")), 4, NOT_AFTER, policyKey.getPrivate());
+            List.of(List.of("payment", "psp")), 4, NOT_AFTER, policyKey);
 
     private Stamper.Stamped boundary(String sess, ProofBundle bundle) {
         Stamp inbound = toPayment(toOrders("b1", Block.EMPTY)).chain().get(1);
@@ -161,9 +215,9 @@ class StamperTest {
     }
 
     private VerifyResult verifyAtPartner(Stamper.Stamped b, String sess) {
-        String pin = Base64Url.encode(Crypto.encodePublicKey(policyKey.getPublic()));
-        KeyringFile ring = KeyringFile.sign(Map.of("payment", Base64Url.encode(Crypto.encodePublicKey(
-                paymentKey.getPublic()))), pin, NOT_AFTER, policyKey.getPrivate());
+        String pin = policyKey.verifyKey().text();
+        KeyringFile ring = KeyringFile.sign(Map.of("payment", paymentKey.verifyKey().text()), pin, NOT_AFTER,
+                policyKey);
         Verifier partner = new Verifier(VerifierConfig.pinned(List.of(ring), List.of(egress.signedRoot()), pin,
                 NOW, Set.of("payment"), sess, new InMemoryNonceCache(330_000), () -> NOW, 30_000, 300_000,
                 ExtensionSettings.NONE));
@@ -222,7 +276,7 @@ class StamperTest {
     @Test
     void aNullBlockIsRefusedBeforeAnythingIsSigned() {
         boolean[] read = {false};
-        Stamper orders = new Stamper("orders", "orders-1", ordersKey.getPrivate(), false, () -> RID, () -> {
+        Stamper orders = new Stamper("orders", "orders-1", ordersKey, false, () -> RID, () -> {
             read[0] = true;
             return NOW;
         });
@@ -308,7 +362,7 @@ class StamperTest {
         List<Stamp> inbound = stamper("gateway", gatewayKey, true).next(null, "orders", "b1", Block.EMPTY, null)
                 .chain();
         for (String bad : BAD_NODES) {
-            Stamper s = new Stamper(bad, "i", ordersKey.getPrivate(), false, () -> RID, () -> NOW);
+            Stamper s = new Stamper(bad, "i", ordersKey, false, () -> RID, () -> NOW);
             assertThrows(IllegalArgumentException.class, () -> s.next(inbound, "payment", "b2", Block.EMPTY, null),
                     "next " + bad);
             assertThrows(IllegalArgumentException.class,
@@ -332,7 +386,7 @@ class StamperTest {
     @Test
     void respondRefusesACallerThatIsNotARouteNode() {
         // An unverified chain whose last svc is empty: the response would name an empty receiver.
-        Stamp odd = Stamp.sign("", "i", RID, NOW, "", "orders", "b1", "", "", gatewayKey.getPrivate());
+        Stamp odd = Stamp.sign("", "i", RID, NOW, "", "orders", "b1", "", "", "", gatewayKey);
         Stamper orders = stamper("orders", ordersKey, false);
         assertThrows(IllegalArgumentException.class, () -> orders.respond(List.of(odd), "h", "c", Block.EMPTY));
     }
@@ -340,14 +394,14 @@ class StamperTest {
     @Test
     void aStampOverAnEmptyRcvStillReadsAndSignsAtTheLowLevel() {
         // The route-node rule is the stamper's; Stamp itself is what verifiers rebuild signing bytes with.
-        Stamp s = Stamp.sign("gateway", "i", RID, NOW, "", "", "b1", "", "", gatewayKey.getPrivate());
+        Stamp s = Stamp.sign("gateway", "i", RID, NOW, "", "", "b1", "", "", "", gatewayKey);
         assertEquals("", s.rcv());
     }
 
     /** The proof of {@code route}, from whichever bundle of a policy over it holds it, in a bundle of its own. */
     private ProofBundle bundleFor(String... route) {
         PolicyBuilder.Result built = PolicyBuilder.build(List.of(List.of(route)), 4, NOT_AFTER,
-                policyKey.getPrivate());
+                policyKey);
         String key = String.join("/", route);
         MerkleProof proof = built.bundles().values().stream().map(b -> b.proofFor(key))
                 .filter(p -> p != null).findFirst().orElseThrow();

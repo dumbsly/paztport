@@ -22,7 +22,6 @@ import java.io.UncheckedIOException;
 import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -39,7 +38,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.BoundaryInfluence;
 import org.paztport.core.influence.ContentLabel;
@@ -104,16 +103,16 @@ class BoundaryClientTest {
     /** The block of a hop that acts on influence and has added nothing: it names influence with {@code []}. */
     private static final Block NAMED = Influence.block(List.of(), List.of());
 
-    private final KeyPair gateway = Crypto.generateEd25519KeyPair();
-    private final KeyPair payment = Crypto.generateEd25519KeyPair();
+    private final SigningKey gateway = SigningKey.generate();
+    private final SigningKey payment = SigningKey.generate();
     /** orders' key, for a two-stamp internal chain; no keyring here holds it, since nothing verifies that chain. */
-    private final KeyPair orders = Crypto.generateEd25519KeyPair();
-    private final KeyPair policy = Crypto.generateEd25519KeyPair();
+    private final SigningKey orders = SigningKey.generate();
+    private final SigningKey policy = SigningKey.generate();
     private final String policyPub = pub(policy);
     private final PolicyBuilder.Result built = PolicyBuilder.build(
-            List.of(List.of("gateway", "payment"), List.of("payment", "psp")), 4, NOT_AFTER, policy.getPrivate());
+            List.of(List.of("gateway", "payment"), List.of("payment", "psp")), 4, NOT_AFTER, policy);
     private final KeyringFile keyring = KeyringFile.sign(
-            Map.of("gateway", pub(gateway), "payment", pub(payment)), policyPub, NOT_AFTER, policy.getPrivate());
+            Map.of("gateway", pub(gateway), "payment", pub(payment)), policyPub, NOT_AFTER, policy);
 
     private final ListAppender<ILoggingEvent> traces = new ListAppender<>();
     private final Logger traceLog = (Logger) LoggerFactory.getLogger("PAZTPORT_TRACE");
@@ -143,8 +142,8 @@ class BoundaryClientTest {
     private StubPartner partner;
     private BoundaryClient client;
 
-    private static String pub(KeyPair k) {
-        return Base64Url.encode(Crypto.encodePublicKey(k.getPublic()));
+    private static String pub(SigningKey k) {
+        return k.verifyKey().text();
     }
 
     @BeforeEach
@@ -179,7 +178,7 @@ class BoundaryClientTest {
      */
     private BoundaryClient.Builder egress(StubPartner to, HttpClient http) {
         BoundaryClient.Builder builder = BoundaryClient.builder()
-                .stamper(new Stamper("payment", "payment-1", payment.getPrivate(), false, () -> "unused",
+                .stamper(new Stamper("payment", "payment-1", payment, false, () -> "unused",
                         System::currentTimeMillis))
                 .bundle(built.bundles().get("payment"))
                 .ownRoot(built.signedRoot())
@@ -210,7 +209,7 @@ class BoundaryClientTest {
 
     /** A one-stamp chain from the gateway to payment, as payment's filter would have verified it. */
     private List<Stamp> gatewayChain(String rid) {
-        return new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> rid, System::currentTimeMillis)
+        return new Stamper("gateway", "gw-1", gateway, true, () -> rid, System::currentTimeMillis)
                 .next(null, "payment", RequestBinding.compute("POST", "/pay", CHARGE), NAMED,
                         built.bundles().get("gateway"))
                 .chain();
@@ -236,11 +235,11 @@ class BoundaryClientTest {
     private <T> T verified(String rid, List<Block> blocks, List<InfluenceEntry> added, ExtensionSettings settings,
             Callable<T> call) throws Exception {
         String bind = RequestBinding.compute("POST", "/pay", CHARGE);
-        List<Stamp> chain = new Stamper("gateway", "gw-1", gateway.getPrivate(), true, () -> rid,
+        List<Stamp> chain = new Stamper("gateway", "gw-1", gateway, true, () -> rid,
                 System::currentTimeMillis).next(null, blocks.size() == 1 ? "payment" : "orders", bind,
                 blocks.get(0), null).chain();
         for (Block block : blocks.subList(1, blocks.size())) {
-            chain = new Stamper("orders", "ord-1", orders.getPrivate(), false, () -> rid, System::currentTimeMillis)
+            chain = new Stamper("orders", "ord-1", orders, false, () -> rid, System::currentTimeMillis)
                     .next(chain, "payment", bind, block, null).chain();
         }
         try (RequestContext.Scope scope = RequestContext.open()) {
@@ -316,6 +315,9 @@ class BoundaryClientTest {
 
         MerkleProof proof = MerkleProof.decode(call.header(PaztportHeaders.PROOF));
         assertTrue(proof.verify("payment/psp", built.signedRoot().rootBytes()));
+        // sessions.md, Between organisations: the boundary stamp commits to the proof the egress sends.
+        assertEquals(MerkleProof.commit(proof), stamp.get("proof").textValue());
+        assertEquals(43, stamp.get("proof").textValue().length());
 
         // The block names influence with the request's influence, blinded, and the stamp commits to it.
         List<InfluenceEntry> reduced = BoundaryInfluence.reduce(INFLUENCE, blindingKey, "rid-1", "psp", "payment");
@@ -635,7 +637,7 @@ class BoundaryClientTest {
         }
         assertEquals(1, partner.handshakes().size());
         partner.status("attested");
-        partner.signNextHandshakeWith(Crypto.generateEd25519KeyPair());
+        partner.signNextHandshakeWith(SigningKey.generate());
         try (BoundaryClient requiring = egress(partner, tls()).requires(strict).build()) {
             assertEquals(BoundaryHooks.REQUIREMENT_UNMET, assertThrows(RequirementUnmetException.class,
                     () -> verified("rid-2", () -> requiring.post("/charge", CHARGE))).getMessage());
@@ -658,7 +660,7 @@ class BoundaryClientTest {
     // A call that is never sent is never recorded: the boundary stamp is signed before anything goes.
     @Test
     void aStampThatCannotBeSignedIsNotRecordedByTheListener() throws Exception {
-        Stamper failing = new Stamper("payment", "payment-1", payment.getPrivate(), false, () -> "unused", () -> {
+        Stamper failing = new Stamper("payment", "payment-1", payment, false, () -> "unused", () -> {
             throw new IllegalStateException("clock unavailable");
         });
         try (BoundaryClient broken = egress(partner, tls()).stamper(failing).build()) {
@@ -681,7 +683,7 @@ class BoundaryClientTest {
         // And the replacement after a reply this side cannot use: unsafe too.
         try (BoundaryClient other = egress(partner, tls()).build()) {
             partner.status("attested");
-            partner.signNextHandshakeWith(Crypto.generateEd25519KeyPair());
+            partner.signNextHandshakeWith(SigningKey.generate());
             assertFalse(verified("rid-2", () -> other.post("/charge", CHARGE)).attested());
         }
 
@@ -725,7 +727,7 @@ class BoundaryClientTest {
 
     @Test
     void pinMismatchReplacesWithNoRoot() throws Exception {
-        partner.signNextHandshakeWith(Crypto.generateEd25519KeyPair());
+        partner.signNextHandshakeWith(SigningKey.generate());
 
         BoundaryClient.Response response = verified("rid-1", this::charge);
 
@@ -837,9 +839,9 @@ class BoundaryClientTest {
     void policyExpiredDropsTheSessionAndOwnLapseIsLoggedOnce() throws Exception {
         long notAfter = millis.get() + 60_000;
         PolicyBuilder.Result lapsing = PolicyBuilder.build(List.of(List.of("gateway", "payment"),
-                List.of("payment", "psp")), 4, notAfter, policy.getPrivate());
+                List.of("payment", "psp")), 4, notAfter, policy);
         KeyringFile lapsingRing = KeyringFile.sign(Map.of("gateway", pub(gateway), "payment", pub(payment)),
-                policyPub, notAfter, policy.getPrivate());
+                policyPub, notAfter, policy);
         ListAppender<ILoggingEvent> warnings = new ListAppender<>();
         Logger clientLog = (Logger) LoggerFactory.getLogger(BoundaryClient.class);
         warnings.start();
@@ -1012,7 +1014,7 @@ class BoundaryClientTest {
     @Test
     void aBlockPastTheWireLimitIsNeitherSignedNorRecorded() throws Exception {
         AtomicLong signed = new AtomicLong();
-        Stamper counting = new Stamper("payment", "payment-1", payment.getPrivate(), false, () -> "unused", () -> {
+        Stamper counting = new Stamper("payment", "payment-1", payment, false, () -> "unused", () -> {
             signed.incrementAndGet();
             return System.currentTimeMillis();
         });
@@ -1062,12 +1064,12 @@ class BoundaryClientTest {
     @Test
     void egressRefusesExpiredOwnRoot() {
         SignedRoot expired = PolicyBuilder.build(List.of(List.of("gateway", "payment")), 4, millis.get() - 1,
-                policy.getPrivate()).signedRoot();
+                policy).signedRoot();
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> egressWith(expired, keyring));
         assertTrue(e.getMessage().contains("root has expired"), e.getMessage());
 
         KeyringFile lapsed = KeyringFile.sign(Map.of("payment", pub(payment)), policyPub, millis.get() - 1,
-                policy.getPrivate());
+                policy);
         e = assertThrows(IllegalArgumentException.class, () -> egressWith(built.signedRoot(), lapsed));
         assertTrue(e.getMessage().contains("keyring has expired"), e.getMessage());
     }
