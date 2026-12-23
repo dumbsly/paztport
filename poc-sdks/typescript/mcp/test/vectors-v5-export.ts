@@ -1956,7 +1956,8 @@ export function buildVectors(): Record<string, unknown> {
   const sessFor = (root: { sig: string } | null) => deriveSessionId(clientRoot.sig, root?.sig ?? null, request.nonce, SERVER_NONCE, request);
   /** A reply in the entry-key form by default; `drop` leaves fields out, and `signer` signs it. */
   const reply = (signer: KeyName, o: Record<string, unknown> = {}, drop: string[] = [], suite: string | null = ED25519): Record<string, unknown> => {
-    const root = (o.serverRoot ?? serverRoot) as { sig: string };
+    // a null serverRoot is a reply with no server root, which an unsafe reply may be
+    const root = (Object.hasOwn(o, "serverRoot") ? o.serverRoot : serverRoot) as { sig: string } | null;
     const body: Record<string, unknown> = {
       serverRoot: root, serverPolicyKey: keys["server-policy"].pub, serverKeyring: serverRing.services, serverKeyringSig: serverRing.sig,
       serverKeyringNotAfter: LIVE_NOT_AFTER, serverReplyCert: entryCert, nonce: SERVER_NONCE,
@@ -2134,6 +2135,49 @@ export function buildVectors(): Record<string, unknown> {
       reply("server-policy", { serverPolicyKey: otherKeys["server-policy-mldsa44"] }, POLICY_KEY_FORM, ED25519), "BAD_SIGNATURE",
       { pin: "server-policy-mldsa44" },
     ),
+    // The two cases above also carry a server root, which fails under that pin on its own. An unsafe reply may hold
+    // no server root, and then the reply's own sig is all that is checked under the pin: under the server policy
+    // key in its own suite it is an unsafe session, and under the relabelled pin it does not verify, whichever
+    // suite's line the key signed over. A verifier that took the pin's bytes as an Ed25519 key would answer UNSAFE.
+    sessionReplyCase(
+      "policy-key form unsafe, with no server root",
+      reply("server-policy", { serverRoot: null, status: "unsafe", disabled: [TOOL] }, POLICY_KEY_FORM), "UNSAFE",
+    ),
+    sessionReplyCase(
+      "with no server root, under a pin in a suite no implementation builds",
+      reply(
+        "server-policy", { serverPolicyKey: otherKeys["server-policy-mldsa44"], serverRoot: null, status: "unsafe", disabled: [TOOL] },
+        POLICY_KEY_FORM, UNBUILT_SUITE,
+      ),
+      "BAD_SIGNATURE", { pin: "server-policy-mldsa44" },
+    ),
+    sessionReplyCase(
+      "with no server root, under a pin in a suite no implementation builds, signed as ed25519",
+      reply(
+        "server-policy", { serverPolicyKey: otherKeys["server-policy-mldsa44"], serverRoot: null, status: "unsafe", disabled: [TOOL] },
+        POLICY_KEY_FORM, ED25519,
+      ),
+      "BAD_SIGNATURE", { pin: "server-policy-mldsa44" },
+    ),
+    // The entry-key form: the keyring and the certificate hold mcp-entry's own key bytes under another suite's name,
+    // each signed by the server policy key over what it holds, and the root is the genuine one, so the pinned key
+    // vouches for everything. Only the reply's sig, which is checked under the certified key, cannot verify.
+    ...(() => {
+      const entryKey = `${UNBUILT_SUITE}.${bytesTextOf(keys["mcp-entry"].pub)}`;
+      const services = { ...serverRingServices, "mcp-entry": entryKey };
+      const certified = {
+        serverKeyring: services,
+        serverKeyringSig: rawSign(keys["server-policy"].priv, keyringSigningBytes(serverPolicyPub, services, LIVE_NOT_AFTER, ED25519)),
+        serverReplyCert: certOver(serverPolicyPub, entryKey, ED25519),
+      };
+      check("the relabelled entry key's certificate verifies under the pin", verifyReplyCert(certified.serverReplyCert, serverPolicyPub), true);
+      return [
+        sessionReplyCase("a certified entry key in a suite no implementation builds", reply("mcp-entry", certified, [], UNBUILT_SUITE), "BAD_SIGNATURE"),
+        sessionReplyCase(
+          "a certified entry key in a suite no implementation builds, signed as ed25519", reply("mcp-entry", certified, [], ED25519), "BAD_SIGNATURE",
+        ),
+      ];
+    })(),
     // a certificate reads by its keys' grammar; each is signed over the malformed key, so only the grammar refuses it
     sessionReplyCase("a certificate whose key is malformed", reply("mcp-entry", { serverReplyCert: certOver(serverPolicyPub, otherKeys.bare, ED25519) }), "MALFORMED_REPLY"),
     sessionReplyCase(

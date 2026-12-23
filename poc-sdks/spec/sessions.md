@@ -239,8 +239,11 @@ unsafe reply. `sessionReply` pins the key texts and suites too: a malformed `ser
 `serverKeyring` value and a certificate whose `key` or `policy` is malformed, each `MALFORMED_REPLY`; a keyring value
 in a suite no implementation builds, which is attested; and, each `BAD_SIGNATURE`, a reply signed over the bytes with
 no suite line, a reply under a pin in a suite no implementation builds, signed with its root over the bytes naming
-that suite and again over those naming `ed25519`, a server root signature of 63 bytes, a server root `sig` that is
-not canonical base64url, and a nonce of 15 bytes.
+that suite and again over those naming `ed25519`, the same pair for an unsafe reply with no server root, where the
+reply's own `sig` is all the pin is asked for and the reply under the server's key in its own suite is `UNSAFE`, the
+same pair again for an entry-key reply whose keyring and certificate hold the entry key in a suite no implementation
+builds, a server root signature of 63 bytes, a server root `sig` that is not canonical base64url, and a nonce of 15
+bytes.
 
 ### Over HTTP
 
