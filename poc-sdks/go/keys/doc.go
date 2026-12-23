@@ -13,7 +13,7 @@
 // read. A well-formed text in a suite this package does not build, or in [Ed25519] with bytes that are not a
 // public key, reads as a [Public] that verifies nothing: its service is known and its signatures fail. A process's
 // own private key that cannot be used is an error ([ParsePrivate]). Key texts are compared as text, so the same
-// bytes under two suites are two keys, and a [Public] or a [Private] compares with ==.
+// bytes under two suites are two keys, and a [Public] compares with ==.
 //
 // [Sign] and [Verify] take a message's domain prefix and its body, and are the only code that makes or checks a
 // signature. Both build the signed bytes with [SignedBytes], the one place a domain prefix, a suite name and a
@@ -22,5 +22,7 @@
 //
 // A key file holds one key text, and its readers trim the space, tab, line feed and carriage return around it,
 // JSON's whitespace, and nothing else. A pin, the policy public key a service trusts, is kept as its text and
-// compared with a keyring's policy key as text. No error here quotes a key.
+// compared with a keyring's policy key as text. No error here quotes a key, and no print of a [Private] writes its
+// text or its seed, wherever the value sits: see [Private] for how, and [Public] for what is and is not kept out
+// of output for a public key.
 package keys

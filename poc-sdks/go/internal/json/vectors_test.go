@@ -37,7 +37,7 @@ func TestLimits(t *testing.T) {
 // TestWire reads each wire case as the token of its bytes, by steps 1 to 3. A value that reads writes
 // back as the same bytes, since they are canonical.
 func TestWire(t *testing.T) {
-	vectors.Load(t, "json.json").Get("wire").Each(func(name string, c vectors.Node) {
+	vectors.Load(t, "json.json").Get("wire").Counted(91).Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
 			b := input(t, c)
@@ -58,7 +58,7 @@ func TestWire(t *testing.T) {
 
 // TestFile reads each file case as a file: steps 1 and 2, with the file limit.
 func TestFile(t *testing.T) {
-	vectors.Load(t, "json.json").Get("file").Each(func(name string, c vectors.Node) {
+	vectors.Load(t, "json.json").Get("file").Counted(49).Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
 			v, err := json.ReadFile(input(t, c))
@@ -70,7 +70,7 @@ func TestFile(t *testing.T) {
 // TestFileFormat writes each case's value as a file, which gives its file text, and reads the text back,
 // which gives the value. The text holds the members in canonical order, which a case's value need not.
 func TestFileFormat(t *testing.T) {
-	vectors.Load(t, "json.json").Get("fileFormat").Each(func(name string, c vectors.Node) {
+	vectors.Load(t, "json.json").Get("fileFormat").Counted(9).Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
 			want := c.Get("file").Str()

@@ -6,9 +6,13 @@ package keys_test
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/gob"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,7 +52,7 @@ func relabel(t *testing.T, s, suite string) string {
 // TestVectorKeys reads every key v5.json lists, which VectorKey derives from its name: each is a key text in the
 // suite ed25519, the public one usable, and the private key's own public key is the one listed.
 func TestVectorKeys(t *testing.T) {
-	vectors.Load(t, "v5.json").Get("keys").Each(func(name string, k vectors.Node) {
+	vectors.Load(t, "v5.json").Get("keys").Counted(9).Each(func(name string, k vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			k := k.With(t)
 			wantPriv, wantPub := vectors.VectorKey(t, name)
@@ -193,7 +197,7 @@ func TestParsePrivateRefuses(t *testing.T) {
 			if quotes(t, err.Error(), privText) || quotes(t, err.Error(), pubText) {
 				t.Fatalf("the refusal quotes the key: %v", err)
 			}
-			if key != (keys.Private{}) {
+			if !key.IsZero() {
 				t.Fatal("a refusal came with a key")
 			}
 		})
@@ -229,31 +233,173 @@ func TestPublicBytesAreHeldToRuleOne(t *testing.T) {
 	}
 }
 
-// TestKeysPrintNoText checks that formatting a key, by any verb, writes its suite and nothing of its text.
-func TestKeysPrintNoText(t *testing.T) {
-	privText, pubText := vectors.VectorKey(t, "pi")
-	priv, _ := keys.ParsePrivate(privText)
-	pub, _ := keys.ParsePublic(pubText)
-	type holder struct {
-		Key  keys.Private
-		Pub  keys.Public
-		Ring map[string]keys.Public
+// leaks reports how out, something printed or encoded, gives away the private key whose key text is privText,
+// or "" when it does not: the key's base64url with or without its suite name, or the first eight bytes of its
+// seed as any verb, or base64, would write them.
+func leaks(t *testing.T, out, privText string) string {
+	t.Helper()
+	if strings.Contains(out, bare(t, privText)) {
+		return "the key text"
 	}
-	h := holder{Key: priv, Pub: pub, Ring: map[string]keys.Public{"pi": pub}}
-	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d"} {
-		for _, v := range []any{priv, &priv, pub, h, &h, []keys.Private{priv}} {
-			out := fmt.Sprintf(verb, v)
-			if quotes(t, out, privText) || quotes(t, out, pubText) {
-				t.Errorf("%s of %T writes key text: %s", verb, v, out)
+	seed := decode(t, bare(t, privText))[16:]
+	for _, verb := range []string{"%v", "%d", "%x", "%X", "% x", "%#x", "%b", "%08b", "%o", "%c", "%q", "%U", "%s"} {
+		needle := strings.Trim(fmt.Sprintf(verb, seed[:8]), "[]")
+		if len(needle) >= 8 && strings.Contains(out, needle) {
+			return "the seed's bytes as " + verb + " writes them"
+		}
+	}
+	for _, enc := range []*base64.Encoding{base64.RawURLEncoding, base64.StdEncoding} {
+		if strings.Contains(out, enc.EncodeToString(seed[:9])) {
+			return "the seed's bytes in base64"
+		}
+	}
+	return ""
+}
+
+// hidden holds a private key in an unexported field, as the processor's material and a partner's sessions do:
+// fmt reads such a field by reflection and calls none of the value's methods.
+type hidden struct {
+	key keys.Private
+	pub keys.Public
+}
+
+// shown holds one in an exported field, where fmt calls the value's Format.
+type shown struct {
+	Key keys.Private
+}
+
+// TestNoPrintWritesAPrivateKey prints and encodes a private key every way the standard library offers, held
+// every way a program holds one, and finds nothing of its text or its seed in what is written: by each fmt
+// verb, %p among them; by value and by pointer; alone, in a struct's exported field and in an unexported one, in
+// a slice, a map and an array; through fmt.Sprint, Sprintln and Errorf; through encoding/json and encoding/gob;
+// and through both of log/slog's handlers.
+func TestNoPrintWritesAPrivateKey(t *testing.T) {
+	privText, _ := vectors.VectorKey(t, "pi")
+	priv, err := keys.ParsePrivate(privText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leaks(t, "x "+privText+" y", privText) == "" || leaks(t, fmt.Sprint(decode(t, bare(t, privText))[16:]), privText) == "" {
+		t.Fatal("the leak check does not find the key text, or the seed printed as bytes")
+	}
+	h := hidden{key: priv, pub: priv.Public()}
+	holders := map[string]any{
+		"the key":                         priv,
+		"a pointer to it":                 &priv,
+		"an exported field":               shown{priv},
+		"a pointer to an exported field":  &shown{priv},
+		"an unexported field":             h,
+		"a pointer to an unexported one":  &h,
+		"a slice":                         []keys.Private{priv},
+		"a slice of unexported holders":   []hidden{h},
+		"a map":                           map[string]keys.Private{"pi": priv},
+		"a map of unexported holders":     map[string]hidden{"pi": h},
+		"an array":                        [1]keys.Private{priv},
+		"an array of unexported holders":  [1]hidden{h},
+		"a pointer to an array":           &[1]keys.Private{priv},
+		"an interface in a struct":        struct{ v any }{priv},
+		"a nested unexported holder":      struct{ inner hidden }{h},
+		"a pointer inside an unexported":  struct{ p *keys.Private }{&priv},
+		"a stamper-shaped struct pointer": &struct{ Key keys.Private }{priv},
+	}
+	verbs := []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%b", "%o", "%c", "%U", "%T", "%e", "% x",
+		"%#x", "%08b", "%p", "%t", "%g", "%O", "%!"}
+	for name, v := range holders {
+		for _, verb := range verbs {
+			if how := leaks(t, fmt.Sprintf(verb, v), privText); how != "" {
+				t.Errorf("%s of %s writes %s", verb, name, how)
 			}
+		}
+		for path, out := range map[string]string{
+			"fmt.Sprint":   fmt.Sprint(v),
+			"fmt.Sprintln": fmt.Sprintln(v),
+			"fmt.Errorf":   fmt.Errorf("the key is %v, %+v, %s", v, v, v).Error(),
+			"fmt.Append":   string(fmt.Append(nil, v)),
+		} {
+			if how := leaks(t, out, privText); how != "" {
+				t.Errorf("%s of %s writes %s", path, name, how)
+			}
+		}
+		if b, err := json.Marshal(v); err == nil {
+			if how := leaks(t, string(b), privText); how != "" {
+				t.Errorf("encoding/json of %s writes %s", name, how)
+			}
+		}
+		var gobbed bytes.Buffer
+		if err := gob.NewEncoder(&gobbed).Encode(v); err == nil {
+			// gob writes bytes, not text: the seed itself, and the text, are looked for as they are.
 			seed := decode(t, bare(t, privText))[16:]
-			if strings.Contains(out, fmt.Sprintf("%x", seed[:8])) || strings.Contains(out, fmt.Sprint(seed[:8])[1:15]) {
-				t.Errorf("%s of %T writes the seed's bytes: %s", verb, v, out)
+			if bytes.Contains(gobbed.Bytes(), seed[:8]) || bytes.Contains(gobbed.Bytes(), []byte(bare(t, privText))) {
+				t.Errorf("encoding/gob of %s writes the key", name)
+			}
+		}
+		for handler, make := range map[string]func(*bytes.Buffer) slog.Handler{
+			"slog's text handler": func(b *bytes.Buffer) slog.Handler { return slog.NewTextHandler(b, nil) },
+			"slog's JSON handler": func(b *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(b, nil) },
+		} {
+			var logged bytes.Buffer
+			log := slog.New(make(&logged))
+			log.Info("a key", "key", v)
+			log.Info(fmt.Sprintf("a key %v", v), slog.Any("key", v), slog.Group("g", slog.Any("key", v)))
+			if how := leaks(t, logged.String(), privText); how != "" {
+				t.Errorf("%s, given %s, writes %s", handler, name, how)
 			}
 		}
 	}
-	if got := fmt.Sprint(priv); got != "keys.Private(ed25519)" {
-		t.Errorf("a private key prints as %q", got)
+	// The readable form, where fmt calls the key's methods: the suite alone.
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%d", "%x"} {
+		if got := fmt.Sprintf(verb, priv); got != "keys.Private(ed25519)" {
+			t.Errorf("%s of a private key prints %q", verb, got)
+		}
+		if got := fmt.Sprintf(verb, priv.Public()); got != "keys.Public(ed25519)" {
+			t.Errorf("%s of a public key prints %q", verb, got)
+		}
+	}
+	// A public key's text is no secret, and a struct that holds one in an unexported field prints it, as the
+	// type's comment says: this pins what is so, so that the comment stays true.
+	_, pubText := vectors.VectorKey(t, "pi")
+	if !strings.Contains(fmt.Sprintf("%v", h), bare(t, pubText)) {
+		t.Error("a public key in an unexported field is no longer printed: its type's comment says it is")
+	}
+	if strings.Contains(fmt.Sprintf("%v %+v %#v", shown{priv}, []keys.Public{priv.Public()}, priv.Public()), bare(t, pubText)) {
+		t.Error("a public key printed through its own Format writes its text")
+	}
+}
+
+// TestTheZeroPrivateKey is no key: IsZero says so, it has no text or public key, and nothing signs with it.
+func TestTheZeroPrivateKey(t *testing.T) {
+	var zero keys.Private
+	if !zero.IsZero() || zero.Text() != "" || zero.Suite() != "" || zero.Public() != (keys.Public{}) {
+		t.Fatal("the zero Private is not empty")
+	}
+	if got := fmt.Sprint(zero); got != "keys.Private()" {
+		t.Errorf("the zero Private prints %q", got)
+	}
+	privText, _ := vectors.VectorKey(t, "pi")
+	if priv, err := keys.ParsePrivate(privText); err != nil || priv.IsZero() {
+		t.Fatalf("a key read from its text is zero: %v", err)
+	}
+}
+
+// TestASignatureUnderAnotherKindsPrefixDoesNotVerify signs one body under one message kind's real prefix and
+// offers it under another's, with the same key and the same body: the prefix is the one thing that differs, so
+// a verifier that took any kind's prefix for its own would accept each.
+func TestASignatureUnderAnotherKindsPrefixDoesNotVerify(t *testing.T) {
+	privText, _ := vectors.VectorKey(t, "pi")
+	priv, _ := keys.ParsePrivate(privText)
+	prefixes := []string{"paztport-stamp\n", "paztport-root\n", "paztport-keyring\n", "paztport-reply-cert\n",
+		"paztport-session-reply\n", "paztport-event\n"}
+	body := []byte(`{"body":1}`)
+	for _, signed := range prefixes {
+		sig, err := keys.Sign(priv, signed, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, offered := range prefixes {
+			if got := keys.Verify(priv.Public(), offered, body, sig); got != (offered == signed) {
+				t.Errorf("signed under %q, offered under %q: Verify = %v", signed, offered, got)
+			}
+		}
 	}
 }
 
@@ -267,7 +413,7 @@ func TestGenerate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
-	if a == b || a.Text() == b.Text() {
+	if a.IsZero() || b.IsZero() || a.Public() == b.Public() || a.Text() == b.Text() {
 		t.Fatal("Generate gave one key twice")
 	}
 	if !strings.HasPrefix(a.Text(), "ed25519.MC4CAQAwBQYDK2VwBCIEI") ||
@@ -275,7 +421,7 @@ func TestGenerate(t *testing.T) {
 		t.Fatal("a generated key is not an ed25519 key text over the PKCS#8 and SPKI layouts")
 	}
 	again, err := keys.ParsePrivate(a.Text())
-	if err != nil || again != a {
+	if err != nil || again.Text() != a.Text() || again.Public() != a.Public() {
 		t.Fatalf("a generated key does not read back as itself: %v", err)
 	}
 	sig, err := keys.Sign(a, domain, []byte("body"))

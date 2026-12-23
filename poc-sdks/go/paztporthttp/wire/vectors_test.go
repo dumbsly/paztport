@@ -171,7 +171,7 @@ func TestResponseVectors(t *testing.T) {
 // the request has no binding.
 func TestHTTPBindingRefusals(t *testing.T) {
 	found := 0
-	vectors.Load(t, "json.json").Get("bindings").Each(func(name string, c vectors.Node) {
+	vectors.Load(t, "json.json").Get("bindings").Counted(12).Each(func(name string, c vectors.Node) {
 		if c.Get("binding").Str() != "http" {
 			return
 		}

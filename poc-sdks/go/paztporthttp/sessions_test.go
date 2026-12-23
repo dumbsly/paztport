@@ -6,7 +6,10 @@ package paztporthttp
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"slices"
@@ -16,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/influence"
+	"github.com/dumbsly/paztport/poc-sdks/go/internal/b64"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/json"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
@@ -1086,6 +1090,96 @@ func TestPinnedClientKeysAreRefusedOrKeptByWhatTheyHold(t *testing.T) {
 		a := only.ServeHandshake(vectors.RulesHandshakeBody(t, name), rulesPeer(t, "shop"))
 		if r := opened(t, a); r.Status != session.StatusUnsafe {
 			t.Errorf("the request %s opens a session that is %s, want unsafe", name, r.Status)
+		}
+	}
+}
+
+// TestTheEntryKeyIsTheKeyringsAndTheCertificates refuses, at construction, a partner whose entry key is not the
+// key its keyring holds for its entry service, or whose reply certificate is for another service or key: each
+// would sign replies no client accepts. Each configuration is the good one with one thing changed, and no
+// refusal quotes a key.
+func TestTheEntryKeyIsTheKeyringsAndTheCertificates(t *testing.T) {
+	now := int64(vectorNow)
+	good := pspConfig(t, &now, 16, 60000)
+	newSessions(t, good)
+	other, _ := vectorkey.Rules(t, "payment")
+	entryText := good.Keyring.Services[good.Entry]
+	for _, tc := range []struct {
+		name, want string
+		edit       func(*SessionsConfig)
+	}{
+		{"another service's key as the entry key", "SessionsConfig.EntryKey is not the key",
+			func(c *SessionsConfig) { c.EntryKey = other }},
+		{"an entry service the keyring does not hold", "holds no key for SessionsConfig.Entry",
+			func(c *SessionsConfig) { c.Entry = "elsewhere" }},
+		{"a certificate for another service", "SessionsConfig.ReplyCert is not for SessionsConfig.Entry",
+			func(c *SessionsConfig) { c.ReplyCert.Svc = "payment" }},
+		{"a certificate for another key", "SessionsConfig.ReplyCert is for another key",
+			func(c *SessionsConfig) { c.ReplyCert.Key = other.Public().Text() }},
+		// The same bytes under another suite's name are another key: keys are compared as text.
+		{"a certificate for the entry key's bytes under another suite", "SessionsConfig.ReplyCert is for another key",
+			func(c *SessionsConfig) { c.ReplyCert.Key = vectorkey.Relabel(t, entryText, "mldsa44") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := good
+			tc.edit(&cfg)
+			s, err := NewSessions(cfg)
+			if err == nil || s != nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("NewSessions = %v, %v; want a refusal saying %q", s, err, tc.want)
+			}
+			if strings.Contains(err.Error(), "MCow") || strings.Contains(err.Error(), "MC4CAQAw") {
+				t.Fatalf("the refusal quotes a key: %v", err)
+			}
+		})
+	}
+}
+
+// TestNoPrintOfSessionsWritesTheEntryKey prints a partner's sessions, which hold the entry service's private key
+// in an unexported field, by every verb and through both of log/slog's handlers: nothing written holds the key's
+// text without its suite, or its seed's bytes in decimal, hex or base64.
+func TestNoPrintOfSessionsWritesTheEntryKey(t *testing.T) {
+	now := int64(vectorNow)
+	cfg := pspConfig(t, &now, 16, 60000)
+	s := newSessions(t, cfg)
+	text := cfg.EntryKey.Text()
+	pkcs8, err := b64.Decode(vectorkey.Bare(t, text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := pkcs8[16:]
+	leak := func(out string) string {
+		if strings.Contains(out, vectorkey.Bare(t, text)) {
+			return "the key text"
+		}
+		for _, verb := range []string{"%v", "%d", "%x", "%X", "% x", "%b", "%o", "%q", "%s"} {
+			if needle := strings.Trim(fmt.Sprintf(verb, seed[:8]), "[]"); len(needle) >= 8 && strings.Contains(out, needle) {
+				return "the seed as " + verb + " writes bytes"
+			}
+		}
+		if strings.Contains(out, b64.Encode(seed[:9])) || strings.Contains(out, base64.StdEncoding.EncodeToString(seed[:9])) {
+			return "the seed in base64"
+		}
+		return ""
+	}
+	if leak(fmt.Sprint(seed)) == "" || leak(text) == "" {
+		t.Fatal("the leak check does not find the seed printed as bytes, or the key text")
+	}
+	holders := map[string]any{"the sessions": s, "a holder": struct{ s *Sessions }{s}, "the configuration": cfg, "its pointer": &cfg}
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%b", "%o", "%c", "%U", "%p"} {
+		for name, v := range holders {
+			if how := leak(fmt.Sprintf(verb, v)); how != "" {
+				t.Errorf("%s of %s writes %s", verb, name, how)
+			}
+		}
+	}
+	for name, make := range map[string]func(*bytes.Buffer) slog.Handler{
+		"slog's text handler": func(b *bytes.Buffer) slog.Handler { return slog.NewTextHandler(b, nil) },
+		"slog's JSON handler": func(b *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(b, nil) },
+	} {
+		var logged bytes.Buffer
+		slog.New(make(&logged)).Info("sessions", "sessions", s, "config", cfg)
+		if how := leak(logged.String()); how != "" {
+			t.Errorf("%s writes %s", name, how)
 		}
 	}
 }

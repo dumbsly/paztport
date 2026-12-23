@@ -13,9 +13,10 @@ one signature suite, `ed25519`. It replays `spec/vectors/v5.json` but for
 the [MCP profile](../spec/README.md#the-mcp-profile)'s sections,
 `influence.response`, and the `influence.request` cases whose `served` is not
 empty; `json.json` but for `jcs` and its MCP bindings; and `http-v5.json`,
-`events.json`, `intent.json` and `ed25519.json` in full, but for
-`http-v5.json`'s `operations.receive`, since the receiver does not confirm
-operations. The SDK leaves out:
+`events.json`, `intent.json` and `ed25519.json` in full. In
+`http-v5.json`'s `operations.receive` the test plays the embedder: the receiver
+does not work out which operation a request is for, so the test gives it the
+name its routing would. The SDK leaves out:
 
 - **The MCP profile**, local steps included.
 - **Any integration.** It sends nothing, logs nothing, publishes no events and
@@ -61,7 +62,11 @@ replace github.com/dumbsly/paztport/poc-sdks/go => ../path/to/poc-sdks/go
   a line feed, the body) or reaches Ed25519. A malformed key text is an error. A
   key text in a suite the SDK does not implement, or whose `ed25519` bytes are
   not a key, reads as a key that is not `Usable` and verifies nothing. Keys
-  compare as text, with `==`, and print as their suite alone.
+  compare as text: a `Public` with `==`, a `Private` by its `Public`, and
+  `Private.IsZero` tells the zero value. No print, log or encoding of a
+  `Private`, or of a value that holds one, writes its text or its seed. A
+  `Public` prints as its suite alone where `fmt` calls its methods; a struct
+  that holds one in an unexported field prints its text.
 - `policy`: the signed keyring, signed root and reply certificate, routes, the
   salted Merkle tree and proof bundles, and their files; and operation tables
   (`OperationTable`, read with `ReadOperationTable` or `LoadOperationTable`),
@@ -144,7 +149,12 @@ The packages decide; the code that embeds them carries out what they decide:
   and never quoting it: a file written for an earlier wire version, whose key
   names no suite, is one, and the keys are made again. A service's own private
   key in a suite the SDK does not implement is an error. `boundary.New` refuses a
-  partner policy key it cannot use. `paztporthttp.NewSessions` refuses a pinned
+  partner policy key, or a policy key of the egress's own, that is not a public
+  key it can use: the egress sends its own in every handshake, so a private
+  key's text is refused there before any is built. It also refuses a stamper
+  with no key. `paztporthttp.NewSessions` refuses an entry key that is not the
+  one its keyring holds for the entry service, and a reply certificate for
+  another service or another key. It refuses a pinned
   client policy key that is not a key text, or is in `ed25519` with bytes that are
   not a public key (a private key's text among them), and keeps one in a suite the
   SDK does not implement: nothing verifies under it, so that client's sessions

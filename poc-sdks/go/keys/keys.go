@@ -31,6 +31,11 @@ var (
 // Public is a public key as its key text gives it: the suite the text names, and the key when this package can
 // use it. The zero Public is no key and verifies nothing. A Public never changes, and two are equal, by ==,
 // exactly when their key texts are.
+//
+// A public key's text is not a secret, and a Public stays a plain comparable value, so its text is kept out of
+// output only where fmt calls its methods: printed itself, or in an exported field, a slice or a map, String and
+// Format write its suite alone. A struct that holds a Public in an unexported field, as a verifier holds its
+// keyrings, prints the key's text when the struct is printed, since fmt reads such a field by reflection.
 type Public struct {
 	text   string
 	suite  string
@@ -39,12 +44,25 @@ type Public struct {
 }
 
 // Private is a private key this process signs with, and its public key. The zero Private is no key: [Sign]
-// refuses it. A Private never changes. Its text is the secret: nothing in this module prints it, and its String
-// and Format give the suite alone, whatever the verb.
+// refuses it, and [Private.IsZero] reports it. A Private never changes. It does not compare with ==: ask IsZero,
+// or compare two keys' [Private.Public].
+//
+// The key's text and seed are the secret, and they are held where neither fmt nor log/slog looks: behind a
+// function, which both print as an address under every verb. So no print of a Private writes them, whether it is
+// printed itself, by value or by pointer, or sits in a struct, a slice, a map or an array, in an exported field
+// or an unexported one, where fmt reads a value by reflection and calls none of its methods. encoding/json and
+// encoding/gob find no exported field and write nothing of it. String and Format give the readable form, the
+// suite alone. The one way the text leaves a Private is [Private.Text]. Its public key is no secret, and a print
+// that reads a Private by reflection writes that key's text, as it does a [Public]'s.
 type Private struct {
+	held func() *secret // nil for the zero Private
+	pub  Public
+}
+
+// secret is what a Private holds behind its function.
+type secret struct {
 	text string
 	key  [ed25519PrivateSize]byte // the Ed25519 seed, then the public key, as crypto/ed25519 holds a private key
-	pub  Public
 }
 
 // IsKeyText reports whether s is a key text by its grammar alone (spec wire.md, Suites): a suite name, which
@@ -133,7 +151,8 @@ func (p Public) String() string {
 	return "keys.Public(" + p.suite + ")"
 }
 
-// Format writes String for every verb, so that no verb, %#v and %d among them, prints the key's fields.
+// Format writes String for every verb fmt hands it, %#v and %d among them. It is not called for a Public read
+// through an unexported field, or for %p of the value, which print the fields: see [Public].
 func (p Public) Format(f fmt.State, _ rune) {
 	io.WriteString(f, p.String())
 }
@@ -158,7 +177,8 @@ func ParsePrivate(keyText string) (Private, error) {
 		// The public key is written by this package from 32 bytes, so it always reads.
 		return Private{}, errNotPrivate
 	}
-	return Private{text: keyText, key: key, pub: public}, nil
+	held := &secret{text: keyText, key: key}
+	return Private{held: func() *secret { return held }, pub: public}, nil
 }
 
 // Generate returns a new private key in the suite [Ed25519], from the system's random source.
@@ -170,9 +190,17 @@ func Generate() (Private, error) {
 	return ParsePrivate(Ed25519 + "." + b64.Encode(der))
 }
 
+// IsZero reports whether k is the zero Private, which is no key.
+func (k Private) IsZero() bool {
+	return k.held == nil
+}
+
 // Text returns the private key's key text, the secret a key file holds: "" for the zero Private.
 func (k Private) Text() string {
-	return k.text
+	if k.held == nil {
+		return ""
+	}
+	return k.held().text
 }
 
 // Suite returns the name of the key's suite: "" for the zero Private.
@@ -191,7 +219,8 @@ func (k Private) String() string {
 	return "keys.Private(" + k.pub.suite + ")"
 }
 
-// Format writes String for every verb, so that no verb, %#v and %d among them, prints the secret's fields.
+// Format writes String, the readable form, for every verb fmt hands it. Where fmt does not call it, a Private in
+// an unexported field or %p of the value, the secret is still not printed: it is behind a function. See [Private].
 func (k Private) Format(f fmt.State, _ rune) {
 	io.WriteString(f, k.String())
 }
@@ -254,10 +283,10 @@ func SignedBytes(domain, suite string, body []byte) []byte {
 // Sign returns key's signature, by its suite, over the signed bytes of body under domain ([SignedBytes]). It
 // refuses the zero Private, which is no key.
 func Sign(key Private, domain string, body []byte) ([]byte, error) {
-	if key.pub.suite != Ed25519 || !key.pub.usable {
+	if key.held == nil || key.pub.suite != Ed25519 || !key.pub.usable {
 		return nil, errNoSigning
 	}
-	return ed25519Sign(key.key, SignedBytes(domain, key.pub.suite, body)), nil
+	return ed25519Sign(key.held().key, SignedBytes(domain, key.pub.suite, body)), nil
 }
 
 // Verify reports whether sig is pub's signature, by pub's suite, over the signed bytes of body under domain

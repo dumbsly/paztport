@@ -196,7 +196,7 @@ func TestReplyCert(t *testing.T) {
 // written, proven against the root, read again from its header, and written back as that header.
 func TestMerkle(t *testing.T) {
 	m := vectors.Load(t, "v5.json").Get("merkle")
-	m.Get("leaves").Each(func(name string, l vectors.Node) {
+	m.Get("leaves").Counted(3).Each(func(name string, l vectors.Node) {
 		h, err := policy.LeafHash(decode(t, l.Get("salt").Str()), l.Get("path").Str())
 		if err != nil {
 			t.Fatalf("leaf %s: LeafHash: %v", name, err)
@@ -205,7 +205,7 @@ func TestMerkle(t *testing.T) {
 			t.Errorf("leaf %s: LeafHash = %s, want %s", name, got, want)
 		}
 	})
-	m.Get("nodes").Each(func(name string, n vectors.Node) {
+	m.Get("nodes").Counted(1).Each(func(name string, n vectors.Node) {
 		h := policy.NodeHash(decode(t, n.Get("left").Str()), decode(t, n.Get("right").Str()))
 		if got, want := b64.Encode(h), n.Get("hash").Str(); got != want {
 			t.Errorf("node %s: NodeHash = %s, want %s", name, got, want)
@@ -248,7 +248,7 @@ func TestMerkle(t *testing.T) {
 			}
 		})
 	})
-	if proofs == 0 || headers.Len() != proofs {
+	if proofs != 3 || headers.Len() != proofs {
 		t.Fatalf("%d proofs and %d headers, want as many of each and some", proofs, headers.Len())
 	}
 }
@@ -257,7 +257,7 @@ func TestMerkle(t *testing.T) {
 // WTF-8 bytes, has no UTF-8 form, so it has no leaf.
 func TestMerkleLeafBinding(t *testing.T) {
 	found := 0
-	vectors.Load(t, "json.json").Get("bindings").Each(func(name string, c vectors.Node) {
+	vectors.Load(t, "json.json").Get("bindings").Counted(12).Each(func(name string, c vectors.Node) {
 		if c.Get("binding").Str() != "merkleLeaf" {
 			return
 		}
@@ -283,7 +283,7 @@ func TestMerkleLeafBinding(t *testing.T) {
 func TestFileFormat(t *testing.T) {
 	kinds := map[string]bool{}
 	kindRefusals := 0
-	vectors.Load(t, "json.json").Get("fileFormat").Each(func(name string, c vectors.Node) {
+	vectors.Load(t, "json.json").Get("fileFormat").Counted(9).Each(func(name string, c vectors.Node) {
 		if c.Get("kind").IsNull() {
 			return
 		}

@@ -143,7 +143,7 @@ func TestBindResponse(t *testing.T) {
 // UTF-8, and the binding refuses it.
 func TestBindingRefusals(t *testing.T) {
 	found := map[string]int{}
-	vectors.Load(t, "json.json").Get("bindings").Each(func(name string, c vectors.Node) {
+	vectors.Load(t, "json.json").Get("bindings").Counted(12).Each(func(name string, c vectors.Node) {
 		kind := c.Get("binding").Str()
 		if kind != "prompt" && kind != "response" {
 			return
@@ -191,7 +191,7 @@ func fields(n vectors.Node) stamp.Stamp {
 // TestBlocksRead replays v5.json's blocks.read: each token reads as a request's blocks exactly when the case
 // says OK, and where it does the blocks' wire bytes are the canonical bytes of the case's blocks.
 func TestBlocksRead(t *testing.T) {
-	cases := vectors.Load(t, "v5.json").Get("blocks").Get("read")
+	cases := vectors.Load(t, "v5.json").Get("blocks").Get("read").Counted(25)
 	if cases.Len() == 0 {
 		t.Fatal("v5.json has no blocks.read case")
 	}
@@ -239,7 +239,7 @@ func TestBlocksRead(t *testing.T) {
 // TestBlocksCommit replays v5.json's blocks.commit: each block's wire bytes are its jcs and its commitment
 // is its ext.
 func TestBlocksCommit(t *testing.T) {
-	cases := vectors.Load(t, "v5.json").Get("blocks").Get("commit")
+	cases := vectors.Load(t, "v5.json").Get("blocks").Get("commit").Counted(5)
 	if cases.Len() == 0 {
 		t.Fatal("v5.json has no blocks.commit case")
 	}

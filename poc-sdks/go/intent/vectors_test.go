@@ -17,7 +17,7 @@ import (
 // TestItems replays intent.json's items: ParseItem refuses an item exactly when the case's facts are null, and
 // otherwise gives each fact name with the JCS text of its value.
 func TestItems(t *testing.T) {
-	cases := vectors.Load(t, "intent.json").Get("items")
+	cases := vectors.Load(t, "intent.json").Get("items").Counted(19)
 	if cases.Len() == 0 {
 		t.Fatal("intent.json has no items cases")
 	}
@@ -53,7 +53,7 @@ func TestItems(t *testing.T) {
 // TestRequests replays intent.json's requests: ReadRequest and Require each give the answer the case records for
 // them on their own, over the hand-over the case describes.
 func TestRequests(t *testing.T) {
-	cases := vectors.Load(t, "intent.json").Get("requests")
+	cases := vectors.Load(t, "intent.json").Get("requests").Counted(25)
 	if cases.Len() == 0 {
 		t.Fatal("intent.json has no requests cases")
 	}

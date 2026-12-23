@@ -14,7 +14,7 @@ import (
 )
 
 func TestVectors(t *testing.T) {
-	vectors.Load(t, "json.json").Get("base64url").Each(func(name string, c vectors.Node) {
+	vectors.Load(t, "json.json").Get("base64url").Counted(139).Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
 			got, err := b64.Decode(c.Get("text").Str())

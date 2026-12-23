@@ -234,7 +234,7 @@ func TestStatusVectors(t *testing.T) {
 func TestDeriveIDVectors(t *testing.T) {
 	v5 := vectors.Load(t, "v5.json")
 	inputs := map[string][]byte{}
-	section(t, v5, "fixedInputs").Each(func(name string, in vectors.Node) {
+	section(t, v5, "fixedInputs").Counted(5).Each(func(name string, in vectors.Node) {
 		b := make([]byte, in.Get("length").Int())
 		for i := range b {
 			b[i] = byte(in.Get("start").Int() + int64(i))
@@ -248,7 +248,7 @@ func TestDeriveIDVectors(t *testing.T) {
 	policyKey := d.Get("keys").Get("clientPolicyKey").Str()
 	keyring := map[string]string{}
 	d.Get("keys").Get("clientKeyring").Each(func(svc string, key vectors.Node) { keyring[svc] = key.Str() })
-	section(t, d, "cases").Each(func(name string, c vectors.Node) {
+	section(t, d, "cases").Counted(5).Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
 			sig := func(member string) []byte {

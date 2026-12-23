@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -1065,6 +1066,81 @@ func TestCertificateForEntry(t *testing.T) {
 		wire := h.sign(t, h.req, reply, h.signer)
 		if got := session.CheckReply(wire, h.req, h.pin, h.entry, h.now, session.Requirement{}); got != want {
 			t.Errorf("a certificate for %s with the entry's key: CheckReply = %s, want %s", svc, got, want)
+		}
+	}
+}
+
+// TestKeysThatDifferOnlyInSuiteAreDifferentKeys checks that a key is compared as its text, suite and all. The
+// same bytes named under another suite are another key: a certificate that names them for the entry service
+// does not certify the keyring's entry key, though the policy key signed it and the entry key signed the
+// reply, and a server that pinned them has not pinned the client's policy key.
+func TestKeysThatDifferOnlyInSuiteAreDifferentKeys(t *testing.T) {
+	h := attestedHandshake(t)
+	entryKey := h.reply.ServerKeyring[h.entry]
+	bare, found := strings.CutPrefix(entryKey, "ed25519.")
+	if !found {
+		t.Fatalf("the keyring's entry key %s is not an ed25519 key", entryKey)
+	}
+	relabelled := "mldsa44." + bare
+	for _, c := range []struct {
+		ring, cert string // the key the keyring holds for the entry service, and the key the certificate names
+		want       session.Check
+	}{
+		{entryKey, entryKey, session.Attested},
+		{entryKey, relabelled, session.BadSignature},
+		{relabelled, entryKey, session.BadSignature},
+	} {
+		cert, err := policy.IssueReplyCert(h.pin, h.entry, c.cert, h.reply.ServerReplyCert.NotAfter, h.server)
+		if err != nil {
+			t.Fatalf("IssueReplyCert: %v", err)
+		}
+		services := maps.Clone(h.reply.ServerKeyring)
+		services[h.entry] = c.ring
+		ring, err := policy.SignKeyring(services, h.pin, *h.reply.ServerKeyringNotAfter, h.server)
+		if err != nil {
+			t.Fatalf("SignKeyring: %v", err)
+		}
+		if !cert.Verifies(h.pin) || !ring.Verifies(h.pin) {
+			t.Fatalf("the certificate for %s or the keyring holding %s does not verify under the policy key", c.cert, c.ring)
+		}
+		reply := h.reply
+		reply.ServerReplyCert, reply.ServerKeyring, reply.ServerKeyringSig = &cert, services, &ring.Sig
+		wire := h.sign(t, h.req, reply, h.signer)
+		if got := session.CheckReply(wire, h.req, h.pin, h.entry, h.now, session.Requirement{}); got != c.want {
+			t.Errorf("a keyring holding %s and a certificate for %s: CheckReply = %s, want %s", c.ring, c.cert, got, c.want)
+		}
+	}
+
+	v5 := vectors.Load(t, "v5.json")
+	var c vectors.Node
+	v5.Get("sessionStatus").Each(func(name string, n vectors.Node) {
+		if name == "attested" {
+			c = n.With(t)
+		}
+	})
+	req, err := session.ReadRequest(c.Get("requestToken").Str())
+	if err != nil {
+		t.Fatalf("ReadRequest: %v", err)
+	}
+	root, err := policy.ParseRootFile([]byte(c.Get("serverRootFile").Str()))
+	if err != nil {
+		t.Fatalf("ParseRootFile: %v", err)
+	}
+	kf, err := policy.ParseKeyringFile([]byte(c.Get("serverKeyringFile").Str()))
+	if err != nil {
+		t.Fatalf("ParseKeyringFile: %v", err)
+	}
+	own, now := pub(t, v5, "server-policy"), c.Get("now").Int()
+	clientBare, found := strings.CutPrefix(req.ClientPolicyKey, "ed25519.")
+	if !found {
+		t.Fatalf("the client's policy key %s is not an ed25519 key", req.ClientPolicyKey)
+	}
+	for pinned, want := range map[string]string{
+		req.ClientPolicyKey:     session.StatusAttested,
+		"mldsa44." + clientBare: session.StatusUnsafe,
+	} {
+		if got := session.Status(req, &root, kf, own, []string{pinned}, now); got != want {
+			t.Errorf("a server that pinned %s: Status = %q, want %q", pinned, got, want)
 		}
 	}
 }

@@ -47,7 +47,7 @@ func TestOperationsVectors(t *testing.T) {
 		})
 	}
 
-	ops.Get("refused").Each(func(name string, c vectors.Node) {
+	ops.Get("refused").Counted(34).Each(func(name string, c vectors.Node) {
 		t.Run("refused/"+name, func(t *testing.T) {
 			c := c.With(t)
 			if table, err := policy.ReadOperationTable([]byte(c.Get("file").Str())); err == nil {
@@ -62,7 +62,7 @@ func TestOperationsVectors(t *testing.T) {
 		}
 		return c.Get("query").Str()
 	}
-	ops.Get("match").Each(func(name string, c vectors.Node) {
+	ops.Get("match").Counted(17).Each(func(name string, c vectors.Node) {
 		t.Run("match/"+name, func(t *testing.T) {
 			c := c.With(t)
 			table := readTable(t, c.Get("table").Str())
@@ -78,7 +78,7 @@ func TestOperationsVectors(t *testing.T) {
 			}
 		})
 	})
-	ops.Get("keys").Each(func(name string, c vectors.Node) {
+	ops.Get("keys").Counted(15).Each(func(name string, c vectors.Node) {
 		t.Run("keys/"+name, func(t *testing.T) {
 			c := c.With(t)
 			table := readTable(t, c.Get("table").Str())

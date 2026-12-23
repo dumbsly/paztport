@@ -146,7 +146,7 @@ func TestReceiverRulesVectors(t *testing.T) {
 // TestUnsafeEndpointsVectors replays the rules' unsafeEndpoints: whether an endpoint is switched off
 // for unsafe sessions, a HEAD wherever its GET is.
 func TestUnsafeEndpointsVectors(t *testing.T) {
-	cases := vectors.Rules(t).Get("unsafeEndpoints")
+	cases := vectors.Rules(t).Get("unsafeEndpoints").Counted(8)
 	if cases.Len() == 0 {
 		t.Fatal("the rules have no unsafeEndpoints case")
 	}

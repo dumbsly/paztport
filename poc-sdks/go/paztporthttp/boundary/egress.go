@@ -75,7 +75,9 @@ type Config struct {
 	// egress presents the material it was built with, so renewed files need a new Egress.
 	Root    policy.Root
 	Keyring policy.KeyringFile
-	// PolicyKey is the egress's own policy public key, as its key text: the key the partner pinned.
+	// PolicyKey is the egress's own policy public key, as its key text: the key the partner pinned. Every
+	// handshake sends it to the partner, so it must be a public key this SDK can use: New refuses any other
+	// text, a private key's among them.
 	PolicyKey string
 	// Partner is the partner's entry service, from this side's configuration: the receiver of every
 	// boundary stamp, the service whose key a handshake's reply must be signed by, and the source,
@@ -85,7 +87,8 @@ type Config struct {
 	// checked against it. It must be a key this SDK can use, since nothing verifies under any other.
 	PartnerPolicyKey string
 	// BoundaryKey is the egress's boundary key, influence.KeyLength bytes, which salts the commitments it
-	// sends and never leaves the sender (see influence.LoadBoundaryKey). New keeps its own copy.
+	// sends and never leaves the sender (see influence.LoadBoundaryKey). New keeps its own copy, where no print
+	// of the Egress reaches it. A Config is the embedder's own value: printing one prints this key's bytes.
 	BoundaryKey []byte
 	// IdleMs is how long, in milliseconds, a session no call has used is kept: the next call after it opens
 	// a new one. It must be positive. The spec does not set it; it should be below the partner's own.
@@ -116,9 +119,14 @@ type Config struct {
 // still in use, whose calls are then answered SESSION_UNKNOWN; an embedder that expects such bursts sends
 // one call first.
 type Egress struct {
+	// cfg is the configuration New was given, less its BoundaryKey, which is kept in boundaryKey.
 	cfg Config
 	// bundle holds the one proof the egress sends, its own copy.
 	bundle policy.ProofBundle
+	// boundaryKey returns the egress's own copy of the boundary key. The key sits behind a function so that no
+	// print of an Egress writes its bytes: fmt and log/slog print a function as an address, where they would
+	// print a byte slice in an unexported field byte by byte.
+	boundaryKey func() []byte
 
 	mu      sync.Mutex
 	current *partnerSession
@@ -136,11 +144,15 @@ type partnerSession struct {
 // New returns an egress, with no session open yet, configured by its own copy of cfg, the stamper, keyring
 // and proof included, so that nothing the caller changes later reaches an exchange. It refuses a
 // configuration with no stamper or one whose Svc is empty, a bundle that is not the stamper's service's
-// or holds no proof for the route <Svc>/<Partner>, no partner, no partner policy key or own policy key, either
-// of them text that is not a key text, as an earlier wire version's key with no suite is, a partner policy key
-// this SDK cannot use, in a suite it does not implement or with bytes that are not a public key, under which
-// no reply would ever verify, a boundary key that is not influence.KeyLength bytes, an IdleMs that is not
-// positive, or no clock. No refusal quotes a key.
+// or holds no key (Config.Stamper.Key), a bundle that is not the stamper's service's or holds no proof for the
+// route <Svc>/<Partner>, no partner, no partner policy key or own policy key, a boundary key that is not
+// influence.KeyLength bytes, an IdleMs that is not positive, or no clock.
+//
+// Each of the two policy keys must be a public key this SDK can use: a key text, in a suite it implements, whose
+// bytes are a public key of that suite. Text that is not a key text is refused, as an earlier wire version's key
+// with no suite is; so is a key in a suite the SDK does not implement, under which it could check nothing; and
+// so is a private key's text, which is a key text by its grammar and must never be sent: the egress puts its own
+// PolicyKey in every handshake. No refusal quotes a key.
 func New(cfg Config) (*Egress, error) {
 	if cfg.Stamper == nil || cfg.Stamper.Svc == "" {
 		return nil, errors.New("paztport boundary: Config.Stamper must name the egress service")
@@ -154,12 +166,12 @@ func New(cfg Config) (*Egress, error) {
 		return nil, errors.New("paztport boundary: Config.PartnerPolicyKey must be the partner's pinned policy key")
 	case cfg.PolicyKey == "":
 		return nil, errors.New("paztport boundary: Config.PolicyKey must be the egress's own policy key")
-	case !keys.IsKeyText(cfg.PolicyKey):
-		return nil, errors.New("paztport boundary: Config.PolicyKey is not a key text (<suite>.<base64url>)")
+	case cfg.Stamper.Key.IsZero():
+		return nil, errors.New("paztport boundary: Config.Stamper.Key must be the egress service's private key")
+	case !usable(cfg.PolicyKey):
+		return nil, errors.New("paztport boundary: Config.PolicyKey" + notUsable)
 	case !usable(cfg.PartnerPolicyKey):
-		return nil, errors.New("paztport boundary: Config.PartnerPolicyKey is not a policy key this SDK can use: " +
-			"it is not a key text (<suite>.<base64url>), or is in a suite the SDK does not implement, or its " +
-			"bytes are not a public key of its suite")
+		return nil, errors.New("paztport boundary: Config.PartnerPolicyKey" + notUsable)
 	case len(cfg.BoundaryKey) != influence.KeyLength:
 		return nil, errors.New("paztport boundary: Config.BoundaryKey must be 32 bytes")
 	case cfg.IdleMs < 1:
@@ -174,14 +186,19 @@ func New(cfg Config) (*Egress, error) {
 	stamper := *cfg.Stamper
 	cfg.Stamper = &stamper
 	cfg.Keyring.Services = maps.Clone(cfg.Keyring.Services)
-	cfg.BoundaryKey = bytes.Clone(cfg.BoundaryKey)
+	boundaryKey := bytes.Clone(cfg.BoundaryKey)
+	cfg.BoundaryKey = nil
 	proof.Siblings = slices.Clone(proof.Siblings)
 	bundle := policy.ProofBundle{
 		Service: cfg.Bundle.Service, RootID: cfg.Bundle.RootID, Proofs: map[string]policy.Proof{route: proof},
 	}
 	cfg.Bundle = policy.ProofBundle{}
-	return &Egress{cfg: cfg, bundle: bundle}, nil
+	return &Egress{cfg: cfg, bundle: bundle, boundaryKey: func() []byte { return boundaryKey }}, nil
 }
+
+// notUsable ends the refusal of a policy key New cannot take. It quotes nothing of the key.
+const notUsable = " is not a public key this SDK can use: it is not a key text (<suite>.<base64url>), or is in " +
+	"a suite the SDK does not implement, or its bytes are not a public key of its suite"
 
 // usable reports whether pin is a key text of a public key this SDK can use.
 func usable(pin string) bool {
@@ -311,7 +328,7 @@ func (e *Egress) Begin(
 		bind: bind,
 	}
 	if held, names := e.held(a, added); names {
-		sent, err := influence.Reduce(held, cfg.BoundaryKey, x.inbound[0].RID, cfg.Partner, cfg.Stamper.Svc)
+		sent, err := influence.Reduce(held, e.boundaryKey(), x.inbound[0].RID, cfg.Partner, cfg.Stamper.Svc)
 		if err != nil {
 			return nil, Step{}, err
 		}

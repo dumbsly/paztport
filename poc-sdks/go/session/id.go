@@ -29,6 +29,8 @@ func NewNonce() string {
 // request): its nonce is 16 bytes, and its client root's sig, when it has a root, is canonical base64url, so
 // that there are bytes to hash and the session has an id. A server answers a request that fails this with an
 // error other than Method not found, over HTTP 400 NO_SESSION, and leaves its current session, if any, in place.
+// It is false too for a policy key and keyring with no canonical bytes, which have no id either: text that is
+// not UTF-8, which ParseRequest never returns and only a Request built in code can hold.
 //
 // The length of the root's sig is not looked at: an empty one and one of 63 bytes open a session. A sig of the
 // wrong length for its key's suite is a signature that does not verify, so Status opens that session unsafe.

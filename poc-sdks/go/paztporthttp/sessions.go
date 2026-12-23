@@ -20,8 +20,9 @@ import (
 // SessionsConfig is a partner's configuration: its own policy material, which its handshake replies carry,
 // the client policy keys it has pinned, and the limits and clock its sessions are kept by. Every member is
 // required unless it says otherwise. [NewSessions] refuses a configuration that lacks one of the settings
-// it names; Root and ReplyCert are judged by each client instead: a root or certificate a client cannot
-// check makes that client's handshakes fail or its sessions unsafe, which fails closed.
+// it names, or whose EntryKey, Keyring and ReplyCert do not name one key for Entry; whether Root and ReplyCert
+// verify and are current is judged by each client instead: a root or certificate a client cannot check makes
+// that client's handshakes fail or its sessions unsafe, which fails closed.
 type SessionsConfig struct {
 	// Root is the partner's own signed root, which every reply carries.
 	Root policy.Root
@@ -116,7 +117,10 @@ type sessionEntry struct {
 // a configuration with no pinned client policy key, a pinned key it must not keep (below), no client origin, no
 // entry service, no EntryKey, a MaxPerPeer, IdleMs, CallMaxAgeMs or RunMaxAgeMs that is not positive, no nonce
 // cache, one that forgets a key sooner than RunMaxAgeMs and CallMaxAgeMs together, no clock, or a Keyring that
-// does not verify under PolicyKey, which a PolicyKey this SDK cannot use never lets it do.
+// does not verify under PolicyKey, which a PolicyKey this SDK cannot use never lets it do. It refuses, too, an
+// EntryKey that is not the key the Keyring holds for Entry, compared as key text, and a ReplyCert that is for
+// another service or another key: such a partner would sign replies no client accepts. Whether the Root and the
+// ReplyCert verify and are current is each client's to judge, at each handshake.
 //
 // Each pinned client policy key is judged by what it holds, in the order given, and a refusal names its place
 // in Pinned and never quotes it:
@@ -139,7 +143,7 @@ func NewSessions(cfg SessionsConfig) (*Sessions, error) {
 		return nil, errors.New("paztport http: SessionsConfig.ClientOrigins holds no client origin")
 	case cfg.Entry == "":
 		return nil, errors.New("paztport http: SessionsConfig.Entry must name the partner's entry service")
-	case cfg.EntryKey == (keys.Private{}):
+	case cfg.EntryKey.IsZero():
 		return nil, errors.New("paztport http: SessionsConfig.EntryKey must be the entry service's private key")
 	case cfg.MaxPerPeer < 1:
 		return nil, errors.New("paztport http: SessionsConfig.MaxPerPeer must be positive")
@@ -159,6 +163,21 @@ func NewSessions(cfg SessionsConfig) (*Sessions, error) {
 		return nil, errors.New("paztport http: SessionsConfig.Now must be a clock")
 	case !cfg.Keyring.Verifies(cfg.PolicyKey):
 		return nil, errors.New("paztport http: SessionsConfig.Keyring does not verify under SessionsConfig.PolicyKey")
+	}
+	// The entry key signs every reply, and a client takes a reply only when its signer is the key the keyring
+	// holds for the entry service and the certificate names: any other key would sign replies no client accepts.
+	entryKey, listed := cfg.Keyring.Services[cfg.Entry]
+	switch {
+	case !listed:
+		return nil, errors.New("paztport http: SessionsConfig.Keyring holds no key for SessionsConfig.Entry")
+	case cfg.EntryKey.Public().Text() != entryKey:
+		return nil, errors.New("paztport http: SessionsConfig.EntryKey is not the key SessionsConfig.Keyring holds " +
+			"for SessionsConfig.Entry")
+	case cfg.ReplyCert.Svc != cfg.Entry:
+		return nil, errors.New("paztport http: SessionsConfig.ReplyCert is not for SessionsConfig.Entry")
+	case cfg.ReplyCert.Key != entryKey:
+		return nil, errors.New("paztport http: SessionsConfig.ReplyCert is for another key than " +
+			"SessionsConfig.EntryKey")
 	}
 	unusable, err := pinnedClientKeys(cfg.Pinned)
 	if err != nil {
@@ -201,6 +220,10 @@ func pinnedClientKeys(pinned []string) (unusable []int, err error) {
 // implement. It is empty when every pinned key can be used. Nothing verifies under such a key, so every session
 // of the client it belongs to opens unsafe, and nothing else says why. The embedder logs a warning for each
 // place once, at start-up, naming the place or the file the pin was read from and never the key text.
+//
+// One pin that verifies nothing is not reported: an ed25519 key whose bytes read as a key and hold a point of
+// small order, or one that is not canonical. The suite's rules refuse every signature under it, so its client's
+// sessions open unsafe too. No keygen makes such a key.
 func (s *Sessions) UnusablePinned() []int {
 	return slices.Clone(s.unusable)
 }

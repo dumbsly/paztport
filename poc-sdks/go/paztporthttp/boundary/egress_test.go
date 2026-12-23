@@ -5,7 +5,10 @@ package boundary_test
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
+	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"reflect"
@@ -20,6 +23,7 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/handover"
 	"github.com/dumbsly/paztport/poc-sdks/go/internal/vectors/vectorkey"
+	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp/boundary"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp/wire"
@@ -1319,38 +1323,49 @@ func TestNewRefuses(t *testing.T) {
 			t.Errorf("New with %s = %v, %v; want a refusal naming Config.Bundle", name, e, err)
 		}
 	}
-	// The two policy keys are key texts, and the partner's pin one the SDK can use, since nothing verifies under
-	// any other: each refusal names the field and quotes no key. An own policy key in a suite the SDK does not
-	// implement is the partner's to judge, so it is kept.
+	// Each of the two policy keys must be a public key the SDK can use. The egress's own is sent to the partner in
+	// every handshake, so a private key's text, a key text by its grammar, must never be taken for it. Each
+	// refusal names the field and quotes no key, and comes with no egress, so no handshake is built from it.
 	partner, own := good.PartnerPolicyKey, good.PolicyKey
-	for _, tc := range []struct {
-		name, field string
-		mutate      func(*boundary.Config)
-	}{
-		{"a partner policy key with no suite", "Config.PartnerPolicyKey",
-			func(c *boundary.Config) { c.PartnerPolicyKey = vectorkey.Bare(t, partner) }},
-		{"a partner policy key in a suite not implemented", "Config.PartnerPolicyKey",
-			func(c *boundary.Config) { c.PartnerPolicyKey = vectorkey.Relabel(t, partner, "mldsa44") }},
-		{"a partner policy key whose bytes are not a key", "Config.PartnerPolicyKey",
-			func(c *boundary.Config) { c.PartnerPolicyKey = partner[:len(partner)-2] + "g" }},
-		{"an own policy key with no suite", "Config.PolicyKey",
-			func(c *boundary.Config) { c.PolicyKey = vectorkey.Bare(t, own) }},
-	} {
-		cfg := good
-		tc.mutate(&cfg)
-		e, err := boundary.New(cfg)
-		if err == nil || e != nil || !strings.Contains(err.Error(), tc.field) {
-			t.Errorf("New with %s = %v, %v; want a refusal naming %s", tc.name, e, err, tc.field)
-			continue
+	private, _ := vectors.RulesKey(t, "shop-policy")
+	fields := map[string]func(*boundary.Config, string){
+		"Config.PartnerPolicyKey": func(c *boundary.Config, text string) { c.PartnerPolicyKey = text },
+		"Config.PolicyKey":        func(c *boundary.Config, text string) { c.PolicyKey = text },
+	}
+	for field, set := range fields {
+		key := own
+		if field == "Config.PartnerPolicyKey" {
+			key = partner
 		}
-		if vectorkey.Quotes(t, err.Error(), partner) || vectorkey.Quotes(t, err.Error(), own) {
-			t.Errorf("New with %s: the refusal quotes a key: %v", tc.name, err)
+		for name, text := range map[string]string{
+			"with no suite":                  vectorkey.Bare(t, key),
+			"in a suite not implemented":     vectorkey.Relabel(t, key, "mldsa44"),
+			"whose bytes are not a key":      key[:len(key)-2] + "g",
+			"that is a private key's text":   private,
+			"that is ed25519 over two bytes": "ed25519.AAAA",
+		} {
+			cfg := good
+			set(&cfg, text)
+			e, err := boundary.New(cfg)
+			if err == nil || e != nil || !strings.Contains(err.Error(), field+" ") {
+				t.Errorf("New with a %s %s = %v, %v; want a refusal naming it and no egress", field, name, e, err)
+				continue
+			}
+			for _, secret := range []string{vectorkey.Bare(t, private), vectorkey.Bare(t, partner), vectorkey.Bare(t, own),
+				"MC4CAQAw", "MCow"} {
+				if strings.Contains(err.Error(), secret) {
+					t.Errorf("New with a %s %s: the refusal quotes a key: %v", field, name, err)
+				}
+			}
 		}
 	}
-	kept := good
-	kept.PolicyKey = vectorkey.Relabel(t, own, "mldsa44")
-	if _, err := boundary.New(kept); err != nil {
-		t.Errorf("New refused an own policy key in a suite not implemented: %v", err)
+	// A stamper with no key could sign no boundary stamp: refused at construction, by name.
+	keyless := good
+	stamper := *good.Stamper
+	stamper.Key = keys.Private{}
+	keyless.Stamper = &stamper
+	if e, err := boundary.New(keyless); err == nil || e != nil || !strings.Contains(err.Error(), "Config.Stamper.Key") {
+		t.Errorf("New with a stamper that has no key = %v, %v; want a refusal naming Config.Stamper.Key", e, err)
 	}
 	if _, err := boundary.New(good); err != nil {
 		t.Fatalf("New: %v", err)
@@ -1394,5 +1409,84 @@ func TestConcurrentExchanges(t *testing.T) {
 	}
 	if calls != n || handshakes < 1 || handshakes > n {
 		t.Fatalf("the partner received %d handshakes and %d calls", handshakes, calls)
+	}
+}
+
+// TestNoHandshakeHoldsAPrivateKey: the handshake the egress builds carries its own policy key to the partner, so
+// what New accepts as that key is all that can be sent. The fixture's handshake holds its policy public key and
+// no private key of the vector files; and New gives no egress, so no handshake at all, for a private key's text.
+func TestNoHandshakeHoldsAPrivateKey(t *testing.T) {
+	f := newFixture(t, []string{"attested"}, "unsafe", ok200)
+	_, step := f.begin(t)
+	if !step.Handshake || !bytes.Contains(step.Body, []byte(f.cfg.PolicyKey)) {
+		t.Fatalf("the first step is not a handshake holding the egress's policy key")
+	}
+	for _, name := range []string{"shop-policy", "payment", "psp-policy", "psp"} {
+		private, _ := vectors.RulesKey(t, name)
+		if bytes.Contains(step.Body, []byte(vectorkey.Bare(t, private))) {
+			t.Fatalf("the handshake holds %s's private key", name)
+		}
+		cfg := f.cfg
+		cfg.PolicyKey = private
+		e, err := boundary.New(cfg)
+		if err == nil || e != nil {
+			t.Fatalf("New took %s's private key text as the egress's policy key", name)
+		}
+	}
+}
+
+// TestNoPrintOfAnEgressWritesItsKeys prints an egress by every verb and through both of log/slog's handlers, and
+// finds neither its boundary key, the MAC key, nor its stamper's private key in what is written: not as text,
+// and not as bytes in decimal, hex or base64.
+func TestNoPrintOfAnEgressWritesItsKeys(t *testing.T) {
+	f := newFixture(t, []string{"attested"}, "unsafe", ok200)
+	if len(f.cfg.BoundaryKey) != 32 || bytes.Equal(f.cfg.BoundaryKey, make([]byte, 32)) {
+		t.Fatal("the fixture's boundary key is not 32 bytes that could be told apart in a print")
+	}
+	stamperKey := f.cfg.Stamper.Key.Text()
+	pkcs8, err := b64.Decode(vectorkey.Bare(t, stamperKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := map[string][]byte{"the boundary key": f.cfg.BoundaryKey, "the stamper's seed": pkcs8[16:]}
+	leak := func(out string) string {
+		if strings.Contains(out, vectorkey.Bare(t, stamperKey)) {
+			return "the stamper's key text"
+		}
+		for name, secret := range secrets {
+			for _, verb := range []string{"%v", "%d", "%x", "%X", "% x", "%b", "%o", "%q", "%s"} {
+				if needle := strings.Trim(fmt.Sprintf(verb, secret[:8]), "[]"); len(needle) >= 8 && strings.Contains(out, needle) {
+					return name + " as " + verb + " writes bytes"
+				}
+			}
+			if strings.Contains(out, b64.Encode(secret[:9])) || strings.Contains(out, base64.StdEncoding.EncodeToString(secret[:9])) {
+				return name + " in base64"
+			}
+		}
+		return ""
+	}
+	if leak(fmt.Sprint(f.cfg.BoundaryKey)) == "" || leak(b64.Encode(f.cfg.BoundaryKey)) == "" {
+		t.Fatal("the leak check does not find the boundary key printed as bytes or as base64")
+	}
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%b", "%o", "%c", "%U", "%p"} {
+		for name, v := range map[string]any{"the egress": f.e, "a holder": struct{ e *boundary.Egress }{f.e}, "a slice": []*boundary.Egress{f.e}} {
+			if how := leak(fmt.Sprintf(verb, v)); how != "" {
+				t.Errorf("%s of %s writes %s", verb, name, how)
+			}
+		}
+	}
+	for name, make := range map[string]func(*bytes.Buffer) slog.Handler{
+		"slog's text handler": func(b *bytes.Buffer) slog.Handler { return slog.NewTextHandler(b, nil) },
+		"slog's JSON handler": func(b *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(b, nil) },
+	} {
+		var logged bytes.Buffer
+		slog.New(make(&logged)).Info("egress", "egress", f.e, "holder", struct{ e *boundary.Egress }{f.e})
+		if how := leak(logged.String()); how != "" {
+			t.Errorf("%s writes %s", name, how)
+		}
+	}
+	// The egress still blinds under the key New was given: the exchange works, as TestConfigCopied holds.
+	if _, step := f.begin(t); !step.Handshake {
+		t.Fatal("the egress no longer begins an exchange")
 	}
 }

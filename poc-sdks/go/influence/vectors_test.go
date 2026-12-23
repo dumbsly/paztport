@@ -216,7 +216,7 @@ func TestBoundaryInfluence(t *testing.T) {
 		})
 	})
 
-	b.Get("openings").Each(func(name string, c vectors.Node) {
+	b.Get("openings").Counted(2).Each(func(name string, c vectors.Node) {
 		t.Run(name, func(t *testing.T) {
 			c := c.With(t)
 			sent := entries(t, c.Get("sent"))[0]

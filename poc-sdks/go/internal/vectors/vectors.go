@@ -131,6 +131,17 @@ func directory() (string, error) {
 	}
 }
 
+// Counted returns n, an array or an object, failing the test unless it holds exactly want items or members: a
+// replay pins each section's size with it, so that a section that shrank, or gained cases the replay does not
+// know of, fails the replay and is not passed over.
+func (n Node) Counted(want int) Node {
+	n.t.Helper()
+	if got := n.Len(); got != want {
+		n.t.Fatalf("vectors: %s holds %d, want %d", n.v.path, got, want)
+	}
+	return n
+}
+
 // With returns n reporting its failures to t. A subtest calls it on the Nodes it reads, because a Node
 // fails the test that loaded it, and a subtest must not stop its parent.
 func (n Node) With(t testing.TB) Node {

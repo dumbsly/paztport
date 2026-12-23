@@ -4,7 +4,11 @@
 package material_test
 
 import (
+	"bytes"
+	"encoding/base64"
 	"errors"
+	"fmt"
+	"log/slog"
 	"math"
 	"path/filepath"
 	"strings"
@@ -53,7 +57,7 @@ func otherKey(t *testing.T) keys.Private {
 func TestLoadAcceptsCompleteMaterial(t *testing.T) {
 	m := materialtest.New(t)
 	s := m.Load(t)
-	if s.Key() != m.EdgeKey {
+	if s.Key().IsZero() || s.Key().Text() != m.EdgeKey.Text() {
 		t.Error("Key is not the edge's key")
 	}
 	if b := s.Bundle(); b.Service != "edge" || b.RootID != materialtest.RootID || len(b.Proofs) != 1 {
@@ -494,4 +498,56 @@ func TestLoadRefusesAProofThatDoesNotVerify(t *testing.T) {
 	p.RootID = "root-2"
 	m.WriteBundle(t, "edge", materialtest.RootID, map[string]policy.Proof{"edge/orders": p})
 	loadFails(t, m, material.ErrProof)
+}
+
+// TestNoPrintOfTheMaterialWritesTheEdgesKey prints the loaded material, which holds the edge's private key in an
+// unexported field, by every verb and through both of log/slog's handlers: nothing written holds the key's text
+// without its suite, or its seed's bytes in decimal, hex or base64.
+func TestNoPrintOfTheMaterialWritesTheEdgesKey(t *testing.T) {
+	m := materialtest.New(t)
+	set := m.Load(t)
+	text := bare(t, m.EdgeKey.Text())
+	pkcs8, err := base64.RawURLEncoding.DecodeString(text)
+	if err != nil || len(pkcs8) != 48 {
+		t.Fatalf("the edge's key text does not hold a 48-byte PKCS#8: %v", err)
+	}
+	seed := pkcs8[16:]
+	leak := func(out string) string {
+		if strings.Contains(out, text) {
+			return "the key text"
+		}
+		for _, verb := range []string{"%v", "%d", "%x", "%X", "% x", "%b", "%o", "%q", "%s"} {
+			if needle := strings.Trim(fmt.Sprintf(verb, seed[:8]), "[]"); len(needle) >= 8 && strings.Contains(out, needle) {
+				return "the seed as " + verb + " writes bytes"
+			}
+		}
+		for _, enc := range []*base64.Encoding{base64.RawURLEncoding, base64.StdEncoding} {
+			if strings.Contains(out, enc.EncodeToString(seed[:9])) {
+				return "the seed in base64"
+			}
+		}
+		return ""
+	}
+	if leak(fmt.Sprint(seed)) == "" || leak(m.EdgeKey.Text()) == "" {
+		t.Fatal("the leak check does not find the seed printed as bytes, or the key text")
+	}
+	holders := map[string]any{"the set": set, "the set by value": *set, "a holder": struct{ s *material.Set }{set},
+		"its key": set.Key()}
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%b", "%o", "%c", "%U", "%p"} {
+		for name, v := range holders {
+			if how := leak(fmt.Sprintf(verb, v)); how != "" {
+				t.Errorf("%s of %s writes %s", verb, name, how)
+			}
+		}
+	}
+	for name, make := range map[string]func(*bytes.Buffer) slog.Handler{
+		"slog's text handler": func(b *bytes.Buffer) slog.Handler { return slog.NewTextHandler(b, nil) },
+		"slog's JSON handler": func(b *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(b, nil) },
+	} {
+		var logged bytes.Buffer
+		slog.New(make(&logged)).Info("material", "material", set, "value", *set)
+		if how := leak(logged.String()); how != "" {
+			t.Errorf("%s writes %s", name, how)
+		}
+	}
 }
