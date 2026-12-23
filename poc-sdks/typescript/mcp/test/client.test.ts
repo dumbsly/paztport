@@ -38,6 +38,7 @@ import {
   type ExtensionSettings,
   type InfluenceEntry,
   type JsonValue,
+  type MerkleProof,
   type Requirement,
   type SessionRequest,
   type ReplyCert,
@@ -527,6 +528,33 @@ describe("stampToolCall", () => {
     expect(() => stamp(EMPTY_BLOCK)).toThrow("originBlock is not the block the origin stamp commits to");
     expect(() => stamp(influenceBlock([{ cls: "public", src: "x", h: "h" }]))).toThrow("originBlock is not the block");
     expect(() => stamp(influenceBlock([]))).not.toThrow();
+  });
+  // wire.md, Proof object: a proof that fails step 1 is none received, so a stamp beside one is PROOF_MISMATCH at the
+  // server, which names no one. The call is never stamped.
+  it("refusesAProofNoReceiverReadsAndSignsNothing", () => {
+    const s = attestedSession();
+    const proof = toolCallProof(s.client.proofs, CLIENT_HOPS, "github", "list_issues")!;
+    const originBlock = influenceBlock([]);
+    const origin = originOf(s, originBlock);
+    let keyReads = 0;
+    const stamp = (sent: unknown) =>
+      stampToolCall(
+        { name: "list_issues", args: {}, callId: "call-1" },
+        {
+          origin, originBlock, svc: "pi", inst: "pi-1", ts: Date.now(), block: EMPTY_BLOCK, requires: [], serverId: "github",
+          proof: sent as MerkleProof,
+          get privateKey() {
+            keyReads++;
+            return s.client.piKey;
+          },
+        },
+      );
+    expect(() => stamp({ ...proof, dirs: `${proof.dirs}L` })).toThrow("a proof no receiver reads: member dirs is not one L or R per sibling");
+    expect(() => stamp({ ...proof, siblings: [7, ...proof.siblings.slice(1)] })).toThrow("a proof no receiver reads: member siblings holds a value that is not a string");
+    // the signing key was never reached
+    expect(keyReads).toBe(0);
+    expect(() => stamp(proof)).not.toThrow();
+    expect(keyReads).toBe(1);
   });
   it("refusesABlockThatLacksWhatTheSessionRequires", () => {
     const s = attestedSession();

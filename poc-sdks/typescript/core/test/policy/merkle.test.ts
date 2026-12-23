@@ -9,7 +9,8 @@ import { canonicalize, writeToken } from "../../src/encoding/jcs.ts";
 import type { JsonValue } from "../../src/encoding/json.ts";
 import { MalformedJson } from "../../src/encoding/json-rules.ts";
 import {
-  buildTree, commitProof, encodeProof, leafHash, nodeHash, parseProof, provesPath, readProof, verifyProof,
+  buildTree, commitProof, encodeProof, leafHash, nodeHash, parseProof, proofMembers, provesPath, readProof, verifyProof,
+  type MerkleProof,
 } from "../../src/policy/merkle.ts";
 
 const paths = ["a/b", "a/c", "a/d"];
@@ -223,6 +224,31 @@ describe("merkle", () => {
     expect(commitments.size).toBe(others.length + 1);
     // the empty proof object is not the absence of a proof
     expect(commitments.has("")).toBe(false);
+  });
+  // wire.md, Proof object: a proof that fails step 1 is none received, so a stamp committing to one would be
+  // PROOF_MISMATCH at every receiver. A signer never commits to one, and never writes its token.
+  it("aProofThatFailsStepOneIsNeitherCommittedToNorEncoded", () => {
+    const proof = buildTree(leaves(), 8, "v1").proofFor("a/b");
+    const unreadable: [unknown, string][] = [
+      [{ ...proof, dirs: `${proof.dirs}L` }, "member dirs is not one L or R per sibling"],
+      [{ ...proof, dirs: proof.dirs.toLowerCase() }, "member dirs is not one L or R per sibling"],
+      [{ ...proof, siblings: proof.siblings.slice(1) }, "member dirs is not one L or R per sibling"],
+      [{ ...proof, siblings: [7, ...proof.siblings.slice(1)] }, "member siblings holds a value that is not a string"],
+      [{ ...proof, siblings: "AAAA" }, "member siblings is not an array"],
+      [{ ...proof, leafSalt: 1 }, "member leafSalt is not a string"],
+      [{ ...proof, rootId: null }, "member rootId is not a string"],
+      [{ ...proof, dirs: undefined }, "member dirs is not a string"],
+    ];
+    for (const [p, why] of unreadable) {
+      const message = `a proof no receiver reads: ${why}`;
+      expect(() => commitProof(p as MerkleProof), why).toThrow(message);
+      expect(() => encodeProof(p as MerkleProof), why).toThrow(message);
+      expect(() => proofMembers(p as MerkleProof), why).toThrow(message);
+    }
+    // members beyond the four are dropped, not refused: the proof sent and committed to is the four
+    const more = { ...proof, extra: 1 } as MerkleProof;
+    expect(commitProof(more)).toBe(commitProof(proof));
+    expect(encodeProof(more)).toBe(encodeProof(proof));
   });
   it("provesPathChecksTheRootId", () => {
     const t = buildTree(leaves(), 8, "v1");

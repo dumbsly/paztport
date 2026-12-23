@@ -14,10 +14,13 @@ import {
   describeNotAfter,
   describeOwnMaterialProblem,
   earliestNotAfter,
+  ED25519,
   EMPTY_BLOCK,
   expiryWarnings,
   INFLUENCE,
   influenceBlock,
+  isKeyText,
+  isUsablePublicKey,
   keyPairMatches,
   newContentId,
   NonceCache,
@@ -28,6 +31,7 @@ import {
   provesPath,
   readSessionRequest,
   signStamp,
+  suiteOf,
   verifyReplyCert,
   writeToken,
   type Block,
@@ -69,7 +73,11 @@ export type ServerPolicy = {
   hops: readonly [entry: string, tools: string];
   /** The server id clients name in their receiver, `mcp:<serverId>.<tool>`. */
   serverId: string;
-  /** The client policy keys this server opens attested sessions for; empty means every session is unsafe. */
+  /**
+   * The client policy keys this server opens attested sessions for; empty means every session is unsafe.
+   * checkServerPolicy refuses one that is not a key text or is an `ed25519` key text whose bytes are not a public
+   * key; one in a suite this SDK does not implement is kept, and its sessions open unsafe (`unusablePinnedClientKeys`).
+   */
   pinnedClientKeys: readonly string[];
   /** The services whose origin stamp a call chain may start with, the client's origin names; required and non-empty, with no default. */
   clientOrigins: readonly string[];
@@ -198,13 +206,41 @@ function refuseUnusable(svc: string, privateKey: unknown): void {
 }
 
 /**
+ * Judges each pinned client policy key, and returns the places, as indexes of `pinned`, of those kept though this SDK
+ * cannot use them: each is a key text in a signature suite the SDK does not implement, which a server may pin while
+ * a client rolls a suite out. Nothing verifies under such a key, so every session of its client opens unsafe;
+ * McpServerSession passes one message for each to its `warn` at construction. Throws, naming the place and never
+ * the text, for a pin under which no session could ever be attested: one that is not a key text, as a key an earlier
+ * wire version wrote is, or one in a suite the SDK implements whose bytes are not a public key of it (a private key's
+ * text, say); and for a `pinned` that is not a list.
+ */
+export function unusablePinnedClientKeys(pinned: readonly string[]): number[] {
+  if (!Array.isArray(pinned)) throw new Error("pinnedClientKeys must be a list of client policy keys");
+  const unusable: number[] = [];
+  pinned.forEach((pin, i) => {
+    if (!isKeyText(pin)) {
+      throw new Error(
+        `pinnedClientKeys[${i}] is not a key text (<suite>.<base64url>): a key that names no signature suite was written for an earlier wire version`,
+      );
+    }
+    if (isUsablePublicKey(pin)) return;
+    if (suiteOf(pin) === ED25519) {
+      throw new Error(`pinnedClientKeys[${i}] is in the suite ${ED25519} and its bytes are not a public key of it`);
+    }
+    unusable.push(i);
+  });
+  return unusable;
+}
+
+/**
  * Throws an Error naming the fault unless `policy` can serve at `now`: the keyring is signed by `policyPublicKey`
  * over `keyringNotAfter`, holds only key texts, and is current; each of `signingKeys[hops[0]]` and
  * `signingKeys[hops[1]]` is a private key this SDK can sign with; `signingKeys[hops[0]]` is the entry's keyring key; `replyCert` verifies under
  * `policyPublicKey`, is for `hops[0]` and that key, and has not expired; the root is signed by `policyPublicKey` over
  * its `notAfter`, and current; the keyring has its own key for `hops[1]` and `signingKeys[hops[1]]` matches
- * it; `clientOrigins` names at least one origin service, each a non-empty string; and `routeProof` proves
- * `hops[0]/hops[1]` against the root. The keyring and root checks are core's checkOwnMaterial; the rest is this
+ * it; `clientOrigins` names at least one origin service, each a non-empty string; each of `pinnedClientKeys` is a key
+ * a session could be attested under, or in a suite this SDK does not implement (`unusablePinnedClientKeys`); and
+ * `routeProof` proves `hops[0]/hops[1]` against the root. The keyring and root checks are core's checkOwnMaterial; the rest is this
  * server's. McpServerSession calls it on construction.
  */
 export function checkServerPolicy(policy: ServerPolicy, now: number): void {
@@ -261,6 +297,11 @@ export function checkServerPolicy(policy: ServerPolicy, now: number): void {
   }
   if (!provesPath(policy.routeProof, `${entry}/${tools}`, rootBytes, root.rootId)) {
     throw new Error(`server policy refused: the route proof for ${entry}/${tools} does not prove against the root`);
+  }
+  try {
+    unusablePinnedClientKeys(policy.pinnedClientKeys);
+  } catch (e) {
+    throw new Error(`server policy refused: ${(e as Error).message}`);
   }
 }
 
@@ -360,7 +401,10 @@ export class McpServerSession {
    * everything it does for influence it does exactly when `actsOn` holds `influence`.
    */
   readonly extensions: ExtensionSettings;
-  /** Where the server's operator messages go: expiry warnings, and the signer of a block whose item does not read. */
+  /**
+   * Where the server's operator messages go: expiry warnings, each pinned client key in a suite this SDK does not
+   * implement, and the signer of a block whose item does not read.
+   */
   readonly warn: (message: string) => void;
   private readonly policy: ServerPolicy;
   private readonly rules: SessionRules;
@@ -369,7 +413,8 @@ export class McpServerSession {
 
   /**
    * Throws, as checkServerPolicy does at `now()`, for a policy whose replies no client would accept. Then passes each
-   * expiryWarnings message to `warn`, by default `console.error` (stderr: a stdio server's stdout carries the protocol).
+   * expiryWarnings message to `warn`, by default `console.error` (stderr: a stdio server's stdout carries the protocol),
+   * and one message for each pinned client key in a suite this SDK does not implement, naming its place and suite.
    * `extensions` comes from extensionSettings: NO_EXTENSIONS for a server that acts on none.
    */
   constructor(
@@ -381,6 +426,12 @@ export class McpServerSession {
   ) {
     checkServerPolicy(policy, now());
     for (const message of expiryWarnings(policy, now())) warn(message);
+    for (const i of unusablePinnedClientKeys(policy.pinnedClientKeys)) {
+      warn(
+        `paztport: pinnedClientKeys[${i}] is in the signature suite ${suiteOf(policy.pinnedClientKeys[i]!)}, which this SDK does not implement: ` +
+          "nothing verifies under it, so every session under it opens unsafe",
+      );
+    }
     this.policy = policy;
     this.rules = rules;
     this.extensions = extensions;

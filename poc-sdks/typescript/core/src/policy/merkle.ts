@@ -163,7 +163,7 @@ export function parseProof(value: unknown): MerkleProof {
  * The commitment a stamp's `proof` holds for the route proof its signer sends with it (spec wire.md, The proof
  * commitment): "" for none, otherwise the base64url of the hash of the proof's canonical bytes, which are the bytes
  * it travels as. Every writer of a stamp sets `proof` from this, over the proof it actually sends, and check 8b
- * compares it with this, over the proof received.
+ * compares it with this, over the proof received. Throws, as `proofMembers` does, for a proof no receiver reads.
  */
 export function commitProof(proof: MerkleProof | null): string {
   return proof === null ? "" : encode(sha256(writeWire(proofMembers(proof))));
@@ -172,9 +172,16 @@ export function commitProof(proof: MerkleProof | null): string {
 /**
  * A proof as exactly its four members, whatever else the object given holds: what a signer sends, as a token
  * (`encodeProof`) or inside an attestation, and what `commitProof` hashes, so the proof sent is the one committed to.
+ * Throws, naming the member and never a value, unless the four pass step 1 of wire.md's proof checks (`parseProof`):
+ * a receiver treats a proof that fails it as none received, so a stamp committing to one would be PROOF_MISMATCH
+ * wherever it went, and none is signed beside one.
  */
 export function proofMembers(p: MerkleProof): MerkleProof {
-  return { leafSalt: p.leafSalt, siblings: p.siblings, dirs: p.dirs, rootId: p.rootId };
+  try {
+    return parseProof({ leafSalt: p.leafSalt, siblings: p.siblings, dirs: p.dirs, rootId: p.rootId });
+  } catch (e) {
+    throw new Error(`a proof no receiver reads: ${(e as Error).message}`);
+  }
 }
 
 /**
@@ -190,7 +197,7 @@ export function provesPath(proof: MerkleProof, path: string, root: Uint8Array, r
   return proof.rootId === rootId && verifyProof(proof, path, root);
 }
 
-/** The proof's token: the base64url of the JCS bytes of its four members (`proofMembers`). */
+/** The proof's token: the base64url of the JCS bytes of its four members (`proofMembers`), which throws for a proof no receiver reads. */
 export function encodeProof(p: MerkleProof): string {
   return writeToken(proofMembers(p));
 }

@@ -47,6 +47,7 @@ import {
   META_EXTENSIONS,
   META_VERDICT,
   readVerdict,
+  unusablePinnedClientKeys,
   verifyCall,
   type ServerPolicy,
   type SessionRules,
@@ -262,6 +263,70 @@ describe("checkServerPolicy", () => {
     const nextBody = canonicalize({ notAfter: cfg.keyringNotAfter, policy: cfg.policyPublicKey, services: next });
     const good = { ...cfg, keyring: next, keyringSig: encode(rawSign(policyPrivateKey, utf8("paztport-keyring\ned25519\n" + nextBody))) };
     expect(() => checkServerPolicy(good, Date.now())).not.toThrow();
+  });
+  // sessions.md, Status: a session is attested only under a pinned client policy key, so a pin that could never be
+  // one is a mistake in the server's own settings. It is named by its place and never quoted.
+  it("aPinnedClientKeyThatCouldNeverAttestIsRefusedAtStartUpNamingItsPlace", () => {
+    const { cfg } = serverSetup();
+    const own = generateKeyPair();
+    const bytes = CLIENT_POLICY.publicKey.slice("ed25519.".length);
+    const cases: [string, string][] = [
+      [bytes, "is not a key text (<suite>.<base64url>): a key that names no signature suite was written for an earlier wire version"],
+      ["plain words", "is not a key text (<suite>.<base64url>): a key that names no signature suite was written for an earlier wire version"],
+      ["ed25519.AAAA", "is in the suite ed25519 and its bytes are not a public key of it"],
+      [own.privateKey, "is in the suite ed25519 and its bytes are not a public key of it"],
+    ];
+    for (const [pin, why] of cases) {
+      const bad = { ...cfg, pinnedClientKeys: [CLIENT_POLICY.publicKey, pin] };
+      let message = "";
+      try {
+        checkServerPolicy(bad, Date.now());
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message, pin).toBe(`server policy refused: pinnedClientKeys[1] ${why}`);
+      for (const needle of [bytes, own.privateKey.slice("ed25519.".length), "AAAA", "plain words"]) {
+        expect(message.includes(needle), pin).toBe(false);
+      }
+      const warned: string[] = [];
+      expect(() => new McpServerSession(bad, RULES, ACTS, Date.now, (m) => warned.push(m)), pin).toThrow("pinnedClientKeys[1]");
+      expect(warned, pin).toEqual([]);
+    }
+    expect(() => checkServerPolicy({ ...cfg, pinnedClientKeys: [7 as unknown as string] }, Date.now())).toThrow(
+      "server policy refused: pinnedClientKeys[0] is not a key text",
+    );
+    for (const noList of [undefined, CLIENT_POLICY.publicKey, { 0: CLIENT_POLICY.publicKey }]) {
+      expect(() => checkServerPolicy({ ...cfg, pinnedClientKeys: noList as unknown as string[] }, Date.now())).toThrow(
+        "server policy refused: pinnedClientKeys must be a list of client policy keys",
+      );
+    }
+  });
+  // wire.md, Suites: a key in a suite the SDK does not implement verifies nothing. A partner may pin a client's
+  // newer key while a suite is rolled out, so the pin is kept, and the operator is told once why its sessions
+  // open unsafe.
+  it("aPinnedClientKeyInASuiteTheSdkDoesNotImplementIsKeptAndWarnedOfOnce", () => {
+    const { cfg } = serverSetup();
+    const bytes = CLIENT_POLICY.publicKey.slice("ed25519.".length);
+    const other = `mldsa44.${bytes}`;
+    const pinned = { ...cfg, pinnedClientKeys: [other, CLIENT_POLICY.publicKey, "x25.AAAA"] };
+    expect(() => checkServerPolicy(pinned, Date.now())).not.toThrow();
+    expect(unusablePinnedClientKeys(pinned.pinnedClientKeys)).toEqual([0, 2]);
+    expect(unusablePinnedClientKeys(cfg.pinnedClientKeys)).toEqual([]);
+    const warned: string[] = [];
+    const srv = new McpServerSession(pinned, RULES, ACTS, Date.now, (m) => warned.push(m));
+    expect(warned).toEqual([
+      "paztport: pinnedClientKeys[0] is in the signature suite mldsa44, which this SDK does not implement: nothing verifies under it, so every session under it opens unsafe",
+      "paztport: pinnedClientKeys[2] is in the signature suite x25, which this SDK does not implement: nothing verifies under it, so every session under it opens unsafe",
+    ]);
+    expect(warned.join().includes(bytes)).toBe(false);
+    // the pin beside it still attests, and no handshake warns again
+    expect(handshake(srv, makeClient().request()).status).toBe("attested");
+    expect(handshake(srv, makeClient().request()).status).toBe("attested");
+    expect(warned).toHaveLength(2);
+    // a server with no such pin warns of nothing
+    const quiet: string[] = [];
+    new McpServerSession(cfg, RULES, ACTS, Date.now, (m) => quiet.push(m));
+    expect(quiet).toEqual([]);
   });
   it("toolsKeyMismatch", () => {
     const { cfg } = serverSetup();

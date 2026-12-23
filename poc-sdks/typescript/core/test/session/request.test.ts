@@ -40,6 +40,35 @@ describe("sessionRequest", () => {
     expect(b.clientRoot).toBeNull();
     expect(a.nonce).not.toBe(b.nonce);
   });
+  // The request carries the policy key to the server, whose evidence keeps it: text that is not a public key this
+  // SDK can use, a private key's included, never becomes a request.
+  it("refusesAPolicyKeyThatIsNotAUsablePublicKeyAndQuotesNothing", () => {
+    const client = clientMaterial();
+    const own = generateKeyPair();
+    const bytes = client.policyPublicKey.slice("ed25519.".length);
+    const unusable: [string, unknown][] = [
+      ["a private key's text", own.privateKey],
+      ["a bare key of an earlier wire version", bytes],
+      ["bytes that are not a key of the suite", "ed25519.AAAA"],
+      ["a key in a suite this SDK does not implement", `mldsa44.${bytes}`],
+      ["no text at all", undefined],
+    ];
+    for (const [what, key] of unusable) {
+      let message = "";
+      let made: unknown;
+      try {
+        made = sessionRequest({ ...client, policyPublicKey: key as string });
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      // no request, so no token of one
+      expect(made, what).toBeUndefined();
+      expect(message, what).toBe("policyPublicKey is not a public key this SDK can use, so no session request is made with it");
+      for (const needle of [bytes, own.privateKey.slice("ed25519.".length), "AAAA", "mldsa44"]) {
+        expect(message.includes(needle), what).toBe(false);
+      }
+    }
+  });
 });
 
 describe("replacementRequest", () => {

@@ -293,7 +293,11 @@ unsafe session. The decisions are core's, so a server in another transport decid
 
 `verifyRecordedCall` checks a recorded `tools/call` offline, with `verifyChainOffline`.
 
-A server opens an attested session only for a client policy key in its `pinnedClientKeys`.
+A server opens an attested session only for a client policy key in its `pinnedClientKeys`. Its constructor
+refuses a pinned key that is not a key text, or is an `ed25519` key text whose bytes are not a public key (a private
+key's text among them), naming its place and never quoting it. It keeps one in a suite the SDK does not implement,
+under which nothing verifies, so that client's sessions open unsafe, and `warn` gets one message for each
+(`unusablePinnedClientKeys` gives their places).
 `McpServerSession` holds no policy private key: it answers handshakes in the
 [entry-key form](../spec/sessions.md#the-reply), signed by its entry
 service's key (`hops[0]`), with the `ServerPolicy`'s `keyringSig` and `replyCert`.

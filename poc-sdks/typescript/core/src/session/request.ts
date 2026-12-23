@@ -1,6 +1,7 @@
 // Copyright 2026 The Paztport Authors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isUsablePublicKey } from "../crypto/crypto.ts";
 import { readToken } from "../encoding/json.ts";
 import { exactly, int, keyText, keyTextMap, object, str } from "../internal/fields.ts";
 import { requireRouteNodes } from "../internal/keyring-names.ts";
@@ -36,6 +37,8 @@ export function readSessionRequest(token: string): SessionRequest {
  * A client's session handshake request: its signed root (null for none), policy key, keyring, the policy key's
  * signature over that keyring, the keyring's window as `clientKeyringNotAfter`, and a fresh nonce.
  * `keyringNotAfter` must be the window `keyringSig` was made over, or the server finds the keyring unsigned.
+ * Throws, quoting nothing, unless `policyPublicKey` is a public key this SDK can use (`isUsablePublicKey`): the
+ * request carries it to the server, so text that is not one, a private key's included, is never sent as one.
  */
 export function sessionRequest(material: {
   signedRoot: SignedRoot | null;
@@ -44,6 +47,9 @@ export function sessionRequest(material: {
   keyringSig: string;
   keyringNotAfter: number;
 }): SessionRequest {
+  if (!isUsablePublicKey(material.policyPublicKey)) {
+    throw new Error("policyPublicKey is not a public key this SDK can use, so no session request is made with it");
+  }
   return {
     clientRoot: material.signedRoot,
     clientPolicyKey: material.policyPublicKey,

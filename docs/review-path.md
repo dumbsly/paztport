@@ -67,14 +67,14 @@ an add-on uses, its row says so.
 | [internal/extension-names.ts](../poc-sdks/typescript/core/src/internal/extension-names.ts) | The names a verifier's settings take; a session's requirement uses it too. | 22 |
 | [stamp/binding.ts](../poc-sdks/typescript/core/src/stamp/binding.ts) | The verifier only compares `bind` (check 8); a request's binding is its transport's. These three bindings belong to add-ons: a run's prompt, a local step and a result. | 30 |
 | [verify/nonce.ts](../poc-sdks/typescript/core/src/verify/nonce.ts) | A nonce key as JCS text, and the cache that spends it (check 11). | 46 |
-| [policy/merkle.ts](../poc-sdks/typescript/core/src/policy/merkle.ts) | The leaf and node hashes, when a proof reads (step 1), the lengths a proof that can prove has (step 3, which a bundle's reader also holds), its commitment `commitProof` (check 8b) and `provesPath` (check 12); `buildTree` is the policy owner's. | 196 |
+| [policy/merkle.ts](../poc-sdks/typescript/core/src/policy/merkle.ts) | The leaf and node hashes, when a proof reads (step 1), the lengths a proof that can prove has (step 3, which a bundle's reader also holds), its commitment `commitProof` (check 8b) and `provesPath` (check 12); `buildTree` is the policy owner's. | 203 |
 | [policy/root.ts](../poc-sdks/typescript/core/src/policy/root.ts) | The signed root: its signed bytes, schema and signature check. | 79 |
 | [policy/keyring.ts](../poc-sdks/typescript/core/src/policy/keyring.ts) | The signed keyring: its signed bytes, schema and signature check. | 86 |
 | [internal/keyring-names.ts](../poc-sdks/typescript/core/src/internal/keyring-names.ts) | A keyring names each service by a route node. | 15 |
 | [policy/validity.ts](../poc-sdks/typescript/core/src/policy/validity.ts) | A valid `notAfter`, and `policyNotAfter` from several keyrings and roots (check 0). | 34 |
 | [policy/policy.ts](../poc-sdks/typescript/core/src/policy/policy.ts) | How the owner builds a tree: random slots, a fresh `rootId`, and each service's proof bundle. | 110 |
 | [verify/reason.ts](../poc-sdks/typescript/core/src/verify/reason.ts) | The codes as types; only the live order's belong to this sitting. | 137 |
-| **Total** | | 3,906 |
+| **Total** | | 3,913 |
 
 ## Influence and the owner-aware rule
 
@@ -117,14 +117,14 @@ call is checked against.
 | [sessions.md](../poc-sdks/spec/sessions.md) | The handshake over MCP and over HTTP, the session id, status and unsafe sessions, the server's decision, recorded handshakes, and the boundary between organisations. | 528 |
 | [wire.md: The reply certificate](../poc-sdks/spec/wire.md#the-reply-certificate) | The policy key's statement that an entry service's key may sign a reply. | 57 |
 | [session/session.ts](../poc-sdks/typescript/core/src/session/session.ts) | The request and reply, whether a request opens a session, the session id over the hash of each root signature, the reply's signature and the session's status. | 389 |
-| [session/request.ts](../poc-sdks/typescript/core/src/session/request.ts) | Reading and building a request, and the replacement request with no root. | 63 |
+| [session/request.ts](../poc-sdks/typescript/core/src/session/request.ts) | Reading and building a request, and the replacement request with no root. | 69 |
 | [session/reply-builder.ts](../poc-sdks/typescript/core/src/session/reply-builder.ts) | The server's reply, attested or unsafe. | 75 |
 | [session/reply-check.ts](../poc-sdks/typescript/core/src/session/reply-check.ts) | The client's check of the reply. | 51 |
 | [session/reply-cert.ts](../poc-sdks/typescript/core/src/session/reply-cert.ts) | The reply certificate: its signed bytes, schema and signature check. | 91 |
 | [session/requirement.ts](../poc-sdks/typescript/core/src/session/requirement.ts) | What a client requires of the server's extensions, and whether it calls after the reply. | 50 |
 | [session/server-gate.ts](../poc-sdks/typescript/core/src/session/server-gate.ts) | The tools an unsafe session refuses. | 17 |
 | [stamp/origin.ts](../poc-sdks/typescript/core/src/stamp/origin.ts) | A run's origin stamp for one session. | 27 |
-| **Total** | | 1,348 |
+| **Total** | | 1,354 |
 
 ## The MCP binding in TypeScript
 
@@ -144,9 +144,9 @@ handshake's MCP form is in the sessions sitting's spec row.
 | [mcp/src/response.ts](../poc-sdks/typescript/mcp/src/response.ts) | `verifyMcpResponse`: a result's attestation handed to the core's response check. | 64 |
 | [mcp/src/verdict.ts](../poc-sdks/typescript/mcp/src/verdict.ts) | A server's verdict on a call, read as server data. | 26 |
 | [mcp/src/client.ts](../poc-sdks/typescript/mcp/src/client.ts) | Opening a session and replacing one, stamping a call, and reading a result and what it adds to influence. | 402 |
-| [mcp/src/server.ts](../poc-sdks/typescript/mcp/src/server.ts) | The server's checks of its own policy, the handshake, `McpServerSession.checkCall` and its response stamps, and `handleToolCall`. | 522 |
+| [mcp/src/server.ts](../poc-sdks/typescript/mcp/src/server.ts) | The server's checks of its own policy, the handshake, `McpServerSession.checkCall` and its response stamps, and `handleToolCall`. | 573 |
 | [policy/own-material.ts](../poc-sdks/typescript/core/src/policy/own-material.ts) | `checkOwnMaterial`, the server's checks of its own keyring and root, signature then window, before it serves; and the warnings when one nears expiry. | 87 |
-| **Total** | | 1,400 |
+| **Total** | | 1,451 |
 
 ## Response attestation
 
