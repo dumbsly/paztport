@@ -12,9 +12,16 @@ import (
 	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 )
 
-// errNotKeyText refuses a member that must hold a key text and does not. It never quotes the value.
+// notKeyText is the refusal of a member that must hold a key text and does not. It never quotes the value. A
+// file refused for it is most often one written for an earlier wire version, which a file's reader says
+// (malformedFile).
+type notKeyText struct{ msg string }
+
+func (e *notKeyText) Error() string { return e.msg }
+
+// errNotKeyText refuses a member that must hold a key text and does not.
 func errNotKeyText(member string) error {
-	return fmt.Errorf("the member %q is not a key text (<suite>.<base64url>)", member)
+	return &notKeyText{fmt.Sprintf("the member %q is not a key text (<suite>.<base64url>)", member)}
 }
 
 // signedBody returns the body the policy key signs for a statement of kind what: the canonical bytes of the
@@ -72,7 +79,8 @@ func verifies(pin, domain string, body []byte, sig string) bool {
 func keyTexts(services map[string]string, member string) error {
 	for _, text := range services {
 		if !keys.IsKeyText(text) {
-			return fmt.Errorf("the member %q holds a value that is not a key text (<suite>.<base64url>)", member)
+			return &notKeyText{fmt.Sprintf(
+				"the member %q holds a value that is not a key text (<suite>.<base64url>)", member)}
 		}
 	}
 	return nil

@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
+import org.paztport.core.crypto.MalformedKeyTextException;
 import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.BoundaryInfluence;
@@ -604,11 +605,22 @@ public final class BoundaryClient implements AutoCloseable {
         OWN_EXPIRED
     }
 
-    private static final String UNUSABLE_KEY = "cannot be used: it is not a key text (<suite>.<base64url>), or is in a"
-            + " signature suite this SDK does not implement, or its bytes are not a key of its suite";
-
-    private static boolean usableKey(String keyText) {
-        return VerifyKey.isKeyText(keyText) && VerifyKey.parse(keyText).usable();
+    /**
+     * Why this SDK cannot use {@code keyText} as a public key, to follow the name of the setting that holds it, or
+     * null when it can: one message for each cause, none quoting the key. Text that is not a key text is most often a
+     * key an earlier wire version wrote, and the message says so.
+     */
+    private static String unusableKey(String keyText) {
+        if (!VerifyKey.isKeyText(keyText)) {
+            return " is not a key text (<suite>.<base64url>): " + MalformedKeyTextException.EARLIER_WIRE_VERSION;
+        }
+        VerifyKey key = VerifyKey.parse(keyText);
+        if (key.usable()) {
+            return null;
+        }
+        return key.suite().equals(VerifyKey.ED25519)
+                ? " is in the suite " + key.suite() + " and its bytes are not a public key of it"
+                : " is in a signature suite this SDK does not implement, so nothing could be checked under it";
     }
 
     private static final String NODE_RULE =
@@ -868,12 +880,14 @@ public final class BoundaryClient implements AutoCloseable {
             }
             // Nothing verifies under a key that cannot be used, so neither pin is taken: the message names the
             // setting and never the key.
-            if (!usableKey(ownPolicyKey)) {
-                throw new InvalidSetting(Fault.POLICY_KEY_UNUSABLE, "the policy key (ownPolicyKey) " + UNUSABLE_KEY);
+            String own = unusableKey(ownPolicyKey);
+            if (own != null) {
+                throw new InvalidSetting(Fault.POLICY_KEY_UNUSABLE, "the policy key (ownPolicyKey)" + own);
             }
-            if (!usableKey(pinnedPartnerKey)) {
+            String partnerKey = unusableKey(pinnedPartnerKey);
+            if (partnerKey != null) {
                 throw new InvalidSetting(Fault.PARTNER_KEY_UNUSABLE,
-                        "the pinned partner policy key (pinnedPartnerKey) " + UNUSABLE_KEY);
+                        "the pinned partner policy key (pinnedPartnerKey)" + partnerKey);
             }
             // A root or keyring the partner cannot verify could never open an attested session, so it fails here.
             if (!ownKeyring.verifies(ownPolicyKey) || !ownRoot.verify(VerifyKey.parse(ownPolicyKey))) {

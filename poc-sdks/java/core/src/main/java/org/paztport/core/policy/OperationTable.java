@@ -170,9 +170,12 @@ public record OperationTable(String service, List<Operation> operations) {
         }
     }
 
-    /** Reads {@code ops-<service>.json} as a file; a file that cannot be read is an {@link UncheckedIOException}. */
+    /**
+     * Reads {@code ops-<service>.json} as a file; a file that cannot be read is an {@link UncheckedIOException}, and
+     * the refusal of one that is not a table names the file, then says what {@link #read} says.
+     */
     public static OperationTable load(Path file) {
-        return fromJson(JsonReader.file(file));
+        return JsonReader.file(file, OperationTable::fromJson);
     }
 
     /** Reads the text of a table file, as {@link #load} does. */

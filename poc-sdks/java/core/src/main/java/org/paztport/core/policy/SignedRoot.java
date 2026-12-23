@@ -163,10 +163,11 @@ public record SignedRoot(String rootId, String root, String sig, long notAfter) 
 
     /**
      * Reads {@code root.json} by {@link #parse}'s rules; malformed content throws {@link IllegalArgumentException},
-     * and a file that cannot be read {@link UncheckedIOException}.
+     * and a file that cannot be read {@link UncheckedIOException}. The refusal of malformed content names the file,
+     * then says what {@link #parse} says.
      */
     public static SignedRoot load(Path file) {
-        return RootJson.read(JsonReader.file(file));
+        return JsonReader.file(file, RootJson::read);
     }
 
     private static SignedRoot signText(String rootId, String rootB64, long notAfter, SigningKey policyKey) {

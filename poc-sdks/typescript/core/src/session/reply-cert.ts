@@ -59,7 +59,9 @@ export function isReplyCert(v: unknown): v is ReplyCert {
 
 /**
  * Reads `reply-cert.json` in any member order and spacing: MalformedJson for bytes that do not read, an Error naming
- * the member for a certificate other than exactly `key`, `notAfter`, `policy`, `sig` and `svc`. Checks no signature.
+ * the member for a certificate other than exactly `key`, `notAfter`, `policy`, `sig` and `svc`, a `MalformedKeyText`
+ * where `key` or `policy` is not a key text, as in a certificate written for an earlier wire version. Checks no
+ * signature.
  */
 export function readReplyCertFile(bytes: Uint8Array): ReplyCert {
   return replyCertOf(readFile(bytes));
@@ -76,13 +78,18 @@ export function replyCertOf(value: JsonValue): ReplyCert {
   return { policy, svc: str(o, "svc"), key: keyText(o, "key"), notAfter: int(o, "notAfter"), sig: str(o, "sig") };
 }
 
-/** True only when the certificate is well formed, names `policyKey` and its signature verifies under it, by that key's suite; false for every certificate under a key that cannot be used. Never throws, and ignores time. */
+/**
+ * True only when the certificate is well formed, names `policyKey` and its signature verifies under it, by that key's
+ * suite; false for every certificate under a key that cannot be used, and for one whose `key` is not a key text,
+ * which no reader takes. Never throws, and ignores time.
+ */
 export function verifyReplyCert(cert: ReplyCert, policyKey: string): boolean {
   try {
     return (
       isReplyCert(cert) &&
       typeof policyKey === "string" &&
       cert.policy === policyKey &&
+      isKeyText(cert.key) &&
       verify(policyKey, REPLY_CERT_DOMAIN, replyCertBody(cert.policy, cert.svc, cert.key, cert.notAfter), decode(cert.sig))
     );
   } catch {

@@ -185,7 +185,7 @@ has one, the authenticated peer.
   `BAD_SIGNATURE`, not `UNKNOWN_SIGNER`. A service's own files are read by
   `KeyringFile.load`, `SignedRoot.load`, `ProofBundle.load`, `KeyFiles.loadPolicyPin`
   and `BoundaryInfluence.loadKey`. A keyring, pin, certificate or key file that holds
-  a malformed key text is refused, and `KeyFiles` names the file: one written for an
+  a malformed key text is refused, and its loader names the file: one written for an
   earlier wire version, whose keys name no suite, is such a file, and the refusal says
   to make new keys. `ProofBundle.load` holds each proof to the proof checks that need
   no root, where a proof received with a request reads on the first alone, and `OwnMaterial.check` and `expiringSoon` say

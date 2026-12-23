@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.MalformedKeyTextException;
 import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
@@ -89,10 +90,12 @@ public record ReplyCert(String policy, String svc, String key, long notAfter, St
      * True only when this certificate names the pinned policy key and its signature verifies under it; never
      * throws. Says nothing about time: the caller compares {@code notAfter} with the time it judges. As for the
      * keyring, the signature text must be the canonical base64url encoding, as every decoded value must, and
-     * nothing verifies under a pin this SDK cannot use.
+     * nothing verifies under a pin this SDK cannot use. Nor does a certificate whose {@code key} is not a key text,
+     * which no reader takes, whoever signed it.
      */
     public boolean verifies(String pinnedPolicyKey) {
-        if (sig == null || policy == null || pinnedPolicyKey == null || !policy.equals(pinnedPolicyKey)) {
+        if (sig == null || policy == null || pinnedPolicyKey == null || !policy.equals(pinnedPolicyKey)
+                || !VerifyKey.isKeyText(key)) {
             return false;
         }
         try {
@@ -146,10 +149,13 @@ public record ReplyCert(String policy, String svc, String key, long notAfter, St
 
     /**
      * Reads {@code reply-cert.json} by {@link #parse}'s rules; malformed content throws
-     * {@link IllegalArgumentException}, and a file that cannot be read {@link UncheckedIOException}.
+     * {@link IllegalArgumentException}, and a file that cannot be read {@link UncheckedIOException}. The refusal of
+     * malformed content names the file, then says what {@link #parse} says. A file holding a key with no suite, as an
+     * earlier wire version wrote it, is refused with {@link MalformedKeyTextException}, whose message says to make
+     * new keys.
      */
     public static ReplyCert load(Path file) {
-        return fromTree(JsonReader.file(file));
+        return JsonReader.file(file, ReplyCert::fromTree);
     }
 
     /** The certificate's schema, which a session reply's own reader applies to the certificate it holds. */

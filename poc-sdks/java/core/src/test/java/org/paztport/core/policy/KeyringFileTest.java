@@ -18,6 +18,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.paztport.core.RawEd25519;
+import org.paztport.core.crypto.MalformedKeyTextException;
 import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.encoding.MalformedJsonException;
@@ -141,7 +142,10 @@ class KeyringFileTest {
             String sig = Base64Url.encode(RawEd25519.sign(POLICY,
                     KeyringFile.signingBytes(pub(POLICY), services, NOT_AFTER)));
             KeyringFile built = new KeyringFile(services, pub(POLICY), sig, NOT_AFTER);
-            assertTrue(built.verifies(pub(POLICY)), "the control: the policy key signed it");
+            assertTrue(RawEd25519.verify(POLICY.verifyKey(),
+                    KeyringFile.signingBytes(pub(POLICY), services, NOT_AFTER), Base64Url.decode(sig)),
+                    "the control: the policy key signed it");
+            assertFalse(built.verifies(pub(POLICY)), "a keyring no reader takes verifies for no one");
             IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                     () -> KeyringFile.parse(built.toFile()), malformed);
             assertEquals("member services holds a value that is not a key text", e.getMessage());
@@ -337,7 +341,7 @@ class KeyringFileTest {
         Path file = dir.resolve("keyring.json");
         Files.writeString(file, text);
         e = assertThrows(IllegalArgumentException.class, () -> KeyringFile.load(file));
-        assertEquals("no member notAfter", e.getMessage());
+        assertEquals(file + ": no member notAfter", e.getMessage());
     }
 
     /**
@@ -366,13 +370,60 @@ class KeyringFileTest {
         assertEquals(Step.PARSE, assertThrows(MalformedJsonException.class, () -> KeyringFile.parse(text)).step());
     }
 
+    /**
+     * A keyring written for an earlier wire version holds keys with no suite, and is the file most easily left behind
+     * when keys are made again. Its refusal names the file, says to make new keys, and quotes no key. The same text
+     * read with no file gets no such word.
+     */
+    @Test
+    void aKeyringFileOfAnEarlierWireVersionIsRefusedNamingTheFileAndSayingToMakeNewKeys(@TempDir Path dir)
+            throws Exception {
+        KeyringFile f = signedRing();
+        String serviceKey = SERVICES.get("pi");
+        Path file = dir.resolve("keyring.json");
+        for (String[] c : new String[][] {{serviceKey, "member services holds a value that is not a key text"},
+                {f.policy(), "member policy is not a key text"}}) {
+            String bare = c[0].substring("ed25519.".length());
+            String text = f.toFile().replace("\"" + c[0] + "\"", "\"" + bare + "\"");
+            assertTrue(text.contains("\"" + bare + "\""), text);
+            Files.writeString(file, text);
+            MalformedKeyTextException e = assertThrows(MalformedKeyTextException.class, () -> KeyringFile.load(file));
+            assertEquals(file + ": " + c[1] + ": a key that names no signature suite was written for an earlier wire"
+                    + " version, so make new keys", e.getMessage());
+            assertFalse(RawEd25519.quotes(e.getMessage(), c[0]), e.getMessage());
+            assertEquals(c[1], assertThrows(MalformedKeyTextException.class, () -> KeyringFile.parse(text))
+                    .getMessage());
+        }
+    }
+
+    /**
+     * wire.md, Suites: a keyring holding a service key that is not a key text is one no reader takes, so it verifies
+     * for no one, though the policy key signed exactly its bytes under this wire version's rules. The control: the
+     * same hand signature over key texts verifies, a key this SDK cannot use among them.
+     */
+    @Test
+    void aKeyringHoldingAServiceKeyThatIsNotAKeyTextDoesNotVerifyThoughSignedOverItsBytes() {
+        String bare = SERVICES.get("pi").substring("ed25519.".length());
+        for (String notKeyText : new String[] {bare, "", "ed25519."}) {
+            KeyringFile ring = RawEd25519.keyring(Map.of("pi", SERVICES.get("pi"), "old", notKeyText), pub(POLICY),
+                    NOT_AFTER, POLICY);
+            assertTrue(RawEd25519.verify(POLICY.verifyKey(),
+                    KeyringFile.signingBytes(ring.policy(), ring.services(), NOT_AFTER),
+                    Base64Url.decode(ring.sig())), "the signature is the policy key's over the keyring's bytes");
+            assertFalse(ring.verifies(pub(POLICY)), notKeyText);
+        }
+        KeyringFile kept = RawEd25519.keyring(Map.of("pi", SERVICES.get("pi"), "next", "mldsa44." + bare),
+                pub(POLICY), NOT_AFTER, POLICY);
+        assertTrue(kept.verifies(pub(POLICY)));
+    }
+
     /** A member the keyring does not define is refused, not ignored. */
     @Test
     void anExtraMemberIsMalformed(@TempDir Path dir) throws Exception {
         String text = signedRing().toFile().replace("{\n", "{\n  \"note\": \"not signed\",\n");
         Path file = dir.resolve("keyring.json");
         Files.writeString(file, text);
-        assertEquals("a member the object does not define",
+        assertEquals(file + ": a member the object does not define",
                 assertThrows(IllegalArgumentException.class, () -> KeyringFile.load(file)).getMessage());
         assertEquals("a member the object does not define",
                 assertThrows(IllegalArgumentException.class, () -> KeyringFile.parse(text)).getMessage());

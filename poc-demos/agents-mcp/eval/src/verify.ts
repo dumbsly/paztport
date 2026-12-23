@@ -31,7 +31,8 @@ import { ORIGIN_SVC, verifyClient, verifyLocal, type Client, type LocalResult, t
  * to the route proof sent with it; a call's `_meta` holds the proof and blocks tokens as sent, a local record's
  * `proof` and `blocks` the tokens recorded beside its chain). A file whose every readable record is of one earlier
  * format, 2 (written for protocol version 4) or 1 (for version 3), is refused whole with one stated reason
- * (`problem`), not line by line.
+ * (`problem`), not line by line. A record of an earlier format among format 3 records is a line that cannot be
+ * read, and its item gives the same reason (`reason`).
  *
  * Every signature, link, binding, proof, influence, replay, session and local-step check is the library's: calls
  * are recorded chains (verifyRecordedCall), responses are checked as the client checked them (verifyMcpResponse
@@ -120,7 +121,14 @@ export type VerifyItem = {
     | "DUPLICATE_RESPONSE"
     | "UNBOUND"
     | LocalResult;
+  /** Why an UNREADABLE line cannot be read, where there is more to say: it is a record of an earlier evidence format. */
+  reason?: string;
 };
+
+/** A failed item's result as a report line gives it: the result, and its reason where it has one. */
+export function failureOf(item: VerifyItem): string {
+  return item.reason === undefined ? item.result : `${item.result} (${item.reason})`;
+}
 /**
  * `pins` are fingerprints of the server policy keys the file's verified sessions were pinned to.
  * `nothingToCheck` marks a readable file with no session, call, response or local record: only the unsigned run
@@ -139,6 +147,12 @@ export type VerifyReport = {
 
 /** Results that are reported but do not make a file fail. */
 export const NOT_FAILURES: readonly string[] = ["OK", "REFUSED", "NO_RESPONSE", "UNBOUND"];
+
+/** The first item that makes `r` fail, as a report line gives it (`failureOf`), or undefined when none does. */
+export function firstFailure(r: VerifyReport): string | undefined {
+  const first = r.items.find((i) => !NOT_FAILURES.includes(i.result));
+  return first === undefined ? undefined : failureOf(first);
+}
 
 type Rec = Record<string, unknown>;
 
@@ -249,6 +263,8 @@ function verifyFile(path: string, label: string): VerifyReport {
     if (raw.trim() === "") {
       return;
     }
+    // a record of an earlier format is a line this verify cannot read, and says so
+    let reason: string | undefined;
     try {
       const rec: unknown = JSON.parse(raw);
       if (isObject(rec) && isString(rec.type) && RECORD_TYPES.includes(rec.type)) {
@@ -256,14 +272,15 @@ function verifyFile(path: string, label: string): VerifyReport {
           lines.push({ line: i + 1, rec });
           return;
         }
-        if (EARLIER_FORMATS.has(rec.v)) {
+        reason = EARLIER_FORMATS.get(rec.v);
+        if (reason !== undefined) {
           earlier.set(rec.v, (earlier.get(rec.v) ?? 0) + 1);
         }
       }
     } catch {
       // reported below
     }
-    items.push({ line: i + 1, type: "line", result: "UNREADABLE" });
+    items.push({ line: i + 1, type: "line", result: "UNREADABLE", ...(reason !== undefined ? { reason } : {}) });
   });
   // A file whose every readable record is of one earlier format was written for an earlier protocol version: one
   // reason for the whole file, not a list of lines it cannot read. The earliest format found names it.

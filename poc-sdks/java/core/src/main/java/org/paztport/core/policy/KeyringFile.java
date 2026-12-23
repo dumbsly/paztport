@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.MalformedKeyTextException;
 import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.encoding.Base64Url;
@@ -103,10 +104,12 @@ public record KeyringFile(Map<String, String> services, String policy, String si
      * True only when this file names the pinned policy key and its signature verifies under it, over its
      * {@code notAfter}; never throws. Says nothing about time: see {@link #isCurrent}. The signature text must be
      * the canonical base64url encoding, as every decoded value must. Nothing verifies under a pin this SDK cannot
-     * use: one in a suite it does not implement, or whose bytes are not a key of its suite.
+     * use: one in a suite it does not implement, or whose bytes are not a key of its suite. Nor does a keyring
+     * holding a service key that is not a key text, which no reader takes, whoever signed it.
      */
     public boolean verifies(String pinnedPolicyKey) {
-        if (sig == null || policy == null || pinnedPolicyKey == null || !policy.equals(pinnedPolicyKey)) {
+        if (sig == null || policy == null || pinnedPolicyKey == null || !policy.equals(pinnedPolicyKey)
+                || !services.values().stream().allMatch(VerifyKey::isKeyText)) {
             return false;
         }
         try {
@@ -142,10 +145,13 @@ public record KeyringFile(Map<String, String> services, String policy, String si
 
     /**
      * Reads {@code keyring.json} by {@link #parse}'s rules; malformed content throws
-     * {@link IllegalArgumentException}, and a file that cannot be read {@link UncheckedIOException}.
+     * {@link IllegalArgumentException}, and a file that cannot be read {@link UncheckedIOException}. The refusal of
+     * malformed content names the file, then says what {@link #parse} says. A file holding a key with no suite, as an
+     * earlier wire version wrote it, is refused with {@link MalformedKeyTextException}, whose message says to make
+     * new keys.
      */
     public static KeyringFile load(Path file) {
-        return fromTree(JsonReader.file(file));
+        return JsonReader.file(file, KeyringFile::fromTree);
     }
 
     /**

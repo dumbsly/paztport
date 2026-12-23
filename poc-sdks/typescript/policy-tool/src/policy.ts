@@ -6,7 +6,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  buildPolicy, DEFAULT_DEPTH, describeNotAfter, issueReplyCert, parseLocalRules, privateKeyProblem, readKeyringFile,
+  buildPolicy, DEFAULT_DEPTH, describeNotAfter, issueReplyCert, MalformedKeyText, parseLocalRules, privateKeyProblem,
+  readKeyringFile,
   readRootFile,
   renewKeyring, renewRoot, requireValidNode, rulesHash, rulesRouteNodes,
 } from "@paztport/core";
@@ -60,11 +61,8 @@ function renewedKeyring(keyringPath: string, notAfter: number, privateKey: strin
     ring = readKeyringFile(bytes);
   } catch (e) {
     // core's message names a member or a byte offset, never a value the file holds
-    const why = (e as Error).message;
-    const earlier = why.includes("not a key text")
-      ? "; a key that names no signature suite was written for an earlier wire version, so make new keys"
-      : "";
-    return refuse(`${keyringPath} is not a keyring: ${why}${earlier}`);
+    const earlier = e instanceof MalformedKeyText ? `; ${MalformedKeyText.EARLIER_WIRE_VERSION}` : "";
+    return refuse(`${keyringPath} is not a keyring: ${(e as Error).message}${earlier}`);
   }
   // read whole, so the signature is checked over its notAfter
   return checked(keyringPath, () => renewKeyring(ring, notAfter, privateKey));

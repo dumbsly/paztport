@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   isUsablePublicKey,
   keyTextOf,
+  MalformedKeyText,
   readKeyringFile,
   readProofBundleFile,
   readReplyCertFile,
@@ -43,25 +44,37 @@ function validateServerConfig(cfg: ServerPolicy, dir: string, now: number): void
   }
 }
 
+/**
+ * What a refusal of a file adds after the SDK's refusal `e`: for a value that is not a key text, what most often
+ * causes it, a file written for an earlier wire version; nothing for any other refusal.
+ */
+function earlierWireVersion(e: unknown): string {
+  return e instanceof MalformedKeyText ? `: ${MalformedKeyText.EARLIER_WIRE_VERSION}` : "";
+}
+
 /** The file `name` in `dir` as `read` reads it; a file that does not read is refused naming the file and the fix. */
 function readAs<T>(dir: string, name: string, read: (bytes: Uint8Array) => T): T {
   const bytes = readFileSync(join(dir, name));
   try {
     return read(bytes);
   } catch (e) {
-    throw new Error(`malformed ${name} in ${dir}: ${(e as Error).message}: ${REGENERATE}`);
+    throw new Error(`malformed ${name} in ${dir}: ${(e as Error).message}${earlierWireVersion(e)}: ${REGENERATE}`);
   }
 }
 
-/** Reads reply-cert.json; a missing or malformed one throws naming the fix. */
+/**
+ * Reads reply-cert.json; a missing or malformed one throws naming the file and the fix, and one that holds a key
+ * with no suite also says that an earlier wire version wrote it.
+ */
 function readReplyCert(path: string): ReplyCert {
   if (!existsSync(path)) {
     throw new Error(`${path} is missing: ${REGENERATE}`);
   }
   try {
     return readReplyCertFile(readFileSync(path));
-  } catch {
-    throw new Error(`${path} is not a reply certificate: ${REGENERATE}`);
+  } catch (e) {
+    const why = e instanceof MalformedKeyText ? `: ${e.message}${earlierWireVersion(e)}` : "";
+    throw new Error(`${path} is not a reply certificate${why}: ${REGENERATE}`);
   }
 }
 

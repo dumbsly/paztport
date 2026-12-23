@@ -54,11 +54,11 @@ public record ProofBundle(String service, String rootId, Map<String, MerkleProof
      * of whose values a proof object, held to those of the proof checks that need no root: steps 1 and 3 (spec
      * wire.md, Proof bundles), so a salt that is not 16 bytes or a sibling that is not 32 refuses the file, where the
      * same proof received with a request reads and proves nothing. Anything else throws
-     * {@link IllegalArgumentException}, naming the member, and a file that cannot be read
+     * {@link IllegalArgumentException}, naming the file and the member, and a file that cannot be read
      * {@link UncheckedIOException}.
      */
     public static ProofBundle load(Path file) {
-        return fromTree(JsonReader.file(file));
+        return JsonReader.file(file, ProofBundle::fromTree);
     }
 
     /**

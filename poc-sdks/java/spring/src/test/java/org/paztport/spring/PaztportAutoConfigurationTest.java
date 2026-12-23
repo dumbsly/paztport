@@ -503,8 +503,10 @@ class PaztportAutoConfigurationTest {
         Files.writeString(dir.resolve("keyring.json"), ring.toFile().replace("ed25519.", ""));
         runner.withPropertyValues(VERIFIER_PROPS).withPropertyValues(trust(dir)).run(context -> {
             assertThat(context).hasFailed();
-            assertThat(context.getStartupFailure()).rootCause().hasMessageContaining(
-                    "paztport.keyring-path is malformed (member ").hasMessageContaining("not a key text");
+            // the keyring is the file most easily left behind: the refusal names it and says to make new keys
+            assertThat(context.getStartupFailure()).rootCause().hasMessage("paztport.keyring-path is malformed: "
+                    + dir.resolve("keyring.json") + ": member services holds a value that is not a key text: a key"
+                    + " that names no signature suite was written for an earlier wire version, so make new keys");
             assertThat(stackTrace(context.getStartupFailure())).doesNotContain("MCowBQYDK2VwAyEA");
         });
     }
@@ -610,7 +612,7 @@ class PaztportAutoConfigurationTest {
     void materialWithoutNotAfterFailsAtStartup(@TempDir Path dir) throws Exception {
         for (String file : List.of("root.json", "keyring.json")) {
             String message = (file.equals("root.json") ? "paztport.root-path" : "paztport.keyring-path")
-                    + " is malformed (no member notAfter): " + dir.resolve(file);
+                    + " is malformed: " + dir.resolve(file) + ": no member notAfter";
             writeWorld(dir);
             dropNotAfter(dir.resolve(file));
             runner.withPropertyValues(VERIFIER_PROPS).withPropertyValues(trust(dir)).run(context -> {
@@ -643,8 +645,7 @@ class PaztportAutoConfigurationTest {
         runner.withPropertyValues(VERIFIER_PROPS).withPropertyValues(trust(dir)).run(context -> {
             assertThat(context).hasFailed();
             assertThat(context.getStartupFailure()).rootCause().isInstanceOf(IllegalStateException.class)
-                    .hasMessageStartingWith("paztport.keyring-path is malformed")
-                    .hasMessageEndingWith(": " + keyring);
+                    .hasMessageStartingWith("paztport.keyring-path is malformed: " + keyring + ": ");
         });
     }
 
@@ -664,8 +665,8 @@ class PaztportAutoConfigurationTest {
                 .run(context -> {
                     assertThat(context).hasFailed();
                     assertThat(context.getStartupFailure()).rootCause().isInstanceOf(IllegalStateException.class)
-                            .hasMessage("paztport.proofs-path is malformed (a member the object does not define): "
-                                    + proofs);
+                            .hasMessage("paztport.proofs-path is malformed: " + proofs
+                                    + ": a member the object does not define");
                 });
     }
 
@@ -684,8 +685,8 @@ class PaztportAutoConfigurationTest {
         runner.withPropertyValues(partner(dir)).run(context -> {
             assertThat(context).hasFailed();
             assertThat(context.getStartupFailure()).rootCause().isInstanceOf(IllegalStateException.class)
-                    .hasMessage("paztport.partner.reply-cert-path is malformed (JSON refused: no value, at byte 0): "
-                            + cert);
+                    .hasMessage("paztport.partner.reply-cert-path is malformed: " + cert
+                            + ": JSON refused: no value, at byte 0");
         });
     }
 
@@ -1116,8 +1117,8 @@ class PaztportAutoConfigurationTest {
         Files.delete(dir.resolve("reply-cert.json"));
         partnerFails(dir, "paztport.partner.reply-cert-path could not be read");
         Files.writeString(dir.resolve("reply-cert.json"), "{\"svc\":\"psp\"}");
-        partnerFails(dir, "paztport.partner.reply-cert-path is malformed (no member key): "
-                + dir.resolve("reply-cert.json"));
+        partnerFails(dir, "paztport.partner.reply-cert-path is malformed: " + dir.resolve("reply-cert.json")
+                + ": no member key");
         // A key file named in its place: the refusal must not quote it. The key text starts with the fixed Ed25519
         // PKCS#8 header, so that header must not appear anywhere in the failure.
         runner.withPropertyValues(partner(dir))

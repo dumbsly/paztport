@@ -27,7 +27,7 @@
 
 import { statSync } from "node:fs";
 import { isSingleRunDir, verifySingleRunDir } from "./crosscheck.ts";
-import { NOT_FAILURES, verifyEvidence, verifyResultsDir, type VerifyReport } from "./verify.ts";
+import { failureOf, NOT_FAILURES, verifyEvidence, verifyResultsDir, type VerifyReport } from "./verify.ts";
 
 function line(r: VerifyReport): string {
   if (r.problem !== undefined) return `FAIL ${r.file}: ${r.problem}`;
@@ -45,7 +45,7 @@ function line(r: VerifyReport): string {
   const first = r.items.find((i) => !NOT_FAILURES.includes(i.result))!;
   const where = first.line > 0 ? `line ${first.line} ` : "";
   const id = first.callId !== undefined ? ` ${first.callId}` : "";
-  return `FAIL ${r.file} ${where}${first.type}${id}: ${first.result}${pin}`;
+  return `FAIL ${r.file} ${where}${first.type}${id}: ${failureOf(first)}${pin}`;
 }
 
 const args = process.argv.slice(2);

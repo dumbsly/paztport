@@ -130,6 +130,19 @@ describe("keyring", () => {
     expect(verifyKeyring({ ...k, policy: bare(POLICY.publicKey) }, POLICY.publicKey)).toBe(false);
   });
 
+  // wire.md, Suites: a keyring holding text that is not a key text is one no reader takes, so it verifies for no one,
+  // though the policy key signed exactly its bytes under this wire version's rules.
+  it("a keyring holding a service key that is not a key text does not verify, though signed over its bytes", () => {
+    for (const key of [bare(SERVICES.pi), "", "ed25519."]) {
+      const services = { ...SERVICES, old: key };
+      const sig = encode(rawSign(POLICY.privateKey, keyringSigningBytes(POLICY.publicKey, services, NOT_AFTER, "ed25519")));
+      expect(verifyKeyring({ policy: POLICY.publicKey, services, sig, notAfter: NOT_AFTER }, POLICY.publicKey), key).toBe(false);
+    }
+    // the control: the same hand signature over key texts verifies, a key the SDK cannot use among them
+    const services = { ...SERVICES, next: `mldsa44.${bare(SERVICES.pi)}` };
+    const sig = encode(rawSign(POLICY.privateKey, keyringSigningBytes(POLICY.publicKey, services, NOT_AFTER, "ed25519")));
+    expect(verifyKeyring({ policy: POLICY.publicKey, services, sig, notAfter: NOT_AFTER }, POLICY.publicKey)).toBe(true);
+  });
   it("is exported from the core", () => {
     for (const name of ["signKeyring", "keyringSigningBytes", "verifyKeyring"]) expect(name in core, name).toBe(true);
   });
@@ -280,6 +293,19 @@ describe("readKeyringFile", () => {
       expect(malformed(() => readKeyring(writeToken({ ...k, services: { pi: key } }))).message, key)
         .toBe("member services holds a value that is not a key text");
     }
+  });
+  // a caller that names the file tells this refusal from any other by its type, and says what most often causes it
+  it("the refusal of a malformed key text is a MalformedKeyText, and no other refusal is", () => {
+    const k = signed();
+    const read = (v: object) => malformed(() => readKeyringFile(utf8(printFile(v as JsonValue))));
+    expect(read({ ...k, policy: bare(k.policy) })).toBeInstanceOf(core.MalformedKeyText);
+    expect(read({ ...k, services: { pi: bare(SERVICES.pi) } })).toBeInstanceOf(core.MalformedKeyText);
+    const { sig: _sig, ...unsigned } = k;
+    expect(read(unsigned)).not.toBeInstanceOf(core.MalformedKeyText);
+    expect(read({ ...k, policy: 7 })).not.toBeInstanceOf(core.MalformedKeyText);
+    expect(core.MalformedKeyText.EARLIER_WIRE_VERSION).toBe(
+      "a key that names no signature suite was written for an earlier wire version, so make new keys",
+    );
   });
 
   it("a keyring that holds a key the reader cannot use reads, and the key is kept", () => {

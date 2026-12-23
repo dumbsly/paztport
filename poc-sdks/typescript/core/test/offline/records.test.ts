@@ -5,7 +5,7 @@
 // verification's recorded call, response and handshake.
 
 import { describe, expect, it } from "vitest";
-import { generateKeyPair, isKeyText, randomBytes, utf8 } from "../../src/crypto/crypto.ts";
+import { generateKeyPair, isKeyText, randomBytes, utf8, verify } from "../../src/crypto/crypto.ts";
 import { keyringSigningBytes, signKeyring, verifyKeyring, type SignedKeyring } from "../../src/policy/keyring.ts";
 import { buildTree, commitProof } from "../../src/policy/merkle.ts";
 import { rootSigningBytes, signRoot, type SignedRoot } from "../../src/policy/root.ts";
@@ -18,7 +18,7 @@ import { prevOf, signingBytes, signStamp, type Stamp } from "../../src/stamp/sta
 import { nonceKey } from "../../src/verify/nonce.ts";
 import { NO_EXTENSIONS, recordExtensionSettings } from "../../src/verify/extensions.ts";
 import { canonicalize, writeToken } from "../../src/encoding/jcs.ts";
-import { encode } from "../../src/encoding/b64url.ts";
+import { decode, encode } from "../../src/encoding/b64url.ts";
 import type { JsonValue } from "../../src/encoding/json.ts";
 import { verifyChainOffline } from "../../src/offline/verify-offline.ts";
 import { callInSession, newRecordSet, recordedSession, type RecordedHandshake } from "../../src/offline/records.ts";
@@ -416,7 +416,9 @@ describe("callConfig: the config a recorded session gives its calls", () => {
       notAfter: h.request.clientKeyringNotAfter,
     };
     expect(ring.services.orders).toBe(key);
-    expect(verifyKeyring(ring, h.clientPolicy.publicKey)).toBe(true);
+    const body = utf8(canonicalize({ notAfter: ring.notAfter, policy: ring.policy, services: ring.services }));
+    expect(verify(h.clientPolicy.publicKey, "paztport-keyring\n", body, decode(ring.sig))).toBe(true);
+    expect(verifyKeyring(ring, h.clientPolicy.publicKey)).toBe(false);
     const s = recordedSession(h.recorded);
     expect(s.attested).toBe(false);
     expect(s.attestedAt(NOW)).toBe(false);

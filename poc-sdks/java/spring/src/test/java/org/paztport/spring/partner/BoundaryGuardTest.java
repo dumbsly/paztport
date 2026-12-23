@@ -371,7 +371,8 @@ class BoundaryGuardTest {
                 .withPropertyValues("paztport.keyring-path=" + windowless).run(context -> {
                     assertThat(context).hasFailed();
                     assertThat(context.getStartupFailure()).rootCause()
-                            .hasMessage("paztport.keyring-path is malformed (no member notAfter): " + windowless);
+                            .hasMessage("paztport.keyring-path is malformed: " + windowless
+                                    + ": no member notAfter");
                 });
     }
 

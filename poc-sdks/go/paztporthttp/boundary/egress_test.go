@@ -1337,18 +1337,28 @@ func TestNewRefuses(t *testing.T) {
 		if field == "Config.PartnerPolicyKey" {
 			key = partner
 		}
-		for name, text := range map[string]string{
-			"with no suite":                  vectorkey.Bare(t, key),
-			"in a suite not implemented":     vectorkey.Relabel(t, key, "mldsa44"),
-			"whose bytes are not a key":      key[:len(key)-2] + "g",
-			"that is a private key's text":   private,
-			"that is ed25519 over two bytes": "ed25519.AAAA",
+		// one message for each cause: text that is not a key text, with the word that an earlier wire version
+		// wrote such keys; a suite the SDK does not implement; and bytes that are not a public key of the suite
+		const (
+			noKeyText = " is not a key text (<suite>.<base64url>): a key that names no signature suite was written " +
+				"for an earlier wire version, so make new keys"
+			noSuite = " is in a signature suite this SDK does not implement, so nothing could be checked under it"
+			noKey   = " is in the suite ed25519 and its bytes are not a public key of it"
+		)
+		for name, tc := range map[string]struct{ text, why string }{
+			"with no suite":                  {vectorkey.Bare(t, key), noKeyText},
+			"that is words":                  {"some words", noKeyText},
+			"in a suite not implemented":     {vectorkey.Relabel(t, key, "mldsa44"), noSuite},
+			"whose bytes are one short":      {short(t, key), noKey},
+			"that is a private key's text":   {private, noKey},
+			"that is ed25519 over two bytes": {"ed25519.AAAA", noKey},
 		} {
 			cfg := good
-			set(&cfg, text)
+			set(&cfg, tc.text)
 			e, err := boundary.New(cfg)
-			if err == nil || e != nil || !strings.Contains(err.Error(), field+" ") {
-				t.Errorf("New with a %s %s = %v, %v; want a refusal naming it and no egress", field, name, e, err)
+			if err == nil || e != nil || err.Error() != "paztport boundary: "+field+tc.why {
+				t.Errorf("New with a %s %s = %v, %v; want the refusal %q and no egress",
+					field, name, e, err, field+tc.why)
 				continue
 			}
 			for _, secret := range []string{vectorkey.Bare(t, private), vectorkey.Bare(t, partner), vectorkey.Bare(t, own),
@@ -1489,4 +1499,14 @@ func TestNoPrintOfAnEgressWritesItsKeys(t *testing.T) {
 	if _, step := f.begin(t); !step.Handshake {
 		t.Fatal("the egress no longer begins an exchange")
 	}
+}
+
+// short returns the ed25519 key text keyText with its last byte dropped: a key text whose bytes are not a key.
+func short(t *testing.T, keyText string) string {
+	t.Helper()
+	b, err := base64.RawURLEncoding.DecodeString(vectorkey.Bare(t, keyText))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "ed25519." + base64.RawURLEncoding.EncodeToString(b[:len(b)-1])
 }

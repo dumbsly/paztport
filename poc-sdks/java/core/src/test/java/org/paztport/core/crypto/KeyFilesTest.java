@@ -9,11 +9,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -51,6 +53,28 @@ class KeyFilesTest {
         assertEquals(file + ": not a key text (<suite>.<base64url>): a key that names no signature suite was written"
                 + " for an earlier wire version, so make new keys", e.getMessage());
         assertFalse(e.getMessage().contains("MC4CAQAw"));
+    }
+
+    /**
+     * A key file or a pin whose bytes are not UTF-8 holds no key text, and is refused as any other such file is,
+     * naming the file: the fault is in what the file holds, not in reading the disk.
+     */
+    @Test
+    void aKeyFileOrPinThatIsNotUtf8IsRefusedAsNotAKeyTextNamingTheFile() throws Exception {
+        SigningKey pair = SigningKey.generate();
+        for (String[] c : new String[][] {{"svc.key", pair.text()}, {"policy.pub", pair.verifyKey().text()}}) {
+            Path file = dir.resolve(c[0]);
+            byte[] text = c[1].getBytes(StandardCharsets.UTF_8);
+            byte[] bytes = Arrays.copyOf(text, text.length + 1);
+            bytes[text.length] = (byte) 0xff;
+            Files.write(file, bytes);
+            String message = file + ": not a key text (<suite>.<base64url>): a key that names no signature suite was"
+                    + " written for an earlier wire version, so make new keys";
+            assertEquals(message,
+                    assertThrows(MalformedKeyTextException.class, () -> KeyFiles.loadPrivateKey(file)).getMessage());
+            assertEquals(message,
+                    assertThrows(MalformedKeyTextException.class, () -> KeyFiles.loadPolicyPin(file)).getMessage());
+        }
     }
 
     @Test

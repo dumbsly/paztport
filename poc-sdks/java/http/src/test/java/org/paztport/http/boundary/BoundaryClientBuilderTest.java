@@ -12,6 +12,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
@@ -77,26 +78,35 @@ class BoundaryClientBuilderTest {
     /**
      * wire.md, Suites: nothing is accepted under a pin that cannot be used, so an egress is refused at construction
      * over its own policy key, or the partner's pinned one, when it is not a key text, is in a suite this SDK does
-     * not implement, or holds bytes that are not a key. The message names the setting and never the key.
+     * not implement, or holds bytes that are not a key. Each cause has its own message, which names the setting and
+     * never the key; a key with no suite is one an earlier wire version wrote, and the message says so.
      */
     @Test
-    void aPolicyKeyThatCannotBeUsedIsRefusedNamingTheSetting() {
+    void aPolicyKeyThatCannotBeUsedIsRefusedNamingTheSettingAndTheCause() {
         String bare = pub(policy).substring("ed25519.".length());
         assertTrue(bare.startsWith("MCow"));
-        for (String unusable : List.of("mldsa44." + bare, "ed25519.AAAA", bare)) {
+        String notKeyText = " is not a key text (<suite>.<base64url>): a key that names no signature suite was"
+                + " written for an earlier wire version, so make new keys";
+        String noSuite = " is in a signature suite this SDK does not implement, so nothing could be checked under it";
+        String noKey = " is in the suite ed25519 and its bytes are not a public key of it";
+        Map<String, String> causes = new LinkedHashMap<>();
+        causes.put(bare, notKeyText);
+        causes.put("some words", notKeyText);
+        causes.put("mldsa44." + bare, noSuite);
+        causes.put("ed25519.AAAA", noKey);
+        causes.put(policy.text(), noKey);
+        causes.forEach((unusable, why) -> {
             BoundaryClient.InvalidSetting own = assertThrows(BoundaryClient.InvalidSetting.class,
                     () -> sound().ownPolicyKey(unusable).build());
             assertEquals(BoundaryClient.Fault.POLICY_KEY_UNUSABLE, own.fault());
-            assertTrue(own.getMessage().startsWith("the policy key (ownPolicyKey) cannot be used: "),
-                    own.getMessage());
+            assertEquals("the policy key (ownPolicyKey)" + why, own.getMessage());
             assertFalse(RawEd25519.quotes(own.getMessage(), unusable), own.getMessage());
             BoundaryClient.InvalidSetting partner = assertThrows(BoundaryClient.InvalidSetting.class,
                     () -> sound().pinnedPartnerKey(unusable).build());
             assertEquals(BoundaryClient.Fault.PARTNER_KEY_UNUSABLE, partner.fault());
-            assertTrue(partner.getMessage().startsWith(
-                    "the pinned partner policy key (pinnedPartnerKey) cannot be used: "), partner.getMessage());
+            assertEquals("the pinned partner policy key (pinnedPartnerKey)" + why, partner.getMessage());
             assertFalse(RawEd25519.quotes(partner.getMessage(), unusable), partner.getMessage());
-        }
+        });
     }
 
     @Test

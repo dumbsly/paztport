@@ -50,7 +50,9 @@ func ParseKeyringFile(b []byte) (KeyringFile, error) {
 	return parseFile(b, "keyring", keyringFromValue)
 }
 
-// LoadKeyringFile reads the keyring file at path, as ParseKeyringFile reads bytes.
+// LoadKeyringFile reads the keyring file at path, as ParseKeyringFile reads bytes. Each refuses a file that
+// holds a key with no suite, naming the member and saying that the file was written for an earlier wire version;
+// LoadKeyringFile names the file too.
 func LoadKeyringFile(path string) (KeyringFile, error) {
 	return loadFile(path, "keyring", keyringFromValue)
 }

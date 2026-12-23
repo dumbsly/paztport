@@ -142,10 +142,14 @@ describe("checkOwnMaterial refuses a keyring holding a malformed key text", () =
     const services = { ...m.keyring, legacy: bare };
     const body = canonicalize({ notAfter: m.keyringNotAfter, policy: m.policyPublicKey, services });
     const signedOverIt = { ...m, keyring: services, keyringSig: encode(rawSign(policyPrivateKey, utf8("paztport-keyring\ned25519\n" + body))) };
-    expect(checkOwnMaterial(signedOverIt, 1)).toEqual([{ subject: "keyring", kind: "MALFORMED_KEY" }]);
-    expect(checkOwnMaterial(signedOverIt, 1).map(describeOwnMaterialProblem)).toEqual([
-      "the keyring holds a key that is not a key text (<suite>.<base64url>), which no reader takes",
+    // the signature is over exactly these bytes, and a keyring no reader takes verifies for no one all the same
+    expect(checkOwnMaterial(signedOverIt, 1)).toEqual([
+      { subject: "keyring", kind: "MALFORMED_KEY" },
+      { subject: "keyring", kind: "DOES_NOT_VERIFY" },
     ]);
+    expect(describeOwnMaterialProblem(checkOwnMaterial(signedOverIt, 1)[0]!)).toBe(
+      "the keyring holds a key that is not a key text (<suite>.<base64url>), which no reader takes",
+    );
     const barePolicy = checkOwnMaterial({ ...m, policyPublicKey: m.policyPublicKey.slice("ed25519.".length) }, 1);
     expect(barePolicy[0]).toEqual({ subject: "keyring", kind: "MALFORMED_KEY" });
   });

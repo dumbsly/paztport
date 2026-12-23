@@ -300,8 +300,18 @@ describe("loadClientMaterial", () => {
     } catch (e) {
       message = (e as Error).message;
     }
-    // the SDK's keyring reader's own refusal, whole
-    expect(message).toBe(`malformed keyring.json in ${dir}: member services holds a value that is not a key text: ${REGENERATE}`);
+    // the SDK's keyring reader's own refusal, whole, then what most often causes it, and no key
+    expect(message).toBe(
+      `malformed keyring.json in ${dir}: member services holds a value that is not a key text: ` +
+        `a key that names no signature suite was written for an earlier wire version, so make new keys: ${REGENERATE}`,
+    );
+    expect(message).not.toContain(ring.services.pi);
+    // a keyring refused for another reason is not blamed on the wire version
+    const other = copy();
+    const unsigned = json(join(other, "keyring.json"));
+    delete unsigned.sig;
+    writeFileSync(join(other, "keyring.json"), JSON.stringify(unsigned));
+    expect(() => loadClientMaterial(other)).toThrow(`malformed keyring.json in ${other}: no member sig: ${REGENERATE}`);
   });
 
   it("tamperedRootRejected", () => {

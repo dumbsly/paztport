@@ -152,7 +152,7 @@ type partnerSession struct {
 // bytes are a public key of that suite. Text that is not a key text is refused, as an earlier wire version's key
 // with no suite is; so is a key in a suite the SDK does not implement, under which it could check nothing; and
 // so is a private key's text, which is a key text by its grammar and must never be sent: the egress puts its own
-// PolicyKey in every handshake. No refusal quotes a key.
+// PolicyKey in every handshake. Each cause has its own message, and no refusal quotes a key.
 func New(cfg Config) (*Egress, error) {
 	if cfg.Stamper == nil || cfg.Stamper.Svc == "" {
 		return nil, errors.New("paztport boundary: Config.Stamper must name the egress service")
@@ -168,10 +168,10 @@ func New(cfg Config) (*Egress, error) {
 		return nil, errors.New("paztport boundary: Config.PolicyKey must be the egress's own policy key")
 	case cfg.Stamper.Key.IsZero():
 		return nil, errors.New("paztport boundary: Config.Stamper.Key must be the egress service's private key")
-	case !usable(cfg.PolicyKey):
-		return nil, errors.New("paztport boundary: Config.PolicyKey" + notUsable)
-	case !usable(cfg.PartnerPolicyKey):
-		return nil, errors.New("paztport boundary: Config.PartnerPolicyKey" + notUsable)
+	case unusable(cfg.PolicyKey) != "":
+		return nil, errors.New("paztport boundary: Config.PolicyKey" + unusable(cfg.PolicyKey))
+	case unusable(cfg.PartnerPolicyKey) != "":
+		return nil, errors.New("paztport boundary: Config.PartnerPolicyKey" + unusable(cfg.PartnerPolicyKey))
 	case len(cfg.BoundaryKey) != influence.KeyLength:
 		return nil, errors.New("paztport boundary: Config.BoundaryKey must be 32 bytes")
 	case cfg.IdleMs < 1:
@@ -196,14 +196,20 @@ func New(cfg Config) (*Egress, error) {
 	return &Egress{cfg: cfg, bundle: bundle, boundaryKey: func() []byte { return boundaryKey }}, nil
 }
 
-// notUsable ends the refusal of a policy key New cannot take. It quotes nothing of the key.
-const notUsable = " is not a public key this SDK can use: it is not a key text (<suite>.<base64url>), or is in " +
-	"a suite the SDK does not implement, or its bytes are not a public key of its suite"
-
-// usable reports whether pin is a key text of a public key this SDK can use.
-func usable(pin string) bool {
+// unusable returns the end of the refusal of a policy key New cannot take, one for each cause, or "" for a key
+// text of a public key this SDK can use. It quotes nothing of the key.
+func unusable(pin string) string {
 	pub, err := keys.ParsePublic(pin)
-	return err == nil && pub.Usable()
+	switch {
+	case err != nil:
+		return " is not a key text (<suite>.<base64url>): a key that names no signature suite was written for an " +
+			"earlier wire version, so make new keys"
+	case !keys.Implements(pub.Suite()):
+		return " is in a signature suite this SDK does not implement, so nothing could be checked under it"
+	case !pub.Usable():
+		return " is in the suite " + pub.Suite() + " and its bytes are not a public key of it"
+	}
+	return ""
 }
 
 // Step is one POST the embedder sends to the partner, then feeds the answer back to its Exchange: a

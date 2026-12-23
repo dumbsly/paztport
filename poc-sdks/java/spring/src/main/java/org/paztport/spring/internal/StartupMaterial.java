@@ -5,6 +5,7 @@ package org.paztport.spring.internal;
 
 import java.nio.file.Path;
 import java.util.List;
+import org.paztport.core.crypto.MalformedKeyTextException;
 import org.paztport.core.crypto.VerifyKey;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.OperationTable;
@@ -36,7 +37,7 @@ import org.slf4j.LoggerFactory;
  *
  * <p>It also reads the service's other files, its proof bundle, its operation tables and a partner's reply
  * certificate, so that a file that does not read fails the startup in one way whichever it is: one line naming the
- * property, the reader's reason and the file.
+ * property, the file and the reader's reason.
  */
 public final class StartupMaterial {
 
@@ -60,14 +61,14 @@ public final class StartupMaterial {
 
     /**
      * Reads {@code paztport.keyring-path}. A file that does not read as a keyring is refused with
-     * {@link IllegalStateException} naming the property, the reader's reason and the file, and without the reader's
+     * {@link IllegalStateException} naming the property, the file and the reader's reason, and without the reader's
      * exception under it; one that cannot be read at all throws as {@link KeyringFile#load} does.
      */
     public static KeyringFile loadKeyring(Path file) {
         try {
             return KeyringFile.load(file);
         } catch (IllegalArgumentException e) {
-            throw malformed(KEYRING, e, file);
+            throw malformed(KEYRING, e);
         }
     }
 
@@ -76,7 +77,7 @@ public final class StartupMaterial {
         try {
             return SignedRoot.load(file);
         } catch (IllegalArgumentException e) {
-            throw malformed(ROOT, e, file);
+            throw malformed(ROOT, e);
         }
     }
 
@@ -88,7 +89,7 @@ public final class StartupMaterial {
         try {
             return ProofBundle.load(file);
         } catch (IllegalArgumentException e) {
-            throw malformed(PROOFS, e, file);
+            throw malformed(PROOFS, e);
         }
     }
 
@@ -100,7 +101,7 @@ public final class StartupMaterial {
         try {
             return ReplyCert.load(file);
         } catch (IllegalArgumentException e) {
-            throw malformed(REPLY_CERT, e, file);
+            throw malformed(REPLY_CERT, e);
         }
     }
 
@@ -113,25 +114,34 @@ public final class StartupMaterial {
         try {
             return OperationTable.load(file);
         } catch (IllegalArgumentException e) {
-            throw malformed(property, e, file);
+            throw malformed(property, e);
         }
     }
 
-    /** The reader's message names the rule or the member, never the file's text, so it is safe to log. */
-    private static IllegalStateException malformed(String property, IllegalArgumentException e, Path file) {
-        return new IllegalStateException(property + " is malformed (" + e.getMessage() + "): " + file);
+    /**
+     * The reader's message names the file, then the rule or the member, never the file's text, so it is safe to log.
+     * Of a value that is not a key text it also says that the file was written for an earlier wire version, as a
+     * keyring left behind when keys were made again is.
+     */
+    private static IllegalStateException malformed(String property, IllegalArgumentException e) {
+        return new IllegalStateException(property + " is malformed: " + e.getMessage());
     }
 
     /**
      * Refuses unless {@code keyring} and {@code root} both verify under {@code policyPin} and are current at
      * {@code nowMs}, throwing {@link IllegalStateException} that names the property and the fix; then warns once for
-     * each that has {@link #WARN_WITHIN_MS} or less left. A pin that cannot be used, one in a signature suite this
-     * SDK does not implement or whose bytes are not a key of its suite, is refused first, naming its own property:
-     * nothing verifies under it, and re-signing would not help. Never prints key material.
+     * each that has {@link #WARN_WITHIN_MS} or less left. A pin that cannot be used is refused first, naming its own
+     * property and its cause: one that is not a key text, as an earlier wire version wrote it, or one in a signature
+     * suite this SDK does not implement or whose bytes are not a key of its suite. Nothing verifies under it, and
+     * re-signing would not help. Never prints key material.
      */
     public static void require(KeyringFile keyring, Path keyringFile, SignedRoot root, Path rootFile, String policyPin,
             long nowMs) {
-        if (!VerifyKey.isKeyText(policyPin) || !VerifyKey.parse(policyPin).usable()) {
+        if (!VerifyKey.isKeyText(policyPin)) {
+            throw new IllegalStateException(POLICY_KEY + " holds a value that is not a key text (<suite>.<base64url>): "
+                    + MalformedKeyTextException.EARLIER_WIRE_VERSION);
+        }
+        if (!VerifyKey.parse(policyPin).usable()) {
             throw new IllegalStateException(POLICY_KEY + " holds a key that cannot be used: it is in a signature suite"
                     + " this SDK does not implement, or its bytes are not a key of its suite");
         }
@@ -200,7 +210,7 @@ public final class StartupMaterial {
         try {
             return KeyringFile.load(file);
         } catch (IllegalArgumentException e) {
-            throw malformed(OVERLAP_KEYRINGS + "[" + index + "]", e, file);
+            throw malformed(OVERLAP_KEYRINGS + "[" + index + "]", e);
         }
     }
 
@@ -209,7 +219,7 @@ public final class StartupMaterial {
         try {
             return SignedRoot.load(file);
         } catch (IllegalArgumentException e) {
-            throw malformed(OVERLAP_ROOTS + "[" + index + "]", e, file);
+            throw malformed(OVERLAP_ROOTS + "[" + index + "]", e);
         }
     }
 

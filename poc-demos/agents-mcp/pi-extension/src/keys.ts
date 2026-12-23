@@ -11,6 +11,7 @@ import {
   keyTextOf,
   privateKeyProblem,
   provesPath,
+  MalformedKeyText,
   readKeyringFile,
   readLocalRulesFile,
   readProofBundleFile,
@@ -100,7 +101,9 @@ function readAs<T>(dir: string, name: string, read: (bytes: Uint8Array) => T): T
   try {
     return read(bytes);
   } catch (e) {
-    throw new Error(`malformed ${name} in ${dir}: ${(e as Error).message}: ${REGENERATE}`);
+    // a value that is not a key text is most often a file an earlier wire version wrote, and the refusal says so
+    const earlier = e instanceof MalformedKeyText ? `: ${MalformedKeyText.EARLIER_WIRE_VERSION}` : "";
+    throw new Error(`malformed ${name} in ${dir}: ${(e as Error).message}${earlier}: ${REGENERATE}`);
   }
 }
 

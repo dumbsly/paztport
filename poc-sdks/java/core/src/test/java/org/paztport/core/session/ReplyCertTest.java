@@ -19,7 +19,9 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.paztport.core.RawEd25519;
+import org.paztport.core.crypto.MalformedKeyTextException;
 import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.encoding.Base64Url;
 
 class ReplyCertTest {
 
@@ -191,13 +193,56 @@ class ReplyCertTest {
         assertEquals(c, ReplyCert.parse(JSON.writeValueAsString(o)));
     }
 
+    /**
+     * A certificate written for an earlier wire version holds keys with no suite. Its refusal names the file, says
+     * to make new keys, and quotes no key. The same text read with no file gets no such word.
+     */
+    @Test
+    void aCertificateFileOfAnEarlierWireVersionIsRefusedNamingTheFileAndSayingToMakeNewKeys(@TempDir Path dir)
+            throws Exception {
+        ReplyCert c = issued();
+        Path file = dir.resolve("reply-cert.json");
+        for (String[] m : new String[][] {{c.key(), "member key is not a key text"},
+                {c.policy(), "member policy is not a key text"}}) {
+            String bare = m[0].substring("ed25519.".length());
+            String text = c.toFile().replace("\"" + m[0] + "\"", "\"" + bare + "\"");
+            assertTrue(text.contains("\"" + bare + "\""), text);
+            Files.writeString(file, text);
+            MalformedKeyTextException e = assertThrows(MalformedKeyTextException.class, () -> ReplyCert.load(file));
+            assertEquals(file + ": " + m[1] + ": a key that names no signature suite was written for an earlier wire"
+                    + " version, so make new keys", e.getMessage());
+            assertFalse(RawEd25519.quotes(e.getMessage(), m[0]), e.getMessage());
+            assertEquals(m[1], assertThrows(MalformedKeyTextException.class, () -> ReplyCert.parse(text))
+                    .getMessage());
+        }
+    }
+
+    /**
+     * wire.md, Suites: a certificate for a key that is not a key text is one no reader takes, so it verifies for no
+     * one, though the policy key signed exactly its bytes under this wire version's rules. The control: the same hand
+     * signature for a key text verifies, whether or not this SDK can use the key.
+     */
+    @Test
+    void aCertificateForAKeyThatIsNotAKeyTextDoesNotVerifyThoughSignedOverItsBytes() {
+        String policy = POLICY.verifyKey().text();
+        String bare = ENTRY.verifyKey().text().substring("ed25519.".length());
+        for (String notKeyText : new String[] {bare, "", "ed25519."}) {
+            ReplyCert cert = RawEd25519.cert(policy, "mcp-entry", notKeyText, NOT_AFTER, POLICY);
+            assertTrue(RawEd25519.verify(POLICY.verifyKey(),
+                    ReplyCert.signingBytes(policy, "mcp-entry", notKeyText, NOT_AFTER),
+                    Base64Url.decode(cert.sig())));
+            assertFalse(cert.verifies(policy), notKeyText);
+        }
+        assertTrue(RawEd25519.cert(policy, "mcp-entry", "mldsa44." + bare, NOT_AFTER, POLICY).verifies(policy));
+    }
+
     /** A member the certificate does not define is refused, not ignored, read from text or from its file. */
     @Test
     void anExtraMemberIsMalformed(@TempDir Path dir) throws Exception {
         String text = issued().toFile().replace("{\n", "{\n  \"note\": \"not signed\",\n");
         Path file = dir.resolve("reply-cert.json");
         Files.writeString(file, text);
-        assertEquals("a member the object does not define",
+        assertEquals(file + ": a member the object does not define",
                 assertThrows(IllegalArgumentException.class, () -> ReplyCert.load(file)).getMessage());
         assertEquals("a member the object does not define",
                 assertThrows(IllegalArgumentException.class, () -> ReplyCert.parse(text)).getMessage());

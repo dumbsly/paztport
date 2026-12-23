@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -236,6 +237,35 @@ func TestLoadRefusesAKeyringThatDoesNotLoad(t *testing.T) {
 	loadFails(t, m, material.ErrKeyring)
 	m.Config.KeyringPaths = nil
 	loadFails(t, m, material.ErrKeyring)
+}
+
+// TestLoadRefusesAKeyringOfAnEarlierWireVersion stops the start over a keyring whose edge key names no signature
+// suite, as an earlier wire version wrote it: the keyring is the file most easily left behind when keys are made
+// again. The refusal names the file, says the keys are to be made again, and quotes nothing of it.
+func TestLoadRefusesAKeyringOfAnEarlierWireVersion(t *testing.T) {
+	m := materialtest.New(t)
+	path := m.Config.KeyringPaths[0]
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edge := m.EdgeKey.Public().Text()
+	if strings.Count(string(text), `"`+edge+`"`) != 1 {
+		t.Fatal("the keyring does not hold the edge's key once")
+	}
+	m.WriteFile(t, path, strings.Replace(string(text), `"`+edge+`"`, `"`+bare(t, edge)+`"`, 1))
+	_, err = material.Load(m.Config, func() int64 { return materialtest.Now })
+	if !errors.Is(err, material.ErrKeyring) {
+		t.Fatalf("Load = %v, want %v", err, material.ErrKeyring)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, path) || !strings.Contains(msg, "earlier wire version") ||
+		!strings.Contains(msg, "make new keys") {
+		t.Errorf("the refusal %q does not name the file and say to make new keys", msg)
+	}
+	if strings.Contains(msg, bare(t, edge)) || strings.Contains(msg, "MCow") {
+		t.Errorf("the refusal quotes the file: %q", msg)
+	}
 }
 
 // TestLoadRefusesAKeyringNotSignedUnderThePin refuses a keyring signed by another key.

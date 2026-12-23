@@ -13,6 +13,13 @@ public final class MalformedKeyTextException extends IllegalArgumentException {
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * What a refusal of a file adds: the cause an operator most often meets. It follows the member or the file the
+     * refusal names.
+     */
+    public static final String EARLIER_WIRE_VERSION =
+            "a key that names no signature suite was written for an earlier wire version, so make new keys";
+
     /** A refusal with {@code message}, which must not quote the refused text. */
     public MalformedKeyTextException(String message) {
         super(message);

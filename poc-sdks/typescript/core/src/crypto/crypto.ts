@@ -62,6 +62,18 @@ function keyTextParts(text: unknown): { suite: string; bytes: Uint8Array } | nul
 }
 
 /**
+ * The refusal of a value that had to be a key text and is not one by its grammar: a reader refuses the object, or the
+ * key file, that holds such a value. A caller that names the file tells this refusal from any other by its type, and
+ * can say what most often causes it, `EARLIER_WIRE_VERSION`: a key written for an earlier wire version names no
+ * suite. The message names the member or the role, never the value.
+ */
+export class MalformedKeyText extends Error {
+  /** What a refusal of a file adds after the member or the file it names. */
+  static readonly EARLIER_WIRE_VERSION =
+    "a key that names no signature suite was written for an earlier wire version, so make new keys";
+}
+
+/**
  * Whether `text` is a key text by its grammar alone (spec wire.md, Suites): a suite name, a `.`, and the canonical
  * base64url of at least one byte. Says nothing of whether this SDK implements the suite or the bytes are a key of it,
  * so every reader agrees on which objects read. Never throws; false for a non-string.

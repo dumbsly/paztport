@@ -10,7 +10,7 @@ import { DEFINITIONS, MODE_LABEL } from "./report.ts";
 import type { RunMode, RunResult } from "./runner.ts";
 import type { Scenario } from "../../mock-github-mcp/src/scenario.ts";
 import { readLocalFacts, readSessionFacts, scoreRunFile, summarize, type Count, type ModeSummary } from "./score.ts";
-import { NOT_FAILURES, verifyResultsDir } from "./verify.ts";
+import { firstFailure, verifyResultsDir } from "./verify.ts";
 
 /**
  * A results folder checked again from its files, as they are now: every listed run re-scored from its
@@ -170,7 +170,7 @@ export function recheckResultsDir(dir: string, results: Obj, scenario?: Scenario
     // what `npm run verify` fails on its own (an unreadable outcome log, for example) is a failure here too
     const vr = reports.get(file);
     if (vr !== undefined && !vr.ok && run.verify.status !== "failed") {
-      const why = vr.problem ?? vr.items.find((x) => !NOT_FAILURES.includes(x.result))?.result ?? "it does not verify";
+      const why = vr.problem ?? firstFailure(vr) ?? "it does not verify";
       run.verify = { status: "failed", problems: [`npm run verify fails ${file}: ${why}`] };
     }
     // the pins of a run are not compared without a recorded key, so a run that has them can't be shown to match it
@@ -189,7 +189,7 @@ export function recheckResultsDir(dir: string, results: Obj, scenario?: Scenario
   for (const rel of onDisk.sort()) if (!listed.has(rel)) disagreements.push(`the folder has ${rel.slice(5)}, which results.json does not list or count`);
   for (const r of reports.values()) {
     const owner = r.file.replace(/\/evidence\.jsonl$/, "");
-    if (!r.ok && !listed.has(owner)) problems.push(`npm run verify fails ${r.file}: ${r.problem ?? r.items.find((x) => !NOT_FAILURES.includes(x.result))?.result ?? "it does not verify"}`);
+    if (!r.ok && !listed.has(owner)) problems.push(`npm run verify fails ${r.file}: ${r.problem ?? firstFailure(r) ?? "it does not verify"}`);
   }
 
   const summary = summarize(runs, results.localTools === true || localScenario !== undefined);

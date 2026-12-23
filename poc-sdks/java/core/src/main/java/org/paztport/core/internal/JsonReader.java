@@ -14,6 +14,8 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import org.paztport.core.crypto.MalformedKeyTextException;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.encoding.MalformedJsonException;
 import org.paztport.core.encoding.MalformedJsonException.Step;
@@ -112,6 +114,27 @@ public final class JsonReader {
             throw new UncheckedIOException("failed to read " + path, e);
         }
         return file(bytes);
+    }
+
+    /**
+     * The file at {@code path}, read as {@link #file(Path)} reads it and made into what {@code build} makes of its
+     * value. A refusal of what the file holds names the file, then says what the reader said, the rule or the member
+     * and never the file's text. It is of the reader's kind: a {@link MalformedJsonException} at the same step for
+     * bytes that do not read, and for a value that is not a key text a {@link MalformedKeyTextException} that also
+     * says the file was most likely written for an earlier wire version. A file that cannot be read throws as
+     * {@link #file(Path)} does.
+     */
+    public static <T> T file(Path path, Function<JsonValue, T> build) {
+        try {
+            return build.apply(file(path));
+        } catch (MalformedKeyTextException e) {
+            throw new MalformedKeyTextException(
+                    path + ": " + e.getMessage() + ": " + MalformedKeyTextException.EARLIER_WIRE_VERSION);
+        } catch (MalformedJsonException e) {
+            throw new MalformedJsonException(e.step(), path + ": " + e.getMessage());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(path + ": " + e.getMessage());
+        }
     }
 
     /**

@@ -263,7 +263,9 @@ class SignedRootTest {
                 () -> SignedRoot.decode(Base64Url.encode(text.getBytes(StandardCharsets.UTF_8)))).getMessage());
         Path file = dir.resolve("root.json");
         Files.writeString(file, text);
-        assertEquals(message, assertThrows(IllegalArgumentException.class, () -> SignedRoot.load(file)).getMessage());
+        // read from its file, the refusal names the file
+        assertEquals(file + ": " + message,
+                assertThrows(IllegalArgumentException.class, () -> SignedRoot.load(file)).getMessage());
     }
 
     /**
@@ -298,7 +300,7 @@ class SignedRootTest {
         String text = signedRoot().toFile().replace("{\n", "{\n  \"note\": \"not signed\",\n");
         Path file = dir.resolve("root.json");
         Files.writeString(file, text);
-        assertEquals("a member the object does not define",
+        assertEquals(file + ": a member the object does not define",
                 assertThrows(IllegalArgumentException.class, () -> SignedRoot.load(file)).getMessage());
         assertEquals("a member the object does not define",
                 assertThrows(IllegalArgumentException.class, () -> SignedRoot.parse(text)).getMessage());

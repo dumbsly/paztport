@@ -22,7 +22,8 @@ const RULES: SessionRules = {
 const DAY_MS = 86_400_000;
 const REGENERATE = "regenerate the demo keys with npm run setup-demo -- --force";
 /** The SDK's refusal of a key file or pin that holds no key text (keyTextOf). */
-const NOT_KEY_TEXT = "not a key text (<suite>.<base64url>): a key that names no signature suite was written for an earlier wire version, so make new keys";
+const EARLIER = "a key that names no signature suite was written for an earlier wire version, so make new keys";
+const NOT_KEY_TEXT = `not a key text (<suite>.<base64url>): ${EARLIER}`;
 /** A key as protocol version 4 wrote it: the base64url alone, naming no suite. */
 const version4 = (key: string): string => key.slice("ed25519.".length);
 /** When the server's root and keyring stop being valid: 2100-01-01. */
@@ -242,6 +243,32 @@ describe("loadServerConfig", () => {
         f["reply-cert.json"] = JSON.stringify(bad);
       });
       expect(() => loadServerConfig(dir), JSON.stringify(bad)).toThrow(`${dir}/reply-cert.json is not a reply certificate: ${REGENERATE}`);
+    }
+  });
+  // The keyring and the certificate are the files most easily left behind when keys are made again: one that holds
+  // a key with no suite names the file, says what wrote it, and quotes no key.
+  it("loadServerConfigSaysAKeyringOrCertificateOfAnEarlierWireVersionIsOne", () => {
+    const bare = (key: string): string => key.slice("ed25519.".length);
+    const cfg = serverConfig();
+    const ring = writeDir(cfg, (f) => {
+      const file = f["keyring.json"] as { services: Record<string, string> };
+      file.services = { ...file.services, "github-tools": bare(file.services["github-tools"]!) };
+    });
+    const message = (dir: string): string => {
+      try {
+        loadServerConfig(dir);
+      } catch (e) {
+        return (e as Error).message;
+      }
+      return "";
+    };
+    expect(message(ring)).toBe(`malformed keyring.json in ${ring}: member services holds a value that is not a key text: ${EARLIER}: ${REGENERATE}`);
+    const cert = writeDir(cfg, (f) => {
+      f["reply-cert.json"] = JSON.stringify({ ...cfg.replyCert, key: bare(cfg.replyCert.key) });
+    });
+    expect(message(cert)).toBe(`${cert}/reply-cert.json is not a reply certificate: member key is not a key text: ${EARLIER}: ${REGENERATE}`);
+    for (const m of [message(ring), message(cert)]) {
+      for (const key of [cfg.keyring["github-tools"]!, cfg.replyCert.key]) expect(m).not.toContain(bare(key));
     }
   });
   it("loadServerConfigRefusesAReplyCertificateThatDoesNotCertifyTheEntryKey", () => {

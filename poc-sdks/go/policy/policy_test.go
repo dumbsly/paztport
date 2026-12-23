@@ -1036,6 +1036,56 @@ func TestLoad(t *testing.T) {
 	if _, err := policy.LoadKeyringFile(malformed); err == nil || !strings.Contains(err.Error(), malformed) {
 		t.Errorf("LoadKeyringFile = %v, want a refusal naming the file", err)
 	}
+	// A keyring or a certificate written for an earlier wire version holds a key with no suite: the refusal names
+	// the file, says the keys are to be made again, and quotes nothing of the file. A file refused for another
+	// reason carries no such hint.
+	_, err = policy.LoadKeyringFile(malformed)
+	if err == nil || strings.Contains(err.Error(), "earlier wire version") {
+		t.Errorf("LoadKeyringFile = %v, which blames the wire version for a notAfter that is not an integer", err)
+	}
+	const hint = "a key that names no signature suite was written for an earlier wire version, so make new keys"
+	pi := v5.Get("keys").Get("pi").Get("pub").Str()
+	clientPolicy := v5.Get("keys").Get("client-policy").Get("pub").Str()
+	serverPolicy := v5.Get("keys").Get("server-policy").Get("pub").Str()
+	entry := v5.Get("keys").Get("mcp-entry").Get("pub").Str()
+	bareOf := func(keyText string) string { return keyText[strings.IndexByte(keyText, '.')+1:] }
+	for _, tc := range []struct {
+		name, file, text, key string
+		load                  func(string) error
+	}{
+		{"a keyring's service key", "keyring-v4-service.json", keyringText, pi,
+			func(f string) error { _, err := policy.LoadKeyringFile(f); return err }},
+		{"a keyring's policy key", "keyring-v4-policy.json", keyringText, clientPolicy,
+			func(f string) error { _, err := policy.LoadKeyringFile(f); return err }},
+		{"a certificate's key", "reply-cert-v4-key.json", certText, entry,
+			func(f string) error { _, err := policy.LoadReplyCertFile(f); return err }},
+		{"a certificate's policy key", "reply-cert-v4-policy.json", certText, serverPolicy,
+			func(f string) error { _, err := policy.LoadReplyCertFile(f); return err }},
+	} {
+		if strings.Count(tc.text, `"`+tc.key+`"`) != 1 {
+			t.Fatalf("%s: the file does not hold the key once", tc.name)
+		}
+		file := write(tc.file, strings.Replace(tc.text, `"`+tc.key+`"`, `"`+bareOf(tc.key)+`"`, 1))
+		err := tc.load(file)
+		if err == nil {
+			t.Errorf("%s with no suite was kept", tc.name)
+			continue
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, file) || !strings.HasSuffix(msg, "not a key text (<suite>.<base64url>): "+hint) {
+			t.Errorf("%s: the refusal %q does not name the file and say to make new keys", tc.name, msg)
+		}
+		if strings.Contains(msg, bareOf(tc.key)) || strings.Contains(msg, "MCow") {
+			t.Errorf("%s: the refusal quotes the file: %q", tc.name, msg)
+		}
+	}
+	// the same value in a session's wire bytes is no file of an earlier version, and gets no such hint
+	wire := `{"key":"AAAA","notAfter":1,"policy":"` + serverPolicy + `","sig":"AA","svc":"a"}`
+	if _, err := policy.ParseReplyCert([]byte(wire)); err == nil ||
+		!strings.Contains(err.Error(), "not a key text") || strings.Contains(err.Error(), "earlier wire version") {
+		t.Errorf("ParseReplyCert = %v, want a refusal of the key with no word of an earlier wire version", err)
+	}
+
 	missing := filepath.Join(dir, "missing.json")
 	for name, load := range map[string]func(string) error{
 		"LoadKeyringFile":     func(f string) error { _, err := policy.LoadKeyringFile(f); return err },

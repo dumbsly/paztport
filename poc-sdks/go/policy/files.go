@@ -4,6 +4,7 @@
 package policy
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,7 +17,7 @@ func parseFile[T any](b []byte, what string, build func(json.Value) (T, error)) 
 	t, err := readFile(b, build)
 	if err != nil {
 		var zero T
-		return zero, malformed(what+" file", err)
+		return zero, malformedFile(what+" file", err)
 	}
 	return t, nil
 }
@@ -61,7 +62,7 @@ func loadFile[T any](path, what string, build func(json.Value) (T, error)) (T, e
 	}
 	t, err := readFile(b, build)
 	if err != nil {
-		return zero, malformed(what+" file "+path, err)
+		return zero, malformedFile(what+" file "+path, err)
 	}
 	return t, nil
 }
@@ -78,6 +79,22 @@ func readFile[T any](b []byte, build func(json.Value) (T, error)) (T, error) {
 		return zero, err
 	}
 	return build(v)
+}
+
+// olderFormat is what a file's refusal adds when a value in it is not a key text: the cause an operator most
+// often meets, a file left from an earlier wire version, whose keys name no suite. The keys package says the
+// same of a key file.
+const olderFormat = "a key that names no signature suite was written for an earlier wire version, so make new keys"
+
+// malformedFile returns the refusal of a file, named in what, for the reason err gives, and says to make new
+// keys when the reason is a value that is not a key text. Wire bytes get no such word: they are another
+// party's, and no file of an earlier version.
+func malformedFile(what string, err error) error {
+	var key *notKeyText
+	if errors.As(err, &key) {
+		return fmt.Errorf("paztport policy: malformed %s: %w: %s", what, err, olderFormat)
+	}
+	return malformed(what, err)
 }
 
 // malformed returns the refusal of an object of kind what, for the reason err gives.

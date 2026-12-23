@@ -5,7 +5,7 @@
 // value is an object, it has exactly the members its section defines, and each is of its type. Each refusal names
 // the member the schema defines, never a name or value the input chose.
 
-import { isKeyText } from "../crypto/crypto.ts";
+import { isKeyText, MalformedKeyText } from "../crypto/crypto.ts";
 import type { JsonObject, JsonValue } from "../encoding/json.ts";
 
 function isObject(v: JsonValue): v is JsonObject {
@@ -103,7 +103,7 @@ export function stringMap(v: JsonValue, name?: string): Readonly<Record<string, 
  */
 export function keyText(o: JsonObject, name: string): string {
   const v = str(o, name);
-  if (!isKeyText(v)) throw new Error(`member ${name} is not a key text`);
+  if (!isKeyText(v)) throw new MalformedKeyText(`member ${name} is not a key text`);
   return v;
 }
 
@@ -111,7 +111,7 @@ export function keyText(o: JsonObject, name: string): string {
 export function keyTextMap(o: JsonObject, name: string): Readonly<Record<string, string>> {
   const map = stringMap(o, name);
   for (const key of Object.keys(map)) {
-    if (!isKeyText(map[key])) throw new Error(`member ${name} holds a value that is not a key text`);
+    if (!isKeyText(map[key])) throw new MalformedKeyText(`member ${name} holds a value that is not a key text`);
   }
   return map;
 }

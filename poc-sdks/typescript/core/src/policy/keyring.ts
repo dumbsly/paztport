@@ -45,13 +45,19 @@ export function signKeyring(services: Record<string, string>, policyPublicKey: s
   return { policy: policyPublicKey, services, sig, notAfter };
 }
 
-/** True only when the keyring names `policyKey` and its signature verifies under it, by that key's suite, over the keyring's own `notAfter`, which must be in [0, 2^53 − 1]; one that is missing (or inherited) fails, and so does every keyring under a key that cannot be used. Never throws, and says nothing about time (see isCurrent). */
+/**
+ * True only when the keyring names `policyKey` and its signature verifies under it, by that key's suite, over the
+ * keyring's own `notAfter`, which must be in [0, 2^53 − 1]; one that is missing (or inherited) fails, and so does
+ * every keyring under a key that cannot be used, and every keyring holding a service's key that is not a key text,
+ * which no reader takes. Never throws, and says nothing about time (see isCurrent).
+ */
 export function verifyKeyring(k: SignedKeyring, policyKey: string): boolean {
   try {
     if (!Object.hasOwn(k, "notAfter") || !isNotAfter(k.notAfter)) return false;
     return (
       k.policy === policyKey &&
       typeof k.sig === "string" &&
+      Object.values(k.services).every(isKeyText) &&
       verify(policyKey, KEYRING_DOMAIN, keyringBody(k.policy, k.services, k.notAfter), decode(k.sig))
     );
   } catch {
@@ -74,7 +80,8 @@ function keyringOf(value: JsonValue): SignedKeyring {
 
 /**
  * Reads `keyring.json` in any member order and spacing: MalformedJson for bytes that do not read, an Error naming
- * the member for a keyring the schema refuses. Checks no signature.
+ * the member for a keyring the schema refuses, a `MalformedKeyText` where the member holds a key that is not a key
+ * text, as a keyring written for an earlier wire version does. Checks no signature.
  */
 export function readKeyringFile(bytes: Uint8Array): SignedKeyring {
   return keyringOf(readFile(bytes));

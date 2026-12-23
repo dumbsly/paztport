@@ -5,6 +5,7 @@ package org.paztport.core.crypto;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.CharacterCodingException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,12 +31,17 @@ public final class KeyFiles {
      * The text of a key file without its surrounding space, tab, line feed and carriage return, the whitespace of
      * RFC 8259. Any other character, a byte order mark or a no-break space included, stays in the text.
      *
+     * @throws MalformedKeyTextException when the file's bytes are not UTF-8, so it holds no key text; the message
+     *     names the file and quotes nothing of it
      * @throws UncheckedIOException when the file cannot be read
      */
     public static String text(Path file) {
         String raw;
         try {
             raw = Files.readString(file);
+        } catch (CharacterCodingException e) {
+            // what the file holds, not a fault of the disk: it is refused as any other text that is not a key text
+            throw new MalformedKeyTextException(file + NOT_KEY_TEXT);
         } catch (IOException e) {
             throw new UncheckedIOException("failed to read " + file, e);
         }
@@ -55,8 +61,8 @@ public final class KeyFiles {
     }
 
     /** What a refusal says of a value that is not key text; it follows the file's name and quotes nothing. */
-    private static final String NOT_KEY_TEXT = ": not a key text (<suite>.<base64url>): a key that names no signature"
-            + " suite was written for an earlier wire version, so make new keys";
+    private static final String NOT_KEY_TEXT = ": not a key text (<suite>.<base64url>): "
+            + MalformedKeyTextException.EARLIER_WIRE_VERSION;
 
     /**
      * The private key a key file holds, as its key text without the surrounding JSON whitespace.

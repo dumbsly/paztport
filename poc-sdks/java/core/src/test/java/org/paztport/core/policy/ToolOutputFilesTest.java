@@ -104,19 +104,19 @@ class ToolOutputFilesTest {
         ObjectNode extra = (ObjectNode) JSON.readTree(bundle.toFile());
         extra.put("note", "x");
         JSON.writeValue(file.toFile(), extra);
-        assertEquals("a member the object does not define",
+        assertEquals(file + ": a member the object does not define",
                 assertThrows(IllegalArgumentException.class, () -> ProofBundle.load(file)).getMessage());
 
         for (String route : List.of("gateway", "gateway/", "/orders", "gateway//orders", "gateway/../orders")) {
             JSON.writeValue(file.toFile(), new ProofBundle("gateway", "v1", Map.of(route, proof)));
-            assertEquals("member proofs holds a name that is not a route",
+            assertEquals(file + ": member proofs holds a name that is not a route",
                     assertThrows(IllegalArgumentException.class, () -> ProofBundle.load(file), route).getMessage());
         }
 
         ObjectNode bad = (ObjectNode) JSON.readTree(bundle.toFile());
         ((ObjectNode) bad.get("proofs").get("gateway/orders")).put("extra", 1);
         JSON.writeValue(file.toFile(), bad);
-        assertEquals("a member the object does not define",
+        assertEquals(file + ": a member the object does not define",
                 assertThrows(IllegalArgumentException.class, () -> ProofBundle.load(file)).getMessage());
     }
 

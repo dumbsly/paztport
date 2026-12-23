@@ -334,13 +334,31 @@ describe("verifyEvidence: evidence format 3", { timeout: 30_000 }, () => {
     expect(reports[0]!.problem).toMatch(/^evidence format 2, written for protocol version 4/);
   });
 
-  it("aRecordOfAnotherFormatAmongFormat3IsAnUnreadableLine", () => {
-    // only a file with no format 3 record is refused whole: one stray record is judged as a line that cannot be read
-    for (const earlier of [1, 2]) {
-      const r = verifyEvidence(write(genuine, (rs) => { rs.find((x) => x.type === "run").v = earlier; }));
+  it("aRecordOfAnEarlierFormatAmongFormat3IsAnUnreadableLineThatSaysWhichFormat", () => {
+    // only a file with no format 3 record is refused whole: one stray record is judged as a line that cannot be read,
+    // and the line says why, as the whole file would
+    const reasons = new Map([
+      [1, "evidence format 1, written for protocol version 3 by an earlier version of this demo; this verify reads format 3"],
+      [2, "evidence format 2, written for protocol version 4 by an earlier version of this demo; this verify reads format 3"],
+    ]);
+    for (const [earlier, reason] of reasons) {
+      const path = write(genuine, (rs) => { rs.find((x) => x.type === "run").v = earlier; });
+      const r = verifyEvidence(path);
       expect(r.problem).toBeUndefined();
       const runLine = genuine.findIndex((l) => JSON.parse(l).type === "run") + 1;
-      expect(r.items.filter((i) => i.result === "UNREADABLE").map((i) => [i.line, i.type])).toEqual([[runLine, "line"]]);
+      expect(r.items.filter((i) => i.result === "UNREADABLE")).toEqual([{ line: runLine, type: "line", result: "UNREADABLE", reason }]);
+      const cli = spawnSync(process.execPath, [MAIN, path], { encoding: "utf8" });
+      expect(r.pins).toHaveLength(1);
+      expect(cli.stdout).toBe(`FAIL ${path} line ${runLine} line: UNREADABLE (${reason}) pin ${r.pins[0]}\n`);
+      expect(cli.status).toBe(1);
+    }
+  });
+
+  it("aLineThatIsNoRecordOfAnyFormatIsUnreadableWithNoReason", () => {
+    for (const edit of [(rs: any[]) => { rs.find((x) => x.type === "run").v = 4; }, (rs: any[]) => { rs.find((x) => x.type === "run").type = "note"; }]) {
+      const r = verifyEvidence(write(genuine, edit));
+      const runLine = genuine.findIndex((l) => JSON.parse(l).type === "run") + 1;
+      expect(r.items.filter((i) => i.result === "UNREADABLE")).toEqual([{ line: runLine, type: "line", result: "UNREADABLE" }]);
     }
   });
 

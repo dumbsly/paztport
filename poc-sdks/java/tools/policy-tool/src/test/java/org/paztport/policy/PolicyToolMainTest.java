@@ -620,7 +620,7 @@ class PolicyToolMainTest {
         Map<Path, String> before = snapshot(keys, out);
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> PolicyToolMain.renew(keys, out, KEYRING_NOT_AFTER, null, 0));
-        assertEquals(out.resolve("root.json") + " is missing or not a signed root: no member notAfter", e.getMessage());
+        assertEquals(out.resolve("root.json") + ": no member notAfter", e.getMessage());
         assertEquals(before, snapshot(keys, out));
 
         Files.writeString(out.resolve("root.json"), rootFile);
@@ -631,7 +631,7 @@ class PolicyToolMainTest {
         before = snapshot(keys, out);
         e = assertThrows(IllegalArgumentException.class,
                 () -> PolicyToolMain.renew(keys, out, KEYRING_NOT_AFTER, null, 0));
-        assertEquals(keys.resolve("keyring.json") + " is missing or not a keyring: no member notAfter",
+        assertEquals(keys.resolve("keyring.json") + ": no member notAfter",
                 e.getMessage());
         assertEquals(before, snapshot(keys, out));
     }
@@ -649,8 +649,8 @@ class PolicyToolMainTest {
         Map<Path, String> before = snapshot(keys, out);
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> PolicyToolMain.renew(keys, out, KEYRING_NOT_AFTER, null, 0));
-        assertEquals(keys.resolve("keyring.json") + " is missing or not a keyring: "
-                + "JSON refused: a number that is not an integer, at byte 29", e.getMessage());
+        assertEquals(keys.resolve("keyring.json") + ": JSON refused: a number that is not an integer, at byte 29",
+                e.getMessage());
         assertEquals(before, snapshot(keys, out));
     }
 
@@ -694,9 +694,9 @@ class PolicyToolMainTest {
         Files.writeString(keys.resolve("keyring.json"), keyring.replace("ed25519.", ""));
         before = snapshot(keys);
         e = assertThrows(IllegalArgumentException.class, () -> PolicyToolMain.run(pathsYaml, keys, out, 8));
-        assertEquals(keys.resolve("keyring.json") + " is missing or not a keyring: member services holds a value that"
-                + " is not a key text: a key that names no signature suite was written for an earlier wire version,"
-                + " so make new keys", e.getMessage());
+        assertEquals(keys.resolve("keyring.json") + ": member services holds a value that is not a key text: a key"
+                + " that names no signature suite was written for an earlier wire version, so make new keys",
+                e.getMessage());
         assertFalse(e.getMessage().contains("MCow"));
         assertEquals(before, snapshot(keys));
         assertFalse(Files.exists(out.resolve("root.json")));

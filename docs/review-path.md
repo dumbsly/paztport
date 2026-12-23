@@ -59,7 +59,7 @@ an add-on uses, its row says so.
 | [internal/fields.ts](../poc-sdks/typescript/core/src/internal/fields.ts) | The schema step every reader shares: exactly an object's members, each of its type, a key text by its grammar among them. | 117 |
 | [stamp/stamp.ts](../poc-sdks/typescript/core/src/stamp/stamp.ts) | A stamp's schema (check 1), the bytes its signature covers, the check of one stamp's signature `verifyStamp` and the link `prevOf` (check 3), and signing. | 193 |
 | [stamp/names.ts](../poc-sdks/typescript/core/src/stamp/names.ts) | The signer's refusal to stamp a name no route can hold. | 25 |
-| [crypto/crypto.ts](../poc-sdks/typescript/core/src/crypto/crypto.ts) | Key texts and the suite dispatch, the one place signed bytes are built, and `sign` and `verify` by a key's suite (check 3). | 174 |
+| [crypto/crypto.ts](../poc-sdks/typescript/core/src/crypto/crypto.ts) | Key texts and the suite dispatch, the one place signed bytes are built, and `sign` and `verify` by a key's suite (check 3). | 186 |
 | [crypto/ed25519-strict.ts](../poc-sdks/typescript/core/src/crypto/ed25519-strict.ts) | The `ed25519` suite's rule over a message as given: rules 1 to 4 on the bytes, then the library's equation. | 84 |
 | [policy/routes.ts](../poc-sdks/typescript/core/src/policy/routes.ts) | `addressedTo` (check 4), the route string (check 12) and the node rules; `rulesRoute` belongs to local steps. | 65 |
 | [stamp/block.ts](../poc-sdks/typescript/core/src/stamp/block.ts) | A block's schema and its commitment, `commitBlock` (check 9a). | 115 |
@@ -69,12 +69,12 @@ an add-on uses, its row says so.
 | [verify/nonce.ts](../poc-sdks/typescript/core/src/verify/nonce.ts) | A nonce key as JCS text, and the cache that spends it (check 11). | 46 |
 | [policy/merkle.ts](../poc-sdks/typescript/core/src/policy/merkle.ts) | The leaf and node hashes, when a proof reads (step 1), the lengths a proof that can prove has (step 3, which a bundle's reader also holds), its commitment `commitProof` (check 8b) and `provesPath` (check 12); `buildTree` is the policy owner's. | 203 |
 | [policy/root.ts](../poc-sdks/typescript/core/src/policy/root.ts) | The signed root: its signed bytes, schema and signature check. | 79 |
-| [policy/keyring.ts](../poc-sdks/typescript/core/src/policy/keyring.ts) | The signed keyring: its signed bytes, schema and signature check. | 86 |
+| [policy/keyring.ts](../poc-sdks/typescript/core/src/policy/keyring.ts) | The signed keyring: its signed bytes, schema and signature check. | 93 |
 | [internal/keyring-names.ts](../poc-sdks/typescript/core/src/internal/keyring-names.ts) | A keyring names each service by a route node. | 15 |
 | [policy/validity.ts](../poc-sdks/typescript/core/src/policy/validity.ts) | A valid `notAfter`, and `policyNotAfter` from several keyrings and roots (check 0). | 34 |
 | [policy/policy.ts](../poc-sdks/typescript/core/src/policy/policy.ts) | How the owner builds a tree: random slots, a fresh `rootId`, and each service's proof bundle. | 110 |
 | [verify/reason.ts](../poc-sdks/typescript/core/src/verify/reason.ts) | The codes as types; only the live order's belong to this sitting. | 137 |
-| **Total** | | 3,913 |
+| **Total** | | 3,932 |
 
 ## Influence and the owner-aware rule
 
@@ -120,11 +120,11 @@ call is checked against.
 | [session/request.ts](../poc-sdks/typescript/core/src/session/request.ts) | Reading and building a request, and the replacement request with no root. | 69 |
 | [session/reply-builder.ts](../poc-sdks/typescript/core/src/session/reply-builder.ts) | The server's reply, attested or unsafe. | 75 |
 | [session/reply-check.ts](../poc-sdks/typescript/core/src/session/reply-check.ts) | The client's check of the reply. | 51 |
-| [session/reply-cert.ts](../poc-sdks/typescript/core/src/session/reply-cert.ts) | The reply certificate: its signed bytes, schema and signature check. | 91 |
+| [session/reply-cert.ts](../poc-sdks/typescript/core/src/session/reply-cert.ts) | The reply certificate: its signed bytes, schema and signature check. | 98 |
 | [session/requirement.ts](../poc-sdks/typescript/core/src/session/requirement.ts) | What a client requires of the server's extensions, and whether it calls after the reply. | 50 |
 | [session/server-gate.ts](../poc-sdks/typescript/core/src/session/server-gate.ts) | The tools an unsafe session refuses. | 17 |
 | [stamp/origin.ts](../poc-sdks/typescript/core/src/stamp/origin.ts) | A run's origin stamp for one session. | 27 |
-| **Total** | | 1,355 |
+| **Total** | | 1,362 |
 
 ## The MCP binding in TypeScript
 
@@ -234,5 +234,5 @@ sitting's spec row.
 | [partner.go](../poc-sdks/go/paztporthttp/partner.go) | A partner's decision on each call, in the session it names. | 112 |
 | [unsafe.go](../poc-sdks/go/paztporthttp/unsafe.go) | The endpoints an unsafe session refuses. | 29 |
 | [boundary/doc.go](../poc-sdks/go/paztporthttp/boundary/doc.go) | The egress's steps, in order. | 58 |
-| [boundary/egress.go](../poc-sdks/go/paztporthttp/boundary/egress.go) | The egress: the keys it refuses, the session, the boundary stamp, which commits to the proof sent, and blinded influence. | 702 |
-| **Total** | | 3,729 |
+| [boundary/egress.go](../poc-sdks/go/paztporthttp/boundary/egress.go) | The egress: the keys it refuses, the session, the boundary stamp, which commits to the proof sent, and blinded influence. | 708 |
+| **Total** | | 3,735 |

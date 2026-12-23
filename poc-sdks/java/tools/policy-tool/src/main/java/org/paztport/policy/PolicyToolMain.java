@@ -18,7 +18,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 import org.paztport.core.crypto.KeyFiles;
-import org.paztport.core.crypto.MalformedKeyTextException;
 import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.OperationTable;
@@ -167,8 +166,6 @@ public final class PolicyToolMain {
                 table = OperationTable.load(file);
             } catch (UncheckedIOException e) {
                 throw new IllegalArgumentException(file + " cannot be read", e);
-            } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException(file + " is not an operation table: " + e.getMessage(), e);
             }
             if (!table.service().equals(svc)) {
                 throw new IllegalArgumentException(name + " holds the table of " + table.service()
@@ -235,8 +232,6 @@ public final class PolicyToolMain {
             root = SignedRoot.load(rootFile);
         } catch (UncheckedIOException e) {
             throw new IllegalArgumentException(rootFile + " is missing or not a signed root", e);
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException(rootFile + " is missing or not a signed root: " + e.getMessage(), e);
         }
         ReplyCert cert = replyCertSvc == null ? null
                 : issueReplyCert(keyringFile, ring, replyCertSvc, replyCertNotAfter, policyKey);
@@ -340,21 +335,15 @@ public final class PolicyToolMain {
     }
 
     /**
-     * The keyring in {@code keyringFile}; a refusal names the file, and never a key. One that holds a value that is
-     * not a key text was most likely written for an earlier wire version, whose keys name no signature suite, so the
-     * refusal says to make new keys.
+     * The keyring in {@code keyringFile}; a refusal names the file, and never a key: the reader's own for a file
+     * that is not a keyring. One that holds a value that is not a key text was most likely written for an earlier
+     * wire version, whose keys name no signature suite, and the reader's refusal says to make new keys.
      */
     private static KeyringFile loadKeyring(Path keyringFile) {
         try {
             return KeyringFile.load(keyringFile);
         } catch (UncheckedIOException e) {
             throw new IllegalArgumentException(keyringFile + " is missing or not a keyring", e);
-        } catch (MalformedKeyTextException e) {
-            throw new IllegalArgumentException(keyringFile + " is missing or not a keyring: " + e.getMessage()
-                    + ": a key that names no signature suite was written for an earlier wire version, so make new"
-                    + " keys", e);
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException(keyringFile + " is missing or not a keyring: " + e.getMessage(), e);
         }
     }
 

@@ -124,6 +124,18 @@ describe("reply certificate", () => {
     expect(verifyReplyCert(other, POLICY.publicKey)).toBe(false);
   });
 
+  // wire.md, Suites: a certificate for text that is not a key text is one no reader takes, so it verifies for no
+  // one, though the policy key signed exactly its bytes under this wire version's rules.
+  it("a certificate for a key that is not a key text does not verify, though signed over its bytes", () => {
+    const over = (key: string) => {
+      const sig = encode(rawSign(POLICY.privateKey, replyCertSigningBytes(POLICY.publicKey, "mcp-entry", key, NOT_AFTER, "ed25519")));
+      return { policy: POLICY.publicKey, svc: "mcp-entry", key, notAfter: NOT_AFTER, sig };
+    };
+    for (const key of MALFORMED_KEYS) expect(verifyReplyCert(over(key), POLICY.publicKey), key).toBe(false);
+    // the control: the same hand signature for a key text verifies, whether or not the SDK can use the key
+    for (const key of [ENTRY.publicKey, ...UNUSABLE_KEYS]) expect(verifyReplyCert(over(key), POLICY.publicKey), key).toBe(true);
+  });
+
   it("other fields are ignored and unsigned", () => {
     const c = { ...issued(), note: "not signed" };
     expect(verifyReplyCert(c, POLICY.publicKey)).toBe(true);
@@ -207,6 +219,22 @@ describe("readReplyCertFile", () => {
     }
     expect(read({ ...c, key: 1 })).toBe("member key is not a string");
     expect(read({ ...c, policy: null })).toBe("member policy is not a string");
+  });
+
+  it("the refusal of a malformed key text is a MalformedKeyText, and no other refusal is", () => {
+    const c = issued();
+    const refusal = (v: object): unknown => {
+      try {
+        readReplyCertFile(utf8(printFile(v as JsonValue)));
+      } catch (e) {
+        return e;
+      }
+      throw new Error("read");
+    };
+    expect(refusal({ ...c, key: bare(c.key) })).toBeInstanceOf(core.MalformedKeyText);
+    expect(refusal({ ...c, policy: bare(c.policy) })).toBeInstanceOf(core.MalformedKeyText);
+    expect(refusal({ ...c, note: "x" })).not.toBeInstanceOf(core.MalformedKeyText);
+    expect(refusal({ ...c, key: 7 })).not.toBeInstanceOf(core.MalformedKeyText);
   });
 
   it("a certificate for a key the reader cannot use, or under one, reads", () => {

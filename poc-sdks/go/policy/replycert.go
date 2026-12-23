@@ -42,7 +42,9 @@ func ParseReplyCertFile(b []byte) (ReplyCert, error) {
 	return parseFile(b, "reply certificate", replyCertFromValue)
 }
 
-// LoadReplyCertFile reads the reply certificate file at path, as ParseReplyCertFile reads bytes.
+// LoadReplyCertFile reads the reply certificate file at path, as ParseReplyCertFile reads bytes. Each refuses
+// a file that holds a key with no suite, naming the member and saying that the file was written for an earlier
+// wire version; LoadReplyCertFile names the file too.
 func LoadReplyCertFile(path string) (ReplyCert, error) {
 	return loadFile(path, "reply certificate", replyCertFromValue)
 }
