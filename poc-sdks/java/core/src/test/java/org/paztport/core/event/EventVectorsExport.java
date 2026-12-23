@@ -179,63 +179,65 @@ class EventVectorsExport {
                 + "\"suspectInst\":\"search-1\",\"suspectSvc\":\"search\",\"ts\":" + NOW + "}";
 
         ArrayNode verify = out.putArray("verify");
-        verify.add(verifyCase("accepted", out, List.of(), good, NOW, 1));
-        verify.add(verifyCase("audit event accepted", out, List.of(),
+        verify.add(verifyCase(ACCEPTED, "accepted", out, List.of(), good, NOW, 1));
+        verify.add(verifyCase(ACCEPTED, "audit event accepted", out, List.of(),
                 signed("payment", pay, new ResponderEvent("EXPIRED", "", "", "", true, NOW, "event-2")), NOW, 1));
-        verify.add(verifyCase("at the window, in the past", out, List.of(),
+        verify.add(verifyCase(ACCEPTED, "at the window, in the past", out, List.of(),
                 signed("payment", pay, event(NOW - WINDOW_MS, "event-1")), NOW, 1));
-        verify.add(verifyCase("at the window, in the future", out, List.of(),
+        verify.add(verifyCase(ACCEPTED, "at the window, in the future", out, List.of(),
                 signed("payment", pay, event(NOW + WINDOW_MS, "event-1")), NOW, 1));
-        verify.add(verifyCase("1 ms past the window, in the past", out, List.of(),
+        verify.add(verifyCase("OUTSIDE_WINDOW", "1 ms past the window, in the past", out, List.of(),
                 signed("payment", pay, event(NOW - WINDOW_MS - 1, "event-1")), NOW, 1));
-        verify.add(verifyCase("1 ms past the window, in the future", out, List.of(),
+        verify.add(verifyCase("OUTSIDE_WINDOW", "1 ms past the window, in the future", out, List.of(),
                 signed("payment", pay, event(NOW + WINDOW_MS + 1, "event-1")), NOW, 1));
-        verify.add(verifyCase("replayed", out, List.of(), good, NOW, 2));
-        verify.add(verifyCase("same id, new payload", out, List.of(new Earlier(good, NOW)),
+        verify.add(verifyCase("REPEATED_EVENT_ID", "replayed", out, List.of(), good, NOW, 2));
+        verify.add(verifyCase("REPEATED_EVENT_ID", "same id, new payload", out, List.of(new Earlier(good, NOW)),
                 signed("payment", pay, event(NOW + 1, "event-1")), NOW, 1));
         String future = signed("payment", pay, event(NOW + WINDOW_MS, "event-1"));
-        verify.add(verifyCase("id remembered while its ts is in the window", out,
+        verify.add(verifyCase("REPEATED_EVENT_ID", "id remembered while its ts is in the window", out,
                 List.of(new Earlier(future, NOW)), future, NOW + 2 * WINDOW_MS, 1));
-        verify.add(verifyCase("replay after the window", out, List.of(new Earlier(good, NOW)), good,
+        verify.add(verifyCase("OUTSIDE_WINDOW", "replay after the window", out, List.of(new Earlier(good, NOW)), good,
                 NOW + WINDOW_MS + 1, 1));
-        verify.add(verifyCase("a bad signature spends no id", out,
+        verify.add(verifyCase(ACCEPTED, "a bad signature spends no id", out,
                 List.of(new Earlier(new EventEnvelope("payment", a.payload(), "AAAA").toJson(), NOW)), good, NOW, 1));
         String early = signed("payment", pay, event(NOW + WINDOW_MS + 1, "event-1"));
-        verify.add(verifyCase("an event outside the window spends no id", out,
+        verify.add(verifyCase(ACCEPTED, "an event outside the window spends no id", out,
                 List.of(new Earlier(early, NOW)), early, NOW + 1, 1));
-        verify.add(verifyCase("not JSON", out, List.of(), "not json", NOW, 1));
-        verify.add(verifyCase("empty body", out, List.of(), "", NOW, 1));
-        verify.add(verifyCase("a JSON array", out, List.of(), "[]", NOW, 1));
-        verify.add(verifyCase("JSON null", out, List.of(), "null", NOW, 1));
-        verify.add(verifyCase("the event unwrapped", out, List.of(), event(NOW, "event-1").toJson(), NOW, 1));
-        verify.add(verifyCase("no sig", out, List.of(),
+        verify.add(verifyCase("MALFORMED_ENVELOPE", "not JSON", out, List.of(), "not json", NOW, 1));
+        verify.add(verifyCase("MALFORMED_ENVELOPE", "empty body", out, List.of(), "", NOW, 1));
+        verify.add(verifyCase("MALFORMED_ENVELOPE", "a JSON array", out, List.of(), "[]", NOW, 1));
+        verify.add(verifyCase("MALFORMED_ENVELOPE", "JSON null", out, List.of(), "null", NOW, 1));
+        verify.add(verifyCase("MALFORMED_ENVELOPE", "the event unwrapped",
+                out, List.of(), event(NOW, "event-1").toJson(), NOW, 1));
+        verify.add(verifyCase("MALFORMED_ENVELOPE", "no sig", out, List.of(),
                 "{\"payload\":\"" + a.payload() + "\",\"signer\":\"payment\"}", NOW, 1));
-        verify.add(verifyCase("null signer", out, List.of(),
+        verify.add(verifyCase("MALFORMED_ENVELOPE", "null signer", out, List.of(),
                 "{\"payload\":\"" + a.payload() + "\",\"sig\":\"" + a.sig() + "\",\"signer\":null}", NOW, 1));
-        verify.add(verifyCase("signer not allowed", out, List.of(),
+        verify.add(verifyCase("SIGNER_NOT_ALLOWED", "signer not allowed", out, List.of(),
                 signed("search", search, event(NOW, "event-1")), NOW, 1));
-        verify.add(verifyCase("signer not allowed, before its signature", out, List.of(),
+        verify.add(verifyCase("SIGNER_NOT_ALLOWED", "signer not allowed, before its signature", out, List.of(),
                 new EventEnvelope("search", a.payload(), "AAAA").toJson(), NOW, 1));
-        verify.add(verifyCase("allowed signer with no key", out, List.of(),
+        verify.add(verifyCase("UNKNOWN_SIGNER", "allowed signer with no key", out, List.of(),
                 signed("orders", pay, event(NOW, "event-1")), NOW, 1));
-        verify.add(verifyCase("wrong signer", out, List.of(),
+        verify.add(verifyCase("BAD_SIGNATURE", "wrong signer", out, List.of(),
                 signed("payment", search, event(NOW, "event-1")), NOW, 1));
-        verify.add(verifyCase("tampered payload", out, List.of(), tampered, NOW, 1));
-        verify.add(verifyCase("signed without the prefix", out, List.of(), bare, NOW, 1));
-        verify.add(verifyCase("sig not base64url", out, List.of(),
+        verify.add(verifyCase("BAD_SIGNATURE", "tampered payload", out, List.of(), tampered, NOW, 1));
+        verify.add(verifyCase("BAD_SIGNATURE", "signed without the prefix", out, List.of(), bare, NOW, 1));
+        verify.add(verifyCase("BAD_SIGNATURE", "sig not base64url", out, List.of(),
                 new EventEnvelope("payment", a.payload(), "!!").toJson(), NOW, 1));
-        verify.add(verifyCase("bad signature, before the window", out, List.of(),
+        verify.add(verifyCase("BAD_SIGNATURE", "bad signature, before the window", out, List.of(),
                 signed("payment", search, event(NOW - WINDOW_MS - 1, "event-1")), NOW, 1));
-        verify.add(verifyCase("payload not base64url", out, List.of(), overPayload("payment", pay, "!!"),
+        verify.add(verifyCase("MALFORMED_EVENT", "payload not base64url",
+                out, List.of(), overPayload("payment", pay, "!!"),
                 NOW, 1));
-        verify.add(verifyCase("payload not JSON", out, List.of(),
+        verify.add(verifyCase("MALFORMED_EVENT", "payload not JSON", out, List.of(),
                 overPayload("payment", pay, b64("not json")), NOW, 1));
-        verify.add(verifyCase("payload a JSON array", out, List.of(),
+        verify.add(verifyCase("MALFORMED_EVENT", "payload a JSON array", out, List.of(),
                 overPayload("payment", pay, b64("[]")), NOW, 1));
-        verify.add(verifyCase("no eventId", out, List.of(), signed("payment", pay, noId), NOW, 1));
-        verify.add(verifyCase("empty eventId", out, List.of(),
+        verify.add(verifyCase("NO_EVENT_ID", "no eventId", out, List.of(), signed("payment", pay, noId), NOW, 1));
+        verify.add(verifyCase("NO_EVENT_ID", "empty eventId", out, List.of(),
                 signed("payment", pay, event(NOW, "")), NOW, 1));
-        verify.add(verifyCase("no eventId, outside the window", out, List.of(),
+        verify.add(verifyCase("NO_EVENT_ID", "no eventId, outside the window", out, List.of(),
                 signed("payment", pay, noId.replace(Long.toString(NOW), Long.toString(NOW - WINDOW_MS - 1))),
                 NOW, 1));
 
@@ -244,51 +246,53 @@ class EventVectorsExport {
         String base = event(NOW, "event-1").toJson();
         String payloadOk = "\"payload\":\"" + a.payload() + "\"";
         String sigOk = "\"sig\":\"" + a.sig() + "\"";
-        verify.add(verifyCase("envelope with trailing text", out, List.of(), good + " x", NOW, 1));
-        verify.add(verifyCase("envelope with a second value", out, List.of(), good + "{}", NOW, 1));
-        verify.add(verifyCase("signer as a number", out, List.of(),
+        verify.add(verifyCase("MALFORMED_ENVELOPE", "envelope with trailing text",
+                out, List.of(), good + " x", NOW, 1));
+        verify.add(verifyCase("MALFORMED_ENVELOPE", "envelope with a second value",
+                out, List.of(), good + "{}", NOW, 1));
+        verify.add(verifyCase("MALFORMED_ENVELOPE", "signer as a number", out, List.of(),
                 "{" + payloadOk + "," + sigOk + ",\"signer\":1}", NOW, 1));
-        verify.add(verifyCase("envelope with another member", out, List.of(),
+        verify.add(verifyCase("MALFORMED_ENVELOPE", "envelope with another member", out, List.of(),
                 "{\"kid\":\"k\"," + payloadOk + "," + sigOk + ",\"signer\":\"payment\"}", NOW, 1));
-        verify.add(verifyCase("event with trailing text", out, List.of(),
+        verify.add(verifyCase("MALFORMED_EVENT", "event with trailing text", out, List.of(),
                 signed("payment", pay, base + " x"), NOW, 1));
-        verify.add(verifyCase("ts as a string", out, List.of(), signed("payment", pay,
+        verify.add(verifyCase("MALFORMED_EVENT", "ts as a string", out, List.of(), signed("payment", pay,
                 base.replace("\"ts\":" + NOW, "\"ts\":\"" + NOW + "\"")), NOW, 1));
-        verify.add(verifyCase("audit as a number", out, List.of(), signed("payment", pay,
+        verify.add(verifyCase("MALFORMED_EVENT", "audit as a number", out, List.of(), signed("payment", pay,
                 base.replace("\"audit\":false", "\"audit\":0")), NOW, 1));
-        verify.add(verifyCase("reason as a number", out, List.of(), signed("payment", pay,
+        verify.add(verifyCase("MALFORMED_EVENT", "reason as a number", out, List.of(), signed("payment", pay,
                 base.replace("\"reason\":\"PATH_NOT_ALLOWED\"", "\"reason\":3")), NOW, 1));
-        verify.add(verifyCase("no reason", out, List.of(), signed("payment", pay,
+        verify.add(verifyCase("MALFORMED_EVENT", "no reason", out, List.of(), signed("payment", pay,
                 base.replace("\"reason\":\"PATH_NOT_ALLOWED\",", "")), NOW, 1));
-        verify.add(verifyCase("no ts", out, List.of(), signed("payment", pay,
+        verify.add(verifyCase("MALFORMED_EVENT", "no ts", out, List.of(), signed("payment", pay,
                 base.replace(",\"ts\":" + NOW, "")), NOW, 1));
-        verify.add(verifyCase("null reason", out, List.of(), signed("payment", pay,
+        verify.add(verifyCase("MALFORMED_EVENT", "null reason", out, List.of(), signed("payment", pay,
                 base.replace("\"reason\":\"PATH_NOT_ALLOWED\"", "\"reason\":null")), NOW, 1));
-        verify.add(verifyCase("null eventId", out, List.of(), signed("payment", pay,
+        verify.add(verifyCase("NO_EVENT_ID", "null eventId", out, List.of(), signed("payment", pay,
                 base.replace("\"eventId\":\"event-1\"", "\"eventId\":null")), NOW, 1));
-        verify.add(verifyCase("eventId as a number", out, List.of(), signed("payment", pay,
+        verify.add(verifyCase("MALFORMED_EVENT", "eventId as a number", out, List.of(), signed("payment", pay,
                 base.replace("\"eventId\":\"event-1\"", "\"eventId\":1")), NOW, 1));
-        verify.add(verifyCase("whitespace eventId", out, List.of(),
+        verify.add(verifyCase(ACCEPTED, "whitespace eventId", out, List.of(),
                 signed("payment", pay, event(NOW, " ")), NOW, 1));
-        verify.add(verifyCase("event with another member", out, List.of(), signed("payment", pay,
+        verify.add(verifyCase("MALFORMED_EVENT", "event with another member", out, List.of(), signed("payment", pay,
                 base.replace("\"reason\":", "\"peer\":\"search\",\"reason\":")), NOW, 1));
         for (String[] ts : new String[][] {
-                {"ts with a fraction", NOW + ".5"},
-                {"ts written with .0", NOW + ".0"},
-                {"ts written with an exponent", "1.7672256E12"},
-                {"ts of 2^53", "9007199254740992"},
-                {"ts of -(2^53)", "-9007199254740992"},
-                {"ts of -(2^63)", "-9223372036854775808"},
-                {"ts of 2^53 - 1, in range", "9007199254740991"},
-                {"ts of -(2^53 - 1)", "-9007199254740991"},
-                {"ts with a fraction that rounds to 2^53 - 1", "9007199254740991.4"},
-                {"null ts", "null"}}) {
-            verify.add(verifyCase(ts[0], out, List.of(), signed("payment", pay,
+                {"ts with a fraction", NOW + ".5", "MALFORMED_EVENT"},
+                {"ts written with .0", NOW + ".0", "MALFORMED_EVENT"},
+                {"ts written with an exponent", "1.7672256E12", "MALFORMED_EVENT"},
+                {"ts of 2^53", "9007199254740992", "MALFORMED_EVENT"},
+                {"ts of -(2^53)", "-9007199254740992", "MALFORMED_EVENT"},
+                {"ts of -(2^63)", "-9223372036854775808", "MALFORMED_EVENT"},
+                {"ts of 2^53 - 1, in range", "9007199254740991", "OUTSIDE_WINDOW"},
+                {"ts of -(2^53 - 1)", "-9007199254740991", "MALFORMED_EVENT"},
+                {"ts with a fraction that rounds to 2^53 - 1", "9007199254740991.4", "MALFORMED_EVENT"},
+                {"null ts", "null", "MALFORMED_EVENT"}}) {
+            verify.add(verifyCase(ts[2], ts[0], out, List.of(), signed("payment", pay,
                     base.replace("\"ts\":" + NOW, "\"ts\":" + ts[1])), NOW, 1));
         }
         byte[] invalid = base.replace("search-1", "search-\u0001").getBytes(StandardCharsets.UTF_8);
         invalid[base.indexOf("search-1") + "search-".length()] = (byte) 0xFF;
-        verify.add(verifyCase("payload not UTF-8", out, List.of(),
+        verify.add(verifyCase("MALFORMED_EVENT", "payload not UTF-8", out, List.of(),
                 overPayload("payment", pay, Base64Url.encode(invalid)), NOW, 1));
         byte[] json = base.getBytes(StandardCharsets.UTF_8);
         byte[] bom = new byte[json.length + 3];
@@ -296,26 +300,30 @@ class EventVectorsExport {
         bom[1] = (byte) 0xBB;
         bom[2] = (byte) 0xBF;
         System.arraycopy(json, 0, bom, 3, json.length);
-        verify.add(verifyCase("payload with a byte order mark", out, List.of(),
+        verify.add(verifyCase("MALFORMED_EVENT", "payload with a byte order mark", out, List.of(),
                 overPayload("payment", pay, Base64Url.encode(bom)), NOW, 1));
 
         // Wire bytes are exactly the object's JCS bytes, so whitespace around one is refused, as a byte order mark is.
-        verify.add(verifyCase("whitespace around the body", out, List.of(), " \n\t" + good + "\r\n ", NOW, 1));
-        verify.add(verifyCase("whitespace around the payload", out, List.of(),
+        verify.add(verifyCase("MALFORMED_ENVELOPE", "whitespace around the body",
+                out, List.of(), " \n\t" + good + "\r\n ", NOW, 1));
+        verify.add(verifyCase("MALFORMED_EVENT", "whitespace around the payload", out, List.of(),
                 signed("payment", pay, " \n" + base + "\n"), NOW, 1));
-        verify.add(verifyCase("body with a byte order mark", out, List.of(), "\uFEFF" + good, NOW, 1));
+        verify.add(verifyCase("MALFORMED_ENVELOPE", "body with a byte order mark",
+                out, List.of(), "\uFEFF" + good, NOW, 1));
         // The signature is checked before the payload is read, and the event's members before its id.
-        verify.add(verifyCase("bad signature, payload not base64url", out, List.of(),
+        verify.add(verifyCase("BAD_SIGNATURE", "bad signature, payload not base64url", out, List.of(),
                 new EventEnvelope("payment", "!!", a.sig()).toJson(), NOW, 1));
-        verify.add(verifyCase("bad signature, payload not JSON", out, List.of(),
+        verify.add(verifyCase("BAD_SIGNATURE", "bad signature, payload not JSON", out, List.of(),
                 new EventEnvelope("payment", b64("not json"), a.sig()).toJson(), NOW, 1));
-        verify.add(verifyCase("no eventId and no reason", out, List.of(), signed("payment", pay,
+        verify.add(verifyCase("MALFORMED_EVENT", "no eventId and no reason", out, List.of(), signed("payment", pay,
                 noId.replace("\"reason\":\"PATH_NOT_ALLOWED\",", "")), NOW, 1));
         // RFC 3629 UTF-8: "-" written in two bytes, and U+D800 encoded as if it were a character.
-        verify.add(verifyCase("payload with an overlong form", out, List.of(), overPayload("payment", pay,
+        verify.add(verifyCase("MALFORMED_EVENT", "payload with an overlong form",
+                out, List.of(), overPayload("payment", pay,
                 Base64Url.encode(splice(base, "search-1", new byte[] {'s', 'e', 'a', 'r', 'c', 'h', (byte) 0xC0,
                         (byte) 0xAD, '1'}))), NOW, 1));
-        verify.add(verifyCase("payload with an encoded surrogate", out, List.of(), overPayload("payment", pay,
+        verify.add(verifyCase("MALFORMED_EVENT", "payload with an encoded surrogate",
+                out, List.of(), overPayload("payment", pay,
                 Base64Url.encode(splice(base, "search-1", new byte[] {'s', (byte) 0xED, (byte) 0xA0, (byte) 0x80}))),
                 NOW, 1));
         // Each member's type, one at a time.
@@ -328,43 +336,43 @@ class EventVectorsExport {
                 {"rid as a number", "\"rid\":\"rid-event-1\"", "\"rid\":1"},
                 {"audit as a string", "\"audit\":false", "\"audit\":\"true\""},
                 {"no audit", "\"audit\":false,", ""}}) {
-            verify.add(verifyCase(t[0], out, List.of(), signed("payment", pay, base.replace(t[1], t[2])),
-                    NOW, 1));
+            verify.add(verifyCase("MALFORMED_EVENT", t[0], out, List.of(),
+                    signed("payment", pay, base.replace(t[1], t[2])), NOW, 1));
         }
-        verify.add(verifyCase("payload as a number", out, List.of(),
+        verify.add(verifyCase("MALFORMED_ENVELOPE", "payload as a number", out, List.of(),
                 "{\"payload\":1," + sigOk + ",\"signer\":\"payment\"}", NOW, 1));
-        verify.add(verifyCase("sig as a number", out, List.of(),
+        verify.add(verifyCase("MALFORMED_ENVELOPE", "sig as a number", out, List.of(),
                 "{" + payloadOk + ",\"sig\":1,\"signer\":\"payment\"}", NOW, 1));
 
         // A responder may hold several keyrings: a case's `keyrings` replace the file's one, naming keys in `keys`.
-        verify.add(verifyCase("a signer known only to the second keyring", out, List.of(),
+        verify.add(verifyCase(ACCEPTED, "a signer known only to the second keyring", out, List.of(),
                 signed("payment", paymentNext, event(NOW, "event-1")), NOW, 1,
                 List.of(Map.of("search", "search"), Map.of("payment", "payment-next"))));
-        verify.add(verifyCase("a signer whose key is the second of two keyrings naming it", out, List.of(),
+        verify.add(verifyCase(ACCEPTED, "a signer whose key is the second of two keyrings naming it", out, List.of(),
                 signed("payment", paymentNext, event(NOW, "event-1")), NOW, 1,
                 List.of(Map.of("payment", "payment"), Map.of("payment", "payment-next"))));
-        verify.add(verifyCase("a signer in no keyring", out, List.of(), good, NOW, 1,
+        verify.add(verifyCase("UNKNOWN_SIGNER", "a signer in no keyring", out, List.of(), good, NOW, 1,
                 List.of(Map.of("search", "search"), Map.of("orders", "payment-next"))));
 
         // wire.md, Suites, and verification.md, Receiving an event, checks 3 and 4: answers written by hand.
-        verify.add(pinned("BAD_SIGNATURE", verifyCase("signed over version 4's bytes, with no suite line", out,
-                List.of(), overVersion4, NOW, 1)));
-        verify.add(pinned("BAD_SIGNATURE", verifyCase(
+        verify.add(verifyCase("BAD_SIGNATURE", "signed over version 4's bytes, with no suite line", out,
+                List.of(), overVersion4, NOW, 1));
+        verify.add(verifyCase("BAD_SIGNATURE",
                 "a signer whose only key is in a suite the responder does not implement", out, List.of(),
-                overMldsa44, NOW, 1, List.of(Map.of("payment", "payment-mldsa44")))));
-        verify.add(pinned("BAD_SIGNATURE", verifyCase(
+                overMldsa44, NOW, 1, List.of(Map.of("payment", "payment-mldsa44"))));
+        verify.add(verifyCase("BAD_SIGNATURE",
                 "a signer whose only key is in a suite the responder does not implement, signed as ed25519", out,
-                List.of(), good, NOW, 1, List.of(Map.of("payment", "payment-mldsa44")))));
-        verify.add(pinned("BAD_SIGNATURE", verifyCase("a signer whose only key is ed25519 bytes that are not a key",
-                out, List.of(), good, NOW, 1, List.of(Map.of("payment", "payment-short")))));
-        verify.add(pinned(null, verifyCase("a signer with one unusable and one good key across two keyrings", out,
+                List.of(), good, NOW, 1, List.of(Map.of("payment", "payment-mldsa44"))));
+        verify.add(verifyCase("BAD_SIGNATURE", "a signer whose only key is ed25519 bytes that are not a key",
+                out, List.of(), good, NOW, 1, List.of(Map.of("payment", "payment-short"))));
+        verify.add(verifyCase(ACCEPTED, "a signer with one unusable and one good key across two keyrings", out,
                 List.of(), good, NOW, 1,
-                List.of(Map.of("payment", "payment-mldsa44"), Map.of("payment", "payment")))));
-        verify.add(pinned(null, verifyCase("a keyring holding a key the responder cannot use still verifies its"
+                List.of(Map.of("payment", "payment-mldsa44"), Map.of("payment", "payment"))));
+        verify.add(verifyCase(ACCEPTED, "a keyring holding a key the responder cannot use still verifies its"
                 + " other signers", out, List.of(), good, NOW, 1,
-                List.of(ordered("payment", "payment", "search", "payment-mldsa44", "orders", "payment-short")))));
-        verify.add(pinned("UNKNOWN_SIGNER", verifyCase("a signer in no keyring, beside a key the responder cannot"
-                + " use", out, List.of(), good, NOW, 1, List.of(Map.of("search", "payment-mldsa44")))));
+                List.of(ordered("payment", "payment", "search", "payment-mldsa44", "orders", "payment-short"))));
+        verify.add(verifyCase("UNKNOWN_SIGNER", "a signer in no keyring, beside a key the responder cannot"
+                + " use", out, List.of(), good, NOW, 1, List.of(Map.of("search", "payment-mldsa44"))));
 
         ArrayNode attributable = out.putArray("attributable");
         for (String reason : List.of("CHAIN_MISSING", "BAD_ORIGIN", "BAD_SIGNATURE", "BROKEN_LINK", "EXPIRED",
@@ -421,16 +429,6 @@ class EventVectorsExport {
         return out;
     }
 
-    /**
-     * {@code c}, a verify case whose answer was written by hand from the spec: {@code refusal}, or null for an
-     * accepted event. The build fails where the verifier gave another.
-     */
-    private static ObjectNode pinned(String refusal, ObjectNode c) {
-        JsonNode got = c.get("expected").get("refusal");
-        assertEquals(refusal, got.isNull() ? null : got.asText(), c.get("name").asText());
-        return c;
-    }
-
     /** {@code text}'s UTF-8 bytes with the first {@code target} replaced by raw {@code bytes}, valid or not. */
     private static byte[] splice(String text, String target, byte[] bytes) {
         byte[] before = text.substring(0, text.indexOf(target)).getBytes(StandardCharsets.UTF_8);
@@ -456,15 +454,22 @@ class EventVectorsExport {
         return c;
     }
 
-    /** A verify case, its expected result found by running it, so the file records what the verifier does. */
-    private static ObjectNode verifyCase(String name, ObjectNode file, List<Earlier> earlier, String body, long now,
-            int uses) {
-        return verifyCase(name, file, earlier, body, now, uses, List.of());
+    /** The answer of a verify case whose event is accepted: no refusal. */
+    private static final String ACCEPTED = null;
+
+    /**
+     * A verify case and its answer, written by hand from verification.md, Receiving an event: {@code refusal}, the
+     * first check that fails, or {@link #ACCEPTED}, when the answer is the event the body's payload holds. Nothing
+     * here is found by running the verifier; the replay at the end of {@link #build} fails where it gives another.
+     */
+    private static ObjectNode verifyCase(String refusal, String name, ObjectNode file, List<Earlier> earlier,
+            String body, long now, int uses) {
+        return verifyCase(refusal, name, file, earlier, body, now, uses, List.of());
     }
 
     /** As above, with {@code keyrings} (service to key name, one map per keyring) when it has any. */
-    private static ObjectNode verifyCase(String name, ObjectNode file, List<Earlier> earlier, String body, long now,
-            int uses, List<Map<String, String>> keyrings) {
+    private static ObjectNode verifyCase(String refusal, String name, ObjectNode file, List<Earlier> earlier,
+            String body, long now, int uses, List<Map<String, String>> keyrings) {
         ObjectNode c = JsonNodeFactory.instance.objectNode();
         c.put("name", name);
         if (!keyrings.isEmpty()) {
@@ -481,13 +486,14 @@ class EventVectorsExport {
         c.put("body", body);
         c.put("now", now);
         c.put("uses", uses);
-        EventVerifier.Outcome got = run(file, c);
         ObjectNode want = c.putObject("expected");
-        if (got.accepted()) {
+        if (refusal == null) {
             want.putNull("refusal");
-            want.set("event", tree(got.event().toJson()));
+            // An accepted body is an envelope, and the event accepted is the one its payload's bytes write.
+            want.set("event", tree(new String(Base64Url.decode(tree(body).get("payload").asText()),
+                    StandardCharsets.UTF_8)));
         } else {
-            want.put("refusal", got.refusal().name());
+            want.put("refusal", refusal);
             want.putNull("event");
         }
         return c;

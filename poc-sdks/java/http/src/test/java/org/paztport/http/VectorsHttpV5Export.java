@@ -147,6 +147,8 @@ class VectorsHttpV5Export {
     private static final String RID = "rid-http-1";
     private static final String ROUTE = "gateway/orders/payment";
     private static final String OPS_ROUTE = "gateway/orders#createOrder/payment#charge";
+    /** The ops policy's other route, which ends at orders. */
+    private static final String OPS_ORIGIN_ROUTE = "gateway/orders#createOrder";
     private static final byte[] REQUEST_BODY = "{\"amount\":100}".getBytes(StandardCharsets.UTF_8);
     private static final byte[] RESPONSE_BODY = "{\"paid\":true}".getBytes(StandardCharsets.UTF_8);
     private static final String KEY_PREFIX = "302e020100300506032b657004220420";
@@ -579,11 +581,27 @@ class VectorsHttpV5Export {
         ObjectNode own = refused(responseCase("this operation's response key spent", sent, header,
                 ACTS_ON_INFLUENCE), ReasonCode.REPLAY, okHash);
         own.set("spent", JsonNodeFactory.instance.arrayNode().add(nonceKey(RID, "payment#charge", "resp")));
-        List<ObjectNode> cases = List.of(c, other, own);
+        // verification.md, Attribution: the caller's own request stamp commits to the proof of another route of
+        // the policy, the one that ends at orders, and the caller checks the response with that proof. Check 8b
+        // holds, the response's nonce key is spent at check 11, and the route sent is not proven at check 12. A
+        // response's PATH_NOT_ALLOWED names no one: its last signer signed for no proof. By hand.
+        MerkleProof elsewhere = coreBundle(core, "ops", "orders").proofFor(OPS_ORIGIN_ROUTE);
+        Stamp committing = Stamp.sign("orders", "ord-1", RID, ORDERS_TS, "", "payment#charge",
+                RequestBinding.compute("POST", "/pay", REQUEST_BODY), "", MerkleProof.commit(elsewhere),
+                Stamp.prevOf(toOrders.chain().get(0).sig()), ordersKey);
+        Sent unproven = new Sent(List.of(toOrders.chain().get(0), committing), sent.blocks());
+        Stamp answer = new Stamper("payment", "pay-1", payment, false, () -> RID, () -> RESPONSE_TS)
+                .respond(unproven.chain(), okHash, RID, unlabelled);
+        ObjectNode notProven = keySpent(true, refused(responseCase("the caller's own request stamp commits to another"
+                + " route's proof, and the response is checked with that proof: the route is not proven, and no one"
+                + " is named", unproven, HttpWire.encodeResponse(answer, unlabelled), ACTS_ON_INFLUENCE),
+                ReasonCode.PATH_NOT_ALLOWED, okHash));
+        List<ObjectNode> cases = List.of(c, other, own, notProven);
         cases.forEach(o -> {
             o.put("policy", "ops");
             o.put("proofRoute", OPS_ROUTE);
         });
+        notProven.put("proofRoute", OPS_ORIGIN_ROUTE);
         return cases;
     }
 

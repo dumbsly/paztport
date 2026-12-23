@@ -562,6 +562,18 @@ final class VectorsHttpPartner {
                 .handshake(NOW, "shop", "shop", "s1", opened("attested", List.of())).c);
         a.add(new Script("a request with no client root opens an unsafe session", partner(), shop)
                 .handshake(NOW, "shop", "no-root", "u1", opened("unsafe")).c);
+        // wire.md, Suites, and sessions.md, Status: a pinned client key in a suite the partner does not implement
+        // reads, and nothing verifies under it, whichever suite's line the client signed over. The partner pins the
+        // shop's policy key under the suite name mldsa44 and the request names that key, so the pin matches and
+        // only the suite stands between the request and an attested session. By hand: each opens, unsafe.
+        ObjectNode pinsOther = partner();
+        pinsOther.set("pinned", texts("shop-policy-mldsa44"));
+        a.add(new Script("a pinned client key in a suite not implemented, the request signed over the ed25519 line,"
+                + " opens an unsafe session", pinsOther, shop)
+                .handshake(NOW, "shop", "relabelled-pin", "u1", opened("unsafe")).c);
+        a.add(new Script("a pinned client key in a suite not implemented, the request signed over that suite's line,"
+                + " opens an unsafe session", pinsOther.deepCopy(), shop)
+                .handshake(NOW, "shop", "relabelled-pin-own-line", "u1", opened("unsafe")).c);
         return a;
     }
 
@@ -799,6 +811,29 @@ final class VectorsHttpPartner {
                 .call(NOW + 1_500, dropped.call("shop", of("s1"), "POST", "/charge", "/charge", CHARGE,
                         committing.deepCopy(), proof, HttpWire.encodeBlocks(List.of(droppedBlock))),
                         attested(droppedSent, true)).c);
+        // The stamp holds "" and no proof arrives, so check 8b holds; the route payment/psp is then not proven
+        // (check 12). By hand: 403 PATH_NOT_ALLOWED.
+        Script unproven = new Script("a boundary stamp that commits to no proof, sent with no proof", partner(), shop)
+                .handshake(NOW, "shop", "shop", "s1", opened("attested"));
+        Block unprovenBlock = unproven.owned();
+        a.add(unproven.call(NOW + 1_000, unproven.call("shop", of("s1"), "POST", "/charge", "/charge", CHARGE,
+                unproven.stamp(NOW + 1_000, of("s1"), "payment", CHARGE, unprovenBlock, ""), null,
+                HttpWire.encodeBlocks(List.of(unprovenBlock))), refused(ReasonCode.PATH_NOT_ALLOWED)).c);
+        // Check 8b comes before the peer check (10). The clinic's intake service opened this session with the
+        // shop's material and sends payment's boundary stamp in it: with the proof dropped the call is
+        // PROOF_MISMATCH, and as the egress stamped it, proof and all, it is PEER_MISMATCH, since the peer is not
+        // the stamp's signer. By hand.
+        Script stranger = new Script("the boundary proof dropped, sent by a peer that is not the stamp's signer:"
+                + " PROOF_MISMATCH before PEER_MISMATCH", partner(), shop)
+                .handshake(NOW, "clinic", "shop", "c1", opened("attested"));
+        Block strangerBlock = stranger.owned();
+        ObjectNode strangerStamp = stranger.stamp(NOW + 1_000, of("c1"), "payment", CHARGE, strangerBlock);
+        a.add(stranger.call(NOW + 1_000, stranger.call("clinic", of("c1"), "POST", "/charge", "/charge", CHARGE,
+                        strangerStamp, null, HttpWire.encodeBlocks(List.of(strangerBlock))),
+                        refused(ReasonCode.PROOF_MISMATCH))
+                .call(NOW + 1_500, stranger.call("clinic", of("c1"), "POST", "/charge", "/charge", CHARGE,
+                        strangerStamp.deepCopy(), proof, HttpWire.encodeBlocks(List.of(strangerBlock))),
+                        refused(ReasonCode.PEER_MISMATCH)).c);
         Script twice = new Script("the same call twice", partner(), shop)
                 .handshake(NOW, "shop", "shop", "s1", opened("attested"));
         List<InfluenceEntry> twiceSent = twice.ownedSent();

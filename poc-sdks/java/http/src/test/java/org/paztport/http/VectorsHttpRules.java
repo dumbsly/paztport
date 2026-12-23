@@ -131,7 +131,14 @@ final class VectorsHttpRules {
             + " SHA-256(utf8(\"paztport-http-v3-vector-root:\" + tree)), for the vectors only. `handshakes` holds"
             + " handshake requests on the shop's material, each nonce the first 16 bytes (15 for `short-nonce`) of"
             + " SHA-256(utf8(\"paztport-http-v3-vector-nonce:\" + name)), base64url, and `handshakeBodies` each"
-            + " request's JCS bytes; `peers` holds client certificates, each with the address it connects from. Bodies"
+            + " request's JCS bytes. `short-root-sig` is the `shop` request with the last byte of its root's `sig`"
+            + " dropped, 63 bytes, under its own nonce. The key `shop-policy-mldsa44` is `shop-policy`'s public key"
+            + " with the suite name `mldsa44` in place of `ed25519`, a suite no SDK implements, and has no `priv`;"
+            + " `relabelled-pin` and `relabelled-pin-own-line` are the `shop` request naming it as `clientPolicyKey`,"
+            + " each under its own nonce, the keyring signed by `shop-policy`'s private key over the keyring's signed"
+            + " bytes for that policy key text, their suite line naming `ed25519` in the first and `mldsa44` in the"
+            + " second, where the root is signed over the line naming `mldsa44` too. `peers` holds client"
+            + " certificates, each with the address it connects from. Bodies"
             + " and certificates are hex, and headers are their values as sent. A receiver case enters `request` at"
             + " `service` `uses` times against one nonce cache that already holds `spent`, each key the JCS text of"
             + " its array of strings, the service's verifier, when it has one, pinned to `material`, and `expected` is"
@@ -395,6 +402,8 @@ final class VectorsHttpRules {
             o.put("pub", pub(k));
             o.put("priv", k.text());
         }
+        // The shop's policy key under the name of a suite no SDK implements: a public key alone.
+        keys.putObject("shop-policy-mldsa44").put("pub", relabelled(pub(made.get("shop-policy"))));
         Fixtures base = new Fixtures(rules, http, core);
         Map<String, String> shopServices = new TreeMap<>();
         for (String svc : List.of("gateway", "orders", "payment")) {
@@ -454,7 +463,28 @@ final class VectorsHttpRules {
         String shortSig = Base64Url.encode(Arrays.copyOf(Base64Url.decode(r.sig()), 63));
         h.set("short-root-sig", request(SessionRequest.of(new SignedRoot(r.rootId(), r.root(), shortSig, r.notAfter()),
                 shop.policyKey(), shop.keyring(), nonce("short-root-sig", 16))));
+        // The shop's request under its policy key relabelled, signed by the same private key: over the ed25519
+        // line, where the root's signed bytes are the genuine root's, and over the line naming the other suite.
+        String other = relabelled(shop.policyKey());
+        SigningKey policy = fx.privateKey("shop-policy");
+        Map<String, String> services = shop.keyring().services();
+        long ringNotAfter = shop.keyring().notAfter();
+        h.set("relabelled-pin", request(SessionRequest.of(r, other,
+                RawEd25519.keyringOverLine(services, other, ringNotAfter, policy, "ed25519"),
+                nonce("relabelled-pin", 16))));
+        h.set("relabelled-pin-own-line", request(SessionRequest.of(
+                RawEd25519.rootOverLine(r.rootId(), r.root(), r.notAfter(), policy, OTHER_SUITE), other,
+                RawEd25519.keyringOverLine(services, other, ringNotAfter, policy, OTHER_SUITE),
+                nonce("relabelled-pin-own-line", 16))));
         return h;
+    }
+
+    /** The name of a suite no SDK implements, as v5.json's relabelled keys carry it. */
+    static final String OTHER_SUITE = "mldsa44";
+
+    /** {@code keyText}, an ed25519 key text, with {@link #OTHER_SUITE} as its suite name: the same bytes. */
+    static String relabelled(String keyText) {
+        return OTHER_SUITE + keyText.substring("ed25519".length());
     }
 
     /** Each handshake request's body: the hex of its JCS bytes. */
@@ -526,6 +556,10 @@ final class VectorsHttpRules {
         final Sent direct;
         /** One gateway stamp to payment with an empty signature and the empty block. */
         final Sent unsigned;
+        /** {@link #clean}, orders' stamp signed over its signed bytes without the suite line, as version 4 signed. */
+        final Sent noSuiteLine;
+        /** {@link #clean}, orders' signature without its last byte: 63 bytes. */
+        final Sent shortSig;
 
         Chains(Fixtures fx) {
             this.fx = fx;
@@ -565,6 +599,30 @@ final class VectorsHttpRules {
             this.unsigned = new Sent(List.of(new Stamp("gateway", "gw-1", RID, ORDERS_TS, "", "payment", bind, "",
                     "", "",
                     "")), List.of(Block.EMPTY));
+            Stamp honest = clean.chain().get(1);
+            this.noSuiteLine = new Sent(List.of(toOrders.get(0), resigned(honest, Base64Url.encode(RawEd25519.sign(
+                    ordersKey, RawEd25519.overLine(honest.signingBytes("ed25519"), "paztport-stamp\n", "ed25519",
+                            null))))), clean.blocks());
+            this.shortSig = new Sent(List.of(toOrders.get(0), resigned(honest,
+                    Base64Url.encode(Arrays.copyOf(Base64Url.decode(honest.sig()), 63)))), clean.blocks());
+        }
+
+        /** {@code s} with {@code sig} as its signature and every other member as it was. */
+        private static Stamp resigned(Stamp s, String sig) {
+            return new Stamp(s.svc(), s.inst(), s.rid(), s.ts(), s.sess(), s.rcv(), s.bind(), s.ext(), s.proof(),
+                    s.prev(), sig);
+        }
+
+        /**
+         * {@link #clean}, but orders' stamp commits to {@code proofText}, a proof's JCS text, whatever it holds: its
+         * {@code proof} is the hash of those bytes, as a signer that sent that proof would write it.
+         */
+        Sent committingTo(String proofText) {
+            Stamp last = Stamp.sign("orders", "ord-1", RID, ORDERS_TS, "", "payment",
+                    RequestBinding.compute("POST", "/pay", PAY), NAMED.commit(),
+                    Base64Url.encode(Crypto.sha256(utf8(proofText))), Stamp.prevOf(toOrders.get(0).sig()),
+                    fx.privateKey("orders"));
+            return new Sent(List.of(toOrders.get(0), last), clean.blocks());
         }
 
         private List<Stamp> gateway(Block block) {
@@ -911,6 +969,56 @@ final class VectorsHttpRules {
         unlistedByPeer.set("peer", peerOf("gateway", "10.1.0.4"));
         a.add(expect(unlistedByPeer, event(refused(403, ReasonCode.PATH_NOT_ALLOWED), ReasonCode.PATH_NOT_ALLOWED,
                 "gateway", "10.1.0.4")));
+
+        // Check 8b comes before check 9a: with the proof dropped and orders' block altered too, the proof is the
+        // first failure.
+        a.add(expect(receiverCase("the proof dropped on the way and orders' block altered: PROOF_MISMATCH before"
+                + " EXTENSION_MISMATCH", Service.PAYMENT, "enforce",
+                ch.request(ch.clean.altered(Influence.block(STEERED, List.of())), null)), refusedMismatch.deepCopy()));
+
+        // wire.md, Proof object: a header that decodes to JSON is a proof received only when it passes step 1. The
+        // mesh route's own proof with one more member, and with a dirs one character short of its siblings, fail
+        // it, so each is no proof: PATH_NOT_ALLOWED beside a stamp that holds "", whose signer the event names,
+        // since check 8b held, and PROOF_MISMATCH beside a stamp that commits to a proof.
+        String sibling = genuine.siblings().get(0);
+        String fifthMember = b64("{\"dirs\":\"" + genuine.dirs() + "\",\"extra\":\"\",\"leafSalt\":\""
+                + genuine.leafSalt() + "\",\"rootId\":\"" + genuine.rootId() + "\",\"siblings\":[\"" + sibling
+                + "\"]}");
+        String shortDirs = b64(proofText("", genuine.leafSalt(), genuine.rootId(), sibling));
+        String[][] unread = {
+            {"a proof with a fifth member", fifthMember},
+            {"a proof whose dirs is one character short of its siblings", shortDirs}};
+        for (String[] c : unread) {
+            a.add(expect(receiverCase(c[0] + " does not read, so is no proof, where the last stamp's proof is empty:"
+                    + " the event names the last signer", Service.PAYMENT, "enforce", ch.request(ch.unproven, c[1])),
+                    event(refused(403, ReasonCode.PATH_NOT_ALLOWED), ReasonCode.PATH_NOT_ALLOWED, "orders",
+                            "ord-1")));
+        }
+        for (String[] c : unread) {
+            a.add(expect(receiverCase(c[0] + " does not read, so is no proof, where the last stamp commits to one",
+                    Service.PAYMENT, "enforce", ch.request(ch.clean, c[1])), refusedMismatch.deepCopy()));
+        }
+        // A proof whose leafSalt is 15 bytes passes step 1, so it reads, and orders' stamp commits to it: check 8b
+        // holds, the nonce key is spent at check 11, and the route is not proven at check 12 (step 3). Sent again,
+        // the request is a replay.
+        String shortSalt = proofText(genuine.dirs(),
+                Base64Url.encode(Arrays.copyOf(Base64Url.decode(genuine.leafSalt()), 15)), genuine.rootId(), sibling);
+        Sent committed = ch.committingTo(shortSalt);
+        a.add(expect(receiverCase("a proof with a leafSalt of 15 bytes, which the last stamp commits to, reads and"
+                + " does not prove: the event names the last signer", Service.PAYMENT, "enforce",
+                ch.request(committed, b64(shortSalt))),
+                event(refused(403, ReasonCode.PATH_NOT_ALLOWED), ReasonCode.PATH_NOT_ALLOWED, "orders", "ord-1")));
+        ObjectNode committedTwice = receiverCase("a proof with a leafSalt of 15 bytes, which the last stamp commits"
+                + " to, sent twice: the first spent its nonce key", Service.PAYMENT, "enforce",
+                ch.request(committed, b64(shortSalt)));
+        committedTwice.put("uses", 2);
+        a.add(expect(committedTwice, refused(403, ReasonCode.REPLAY)));
+    }
+
+    /** A proof object's JCS text with one sibling, written out member by member. */
+    private static String proofText(String dirs, String leafSalt, String rootId, String sibling) {
+        return "{\"dirs\":\"" + dirs + "\",\"leafSalt\":\"" + leafSalt + "\",\"rootId\":\"" + rootId
+                + "\",\"siblings\":[\"" + sibling + "\"]}";
     }
 
     private static ObjectNode peerOf(String svc, String inst) {
@@ -1044,6 +1152,13 @@ final class VectorsHttpRules {
                 + " empty", Service.PAYMENT, "audit", Chains.request(headers(bare, proof, " \t "), PAY)),
                 served(false, handed(stamp("gateway", null), stamp("orders", null)), false,
                         ReasonCode.INFLUENCE_DENIED, false)));
+        // Check 8b follows the mode as every check of the live order does: in audit mode a request whose proof was
+        // dropped is served, not as verified, with what it carries handed on as not verified, and the service
+        // reports PROOF_MISMATCH, naming no one without a peer. By hand, from Modes and refusals.
+        a.add(expect(receiverCase("audit, the proof dropped on the way: served, not as verified", Service.PAYMENT,
+                "audit", ch.request(ch.clean, null)),
+                event(served(false, handed(List.of()), false, ReasonCode.OK, false), ReasonCode.PROOF_MISMATCH, "",
+                        "")));
         return a;
     }
 
@@ -1071,6 +1186,14 @@ final class VectorsHttpRules {
         // Who attests is the core's rule, whatever the service acts on.
         a.add(expect(actingOnNothing("no mode, verified for attestation alone", Service.PAYMENT, null,
                 ch.request(ch.owned)), served(true, obj(), true, null, null)));
+        // A failure of check 8b withholds the attestation as any failure of the live order does, and spends no nonce
+        // key: the request as its signer sent it, arriving after it, is verified and attested. By hand.
+        a.add(expect(receiverCase("no mode, the proof dropped on the way: served, unattested", Service.PAYMENT, null,
+                ch.request(ch.clean, null)), served(false, handed(List.of()), false, ReasonCode.OK, false)));
+        ObjectNode after = receiverCase("audit, the proof dropped on the way, then the request as its signer sent it:"
+                + " verified and attested", Service.PAYMENT, "audit", ch.request(ch.clean));
+        after.set("earlier", arr().add(ch.request(ch.clean, null)));
+        a.add(expect(after, served(true, handed(List.of()), true, ReasonCode.OK, true)));
         return a;
     }
 
@@ -1096,6 +1219,12 @@ final class VectorsHttpRules {
         a.add(expect(actingOnNothing("a route not allowed names its last signer, but not to the caller",
                 Service.PAYMENT, "enforce", Chains.request(headers(HttpWire.encodeChain(ch.direct.chain()), null,
                         HttpWire.encodeBlocks(ch.direct.blocks())), PAY)), refused(403, ReasonCode.PATH_NOT_ALLOWED)));
+        // wire.md, Suites: a signature is over the signed bytes, the suite's line among them, and is 64 bytes in
+        // the ed25519 suite. Each case is the verified request but for orders' signature. By hand.
+        a.add(expect(receiverCase("orders' stamp signed over its bytes without the suite line", Service.PAYMENT,
+                "enforce", ch.request(ch.noSuiteLine)), refused(403, ReasonCode.BAD_SIGNATURE)));
+        a.add(expect(receiverCase("orders' stamp with a signature of 63 bytes", Service.PAYMENT, "enforce",
+                ch.request(ch.shortSig)), refused(403, ReasonCode.BAD_SIGNATURE)));
         return a;
     }
 

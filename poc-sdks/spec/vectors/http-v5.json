@@ -1524,6 +1524,71 @@
     "spent" : [ "[\"rid-http-1\",\"payment#charge\",\"resp\"]" ],
     "proofRoute" : "gateway/orders#createOrder/payment#charge"
   }, {
+    "name" : "the caller's own request stamp commits to another route's proof, and the response is checked with that proof: the route is not proven, and no one is named",
+    "policy" : "ops",
+    "sent" : [ {
+      "bind" : "bind-gateway-to-orders",
+      "ext" : "",
+      "inst" : "gw-1",
+      "prev" : "",
+      "proof" : "",
+      "rcv" : "orders#createOrder",
+      "rid" : "rid-http-1",
+      "sess" : "",
+      "sig" : "0tOrFkFUM1ShEbuiUW7_ylDw1P1EGgTJTEriGYILaPoyBORLlPx8tEEnFbyngljjcRHZARGcEwXp-qsBSBdNCA",
+      "svc" : "gateway",
+      "ts" : 1767225598500,
+      "v" : 5
+    }, {
+      "bind" : "NWeIvDv4wI6iFaSevElXkiBnUMnM0qODvzaHJCrcq6g",
+      "ext" : "",
+      "inst" : "ord-1",
+      "prev" : "50TW_9XEPdUpFj5caF2FLlCQCemzgPS_GEKtS5UQQJo",
+      "proof" : "oj7LqFv-DzBcNUKMzR5I0CVY57MOquq0xRcqiM75lmY",
+      "rcv" : "payment#charge",
+      "rid" : "rid-http-1",
+      "sess" : "",
+      "sig" : "Z68pFLli4v38qYhmPQ7G_Lr8n2bzo7ZpLNojFzFzwNDFsM2E7KUNGNaPhDJ4_OyMVzBsJYPlgE5R1GSLfW3KDw",
+      "svc" : "orders",
+      "ts" : 1767225599500,
+      "v" : 5
+    } ],
+    "sentBlocks" : [ {
+      "items" : { },
+      "requires" : [ ]
+    }, {
+      "items" : { },
+      "requires" : [ ]
+    } ],
+    "caller" : "orders",
+    "responseHeader" : "eyJibG9jayI6eyJpdGVtcyI6eyJpbmZsdWVuY2UiOltdfSwicmVxdWlyZXMiOltdfSwic3RhbXAiOnsiYmluZCI6IjdFbkx2dlU2dUNrQng1dEw1di1Dc1lNbVg3Y1VhY0VaM25qZUstbHJqMFUiLCJleHQiOiJYLWpqdkYwWFJjQ0ZtSGFrNkl3UjNHNHZWWHJQamR2Tmp3QThRZzRaang4IiwiaW5zdCI6InBheS0xIiwicHJldiI6InVOM3BBYUl5a0ttWGMxNDl1QjV4enhYN2FBWG94X29oVkpmMExoRlNxdHciLCJwcm9vZiI6IiIsInJjdiI6Im9yZGVycyIsInJpZCI6InJpZC1odHRwLTEiLCJzZXNzIjoiIiwic2lnIjoiVkFxUmc1VGFrM1NESUxMd2lXeFRKbVhQS0huNU1MeUpGUXRGdVBWLVcyaXE3SDhXU2swOF9LRWxIWUZKSlVGYUViT1l3Z1VHYmV5bmRKcHppR2ROREEiLCJzdmMiOiJwYXltZW50IiwidHMiOjE3NjcyMjU1OTk4MDAsInYiOjV9fQ",
+    "status" : 200,
+    "body" : "7b2270616964223a747275657d",
+    "keyring" : {
+      "gateway" : "gateway",
+      "orders" : "orders",
+      "payment" : "payment"
+    },
+    "allowedOrigins" : [ "gateway" ],
+    "sess" : "",
+    "actsOn" : [ "influence" ],
+    "allowedExtensions" : null,
+    "now" : 1767225600000,
+    "policyNotAfter" : 4102444800000,
+    "callMaxAgeMs" : 5000,
+    "runMaxAgeMs" : 1800000,
+    "nonceTtlMs" : 1805000,
+    "uses" : 1,
+    "expected" : {
+      "reason" : "PATH_NOT_ALLOWED",
+      "suspectSvc" : "",
+      "suspectInst" : "",
+      "handOver" : null,
+      "resultHash" : "UU4OiqfyEERcK0QPyXKb9wRTpEagtkBgmP0vzFxX770"
+    },
+    "keySpent" : true,
+    "proofRoute" : "gateway/orders#createOrder"
+  }, {
     "name" : "a response from an item of a keyed operation",
     "material" : "shop-keys",
     "sent" : [ {
@@ -1698,7 +1763,7 @@
     "proofRoute" : "gateway/orders#reserve"
   } ],
   "rules" : {
-    "about" : "The HTTP rules the spec requires of a receiver, a caller, a partner and an egress, each case an input and the answer the spec gives. A key is looked up by name here, then in this file's top-level `keys`, then in v5.json; each new one is derived by v5.json's rule. A `material` is one organisation's policy key (by name), its signed root and signed keyring, each with its notAfter, the proofs of its routes and, for a partner, its entry service and reply certificate. Each root's tree has depth 1, its two routes filling both leaves with salts by v5.json's rule, so it has no padding; its rootId is \"v\" and the first 12 hex digits of SHA-256(utf8(\"paztport-http-v3-vector-root:\" + tree)), for the vectors only. `handshakes` holds handshake requests on the shop's material, each nonce the first 16 bytes (15 for `short-nonce`) of SHA-256(utf8(\"paztport-http-v3-vector-nonce:\" + name)), base64url, and `handshakeBodies` each request's JCS bytes; `peers` holds client certificates, each with the address it connects from. Bodies and certificates are hex, and headers are their values as sent. A receiver case enters `request` at `service` `uses` times against one nonce cache that already holds `spent`, each key the JCS text of its array of strings, the service's verifier, when it has one, pinned to `material`, and `expected` is the last entry's answer. Where a case has `earlier`, each request in it, in `request`'s form, is entered once, in order, before `request`, at the same service, by the same `peer` and against the same nonce cache. Where `expected` has `event`, it is the rejection the service reports for the last entry, to its own logs and its responder and never to the caller: its `reason`, and the `suspectSvc` and `suspectInst` it names, each \"\" where it names no one. The service acts on the extensions in `actsOn` and carries the names in `allowedExtensions` (null for unset, which carries any name), with a verifier or without one. Its `mode` is `enforce` or `audit`; `off`, a hop that verifies requests but whose deployment has switched it off; or null, a service that verifies no requests under a mode. Unless its name says otherwise, a case's chain is gateway's stamp to orders, then orders' to payment, and each hop's block names `influence`, with `[]` when the hop added nothing; orders' stamp commits to the proof of the route `gateway/orders/payment`, which its request carries in `X-Path-Proof`, and gateway's, sent with no proof, holds \"\". The answer is the `refusal` (null when the request is served); `verified`, whether the request is served as having passed the live order at this service (false for every refusal); `handedOn`, what the service is handed, null for nothing, else one member per name in `actsOn` ({} where `actsOn` is empty), each an array of {svc, items}, one per stamp, items null where the stamp's block does not name the extension; and `attests`. Then the handler, having read the entries in `read`, asks two questions, at a service that acts on `influence`, as every receiver here does unless its `actsOn` says otherwise: `publicWrite`, the reason a guarded public write to a destination whose owner is `destinationOwner` gets; and `trustedRecord`, whether a trusted record may be written. A refused request runs no handler, and a service that does not act on `influence` asks neither question, so both are null then; work outside any request (a null `request`) asks only for the trusted record. A caller case is `caller` calling payment after `inbound`, the gateway's stamp, which came with the blocks `inboundBlocks`, its own block holding the entries in `added`, on `material`, holding the tables of the top-level `operations` that `caller.operations` names, as a caller that acts on `actsOn` and carries `allowedExtensions`, with a verifier exactly when `caller.verifier` is true; payment answers with `response`, and `expected` is the `rcv` of the stamp the caller signed, the check's `reason` (null where the caller has no verifier), whether the caller `refused` the response, and the `influence` entries the response adds. A partner case runs `steps` in order against one partner on `material`, which pins the policy keys `pinned`, takes the egress services `clientOrigins` as allowed origins, switches off `unsafeDisabled` for unsafe sessions, keeps at most `maxSessionsPerPeer` sessions per peer, each until no call has used it for `sessionIdleMs`, and acts on `actsOn` and carries `allowedExtensions` as a receiver does; its clock reads each step's `at`. A handshake step posts, from the client certificate `peer`, the `handshakeBodies` entry its `request` names, or `body` where `request` is null, and `as` names the session it opens, since the partner picks the id; it expects the HTTP `status`, the `error`, and for a session opened its `sessionStatus`, its `disabled` endpoints and the `extensions` the reply lists. A call step sends `method` `target` with `body` from the client certificate `peer`, naming its `session` by a handshake's `as` (`of`), as a literal (`id`), as an `X-Path-Session` value sent as written (`header`), or not at all (null), with `proofHeader` and `extensionsHeader` as given; its `stamp`, when there is one, is a boundary stamp with the fields given, `proof` among them, the stamp's commitment to the proof it is sent with (that of the route `payment/psp`, unless the case's name says otherwise), signed as the step runs with the key `key`, in the session its `sess` names, over the binding of the call's method and target with the stamp's own `body`, and committing to `block`. A call may carry `read`, what the handler reads once it is accepted, and `destinationOwner`, which has the handler ask about a guarded public write to a destination with that owner. It expects the `refusal` (an unsafe session's switched-off endpoint, by `routePattern`, included), whether it is served `attested`, `handedOn` as a receiver case records it, and the handler's answers whatever the partner acts on: `publicWrite` where the call carries `destinationOwner`, and `trustedRecord` for every served call, both null for a refusal. An egress case enters `inbound`, a receiver case's inputs (null for work outside any request), at the egress `egress`, which acts on `actsOn` and carries `allowedExtensions` as a receiver does, requires `requires` of the partner and goes on without them when `continueWithout` is true, and posts each of `posts` to `partnerScript`: a partner that answers each full handshake with the next of `handshakes` (`attested` or `unsafe`, a genuine reply on the `psp` material; `notFound`, a 404; `wrongKey`, a reply signed by and naming `stranger-policy`), the replacement as `replacement` says, every reply listing `extensions`, and each call with the next of `calls`. It expects each post's `outcome` (`answered`, with the `status` and whether the session was `attested`; `refused` by the egress's guard, nothing sent; `withheld`, no call made in a session that does not meet the requirement; `failed`, no session), all the partner `received` in order (a handshake, whether it had a client root; a call, its session and the session its stamp was made in, each the position of the handshake whose reply issued it, its stamps without `sess` and `sig`, its proof and its `blocks`), and the entries the request `added` at the egress. A boundary block's entries are blinded under the boundary key as `boundaryInfluence` pins it, for the partner `psp`, the egress `payment` and the rid of the boundary stamp it travels with: in an egress case, and in a partner case's calls, which carry what a partner receives.",
+    "about" : "The HTTP rules the spec requires of a receiver, a caller, a partner and an egress, each case an input and the answer the spec gives. A key is looked up by name here, then in this file's top-level `keys`, then in v5.json; each new one is derived by v5.json's rule. A `material` is one organisation's policy key (by name), its signed root and signed keyring, each with its notAfter, the proofs of its routes and, for a partner, its entry service and reply certificate. Each root's tree has depth 1, its two routes filling both leaves with salts by v5.json's rule, so it has no padding; its rootId is \"v\" and the first 12 hex digits of SHA-256(utf8(\"paztport-http-v3-vector-root:\" + tree)), for the vectors only. `handshakes` holds handshake requests on the shop's material, each nonce the first 16 bytes (15 for `short-nonce`) of SHA-256(utf8(\"paztport-http-v3-vector-nonce:\" + name)), base64url, and `handshakeBodies` each request's JCS bytes. `short-root-sig` is the `shop` request with the last byte of its root's `sig` dropped, 63 bytes, under its own nonce. The key `shop-policy-mldsa44` is `shop-policy`'s public key with the suite name `mldsa44` in place of `ed25519`, a suite no SDK implements, and has no `priv`; `relabelled-pin` and `relabelled-pin-own-line` are the `shop` request naming it as `clientPolicyKey`, each under its own nonce, the keyring signed by `shop-policy`'s private key over the keyring's signed bytes for that policy key text, their suite line naming `ed25519` in the first and `mldsa44` in the second, where the root is signed over the line naming `mldsa44` too. `peers` holds client certificates, each with the address it connects from. Bodies and certificates are hex, and headers are their values as sent. A receiver case enters `request` at `service` `uses` times against one nonce cache that already holds `spent`, each key the JCS text of its array of strings, the service's verifier, when it has one, pinned to `material`, and `expected` is the last entry's answer. Where a case has `earlier`, each request in it, in `request`'s form, is entered once, in order, before `request`, at the same service, by the same `peer` and against the same nonce cache. Where `expected` has `event`, it is the rejection the service reports for the last entry, to its own logs and its responder and never to the caller: its `reason`, and the `suspectSvc` and `suspectInst` it names, each \"\" where it names no one. The service acts on the extensions in `actsOn` and carries the names in `allowedExtensions` (null for unset, which carries any name), with a verifier or without one. Its `mode` is `enforce` or `audit`; `off`, a hop that verifies requests but whose deployment has switched it off; or null, a service that verifies no requests under a mode. Unless its name says otherwise, a case's chain is gateway's stamp to orders, then orders' to payment, and each hop's block names `influence`, with `[]` when the hop added nothing; orders' stamp commits to the proof of the route `gateway/orders/payment`, which its request carries in `X-Path-Proof`, and gateway's, sent with no proof, holds \"\". The answer is the `refusal` (null when the request is served); `verified`, whether the request is served as having passed the live order at this service (false for every refusal); `handedOn`, what the service is handed, null for nothing, else one member per name in `actsOn` ({} where `actsOn` is empty), each an array of {svc, items}, one per stamp, items null where the stamp's block does not name the extension; and `attests`. Then the handler, having read the entries in `read`, asks two questions, at a service that acts on `influence`, as every receiver here does unless its `actsOn` says otherwise: `publicWrite`, the reason a guarded public write to a destination whose owner is `destinationOwner` gets; and `trustedRecord`, whether a trusted record may be written. A refused request runs no handler, and a service that does not act on `influence` asks neither question, so both are null then; work outside any request (a null `request`) asks only for the trusted record. A caller case is `caller` calling payment after `inbound`, the gateway's stamp, which came with the blocks `inboundBlocks`, its own block holding the entries in `added`, on `material`, holding the tables of the top-level `operations` that `caller.operations` names, as a caller that acts on `actsOn` and carries `allowedExtensions`, with a verifier exactly when `caller.verifier` is true; payment answers with `response`, and `expected` is the `rcv` of the stamp the caller signed, the check's `reason` (null where the caller has no verifier), whether the caller `refused` the response, and the `influence` entries the response adds. A partner case runs `steps` in order against one partner on `material`, which pins the policy keys `pinned`, takes the egress services `clientOrigins` as allowed origins, switches off `unsafeDisabled` for unsafe sessions, keeps at most `maxSessionsPerPeer` sessions per peer, each until no call has used it for `sessionIdleMs`, and acts on `actsOn` and carries `allowedExtensions` as a receiver does; its clock reads each step's `at`. A handshake step posts, from the client certificate `peer`, the `handshakeBodies` entry its `request` names, or `body` where `request` is null, and `as` names the session it opens, since the partner picks the id; it expects the HTTP `status`, the `error`, and for a session opened its `sessionStatus`, its `disabled` endpoints and the `extensions` the reply lists. A call step sends `method` `target` with `body` from the client certificate `peer`, naming its `session` by a handshake's `as` (`of`), as a literal (`id`), as an `X-Path-Session` value sent as written (`header`), or not at all (null), with `proofHeader` and `extensionsHeader` as given; its `stamp`, when there is one, is a boundary stamp with the fields given, `proof` among them, the stamp's commitment to the proof it is sent with (that of the route `payment/psp`, unless the case's name says otherwise), signed as the step runs with the key `key`, in the session its `sess` names, over the binding of the call's method and target with the stamp's own `body`, and committing to `block`. A call may carry `read`, what the handler reads once it is accepted, and `destinationOwner`, which has the handler ask about a guarded public write to a destination with that owner. It expects the `refusal` (an unsafe session's switched-off endpoint, by `routePattern`, included), whether it is served `attested`, `handedOn` as a receiver case records it, and the handler's answers whatever the partner acts on: `publicWrite` where the call carries `destinationOwner`, and `trustedRecord` for every served call, both null for a refusal. An egress case enters `inbound`, a receiver case's inputs (null for work outside any request), at the egress `egress`, which acts on `actsOn` and carries `allowedExtensions` as a receiver does, requires `requires` of the partner and goes on without them when `continueWithout` is true, and posts each of `posts` to `partnerScript`: a partner that answers each full handshake with the next of `handshakes` (`attested` or `unsafe`, a genuine reply on the `psp` material; `notFound`, a 404; `wrongKey`, a reply signed by and naming `stranger-policy`), the replacement as `replacement` says, every reply listing `extensions`, and each call with the next of `calls`. It expects each post's `outcome` (`answered`, with the `status` and whether the session was `attested`; `refused` by the egress's guard, nothing sent; `withheld`, no call made in a session that does not meet the requirement; `failed`, no session), all the partner `received` in order (a handshake, whether it had a client root; a call, its session and the session its stamp was made in, each the position of the handshake whose reply issued it, its stamps without `sess` and `sig`, its proof and its `blocks`), and the entries the request `added` at the egress. A boundary block's entries are blinded under the boundary key as `boundaryInfluence` pins it, for the partner `psp`, the egress `payment` and the rid of the boundary stamp it travels with: in an egress case, and in a partner case's calls, which carry what a partner receives.",
     "keys" : {
       "shop-policy" : {
         "pub" : "ed25519.MCowBQYDK2VwAyEAkvqcFAuVpfdZRbtdb253j0G4CVyQ6CnyyQLa6hdWHTc",
@@ -1719,6 +1784,9 @@
       "shop-ca" : {
         "pub" : "ed25519.MCowBQYDK2VwAyEAP-G7b5fM21igKrK9DvxHzFq7jXrM38o1N-fgkz1C-ck",
         "priv" : "ed25519.MC4CAQAwBQYDK2VwBCIEIEc0HhGneOt-uhD2RlROXmSgssIru9xtU21vyX720Mvg"
+      },
+      "shop-policy-mldsa44" : {
+        "pub" : "mldsa44.MCowBQYDK2VwAyEAkvqcFAuVpfdZRbtdb253j0G4CVyQ6CnyyQLa6hdWHTc"
       }
     },
     "material" : {
@@ -2013,6 +2081,40 @@
         "clientKeyringSig" : "G8klt4bkZIWrH92aseIXvnHC1MQH_w1Kcy3bS4a3xilDIbU2KzCDe5J5cvKNdCmKAjrIqS3HpniyR13xYUPjAA",
         "clientKeyringNotAfter" : 4102444800000,
         "nonce" : "hL6o3SesnsxZdsJInNZZjQ"
+      },
+      "relabelled-pin" : {
+        "clientRoot" : {
+          "rootId" : "v8575f02c8706",
+          "root" : "YXm31Q_yPv5M6hKDaSt5jQg0Cdh5A4EQdnglhoowc2o",
+          "sig" : "syPwQqrmvXqj-9iZpK3Omx_Fg991OIvTbzvpfikXQ6lYucetIngI7eUgtMDx67bQdRRBcTy7QovfCogXdlS6CA",
+          "notAfter" : 4102444800000
+        },
+        "clientPolicyKey" : "mldsa44.MCowBQYDK2VwAyEAkvqcFAuVpfdZRbtdb253j0G4CVyQ6CnyyQLa6hdWHTc",
+        "clientKeyring" : {
+          "gateway" : "ed25519.MCowBQYDK2VwAyEAWcBSbZAPWBNAkWRbVRvoQwl8NuRCN4XtFrbwr1Zn7sc",
+          "orders" : "ed25519.MCowBQYDK2VwAyEAORwzm4PiE_STstNWWhr73Udm3vaNuaWKCjOk7Qaf_Kg",
+          "payment" : "ed25519.MCowBQYDK2VwAyEA-9XrNUMkH7TjAfIFt7KwMmnpapG3g1u6a6E0Q5swRO0"
+        },
+        "clientKeyringSig" : "AiE5TI8eAE1md_g6LhTwiZuNaUOk2OPk5HWOoB8HEKW9ZyDMTVQx24eyTqeCsYQF8qMU5lZP63LTfXECQliYAA",
+        "clientKeyringNotAfter" : 4102444800000,
+        "nonce" : "8WayP7GPGRR9IrzSIDg-FA"
+      },
+      "relabelled-pin-own-line" : {
+        "clientRoot" : {
+          "rootId" : "v8575f02c8706",
+          "root" : "YXm31Q_yPv5M6hKDaSt5jQg0Cdh5A4EQdnglhoowc2o",
+          "sig" : "bsLs8a6iItXCxhfqs5K6-V4YuFEshSi8QMc_3CXwZ7o_AVPIPuPqbxa0MK02hAUo8cE7Kqh7zVFPjZL5lIOqCg",
+          "notAfter" : 4102444800000
+        },
+        "clientPolicyKey" : "mldsa44.MCowBQYDK2VwAyEAkvqcFAuVpfdZRbtdb253j0G4CVyQ6CnyyQLa6hdWHTc",
+        "clientKeyring" : {
+          "gateway" : "ed25519.MCowBQYDK2VwAyEAWcBSbZAPWBNAkWRbVRvoQwl8NuRCN4XtFrbwr1Zn7sc",
+          "orders" : "ed25519.MCowBQYDK2VwAyEAORwzm4PiE_STstNWWhr73Udm3vaNuaWKCjOk7Qaf_Kg",
+          "payment" : "ed25519.MCowBQYDK2VwAyEA-9XrNUMkH7TjAfIFt7KwMmnpapG3g1u6a6E0Q5swRO0"
+        },
+        "clientKeyringSig" : "5fwtFYQ98l3iBvzTBh9Qd_v-i4IQiow7w_qYLwCV-s1ZffNipGM4GuIGAn44g6unTFfX91iYj1qNTWMiBN1EBw",
+        "clientKeyringNotAfter" : 4102444800000,
+        "nonce" : "x5fRl6AAyu-QZlS0Enj51g"
       }
     },
     "handshakeBodies" : {
@@ -2020,7 +2122,9 @@
       "shop-expiring" : "7b22636c69656e744b657972696e67223a7b2267617465776179223a22656432353531392e4d436f77425159444b3256774179454157634253625a415057424e416b5752625652766f51776c384e7552434e3458744672627772315a6e377363222c226f7264657273223a22656432353531392e4d436f77425159444b325677417945414f52777a6d345069455f535473744e57576872373355646d3376614e7561574b436a4f6b375161665f4b67222c227061796d656e74223a22656432353531392e4d436f77425159444b325677417945412d3958724e554d6b4837546a4166494674374b774d6d6e7061704733673175366136453051357377524f30227d2c22636c69656e744b657972696e674e6f744166746572223a313736373232353636303030302c22636c69656e744b657972696e67536967223a2251314b6342384a7367714443775476436955474e566d507a4a44653161716d61774c6e463947366c4c58483076734c495f68482d52794d4154797039655a7a6149496b49453631786d68305373437133346e77434141222c22636c69656e74506f6c6963794b6579223a22656432353531392e4d436f77425159444b325677417945416b767163464175567066645a52627464623235336a3047344356795136436e7979514c6136686457485463222c22636c69656e74526f6f74223a7b226e6f744166746572223a313736373232353636303030302c22726f6f74223a2259586d3331515f795076354d36684b44615374356a5167304364683541344551646e676c686f6f7763326f222c22726f6f744964223a2276383537356630326338373036222c22736967223a22786d515277645037436e6c6a574d425354325f6f6c69437368325a6d556f75524f64725275354c745a6943556936312d5168704f41535651674f6347522d50386f3970495270474f4a6c315464412d6c387570384251227d2c226e6f6e6365223a223533593079592d6d70517a3037333930537650735451227d",
       "no-root" : "7b22636c69656e744b657972696e67223a7b2267617465776179223a22656432353531392e4d436f77425159444b3256774179454157634253625a415057424e416b5752625652766f51776c384e7552434e3458744672627772315a6e377363222c226f7264657273223a22656432353531392e4d436f77425159444b325677417945414f52777a6d345069455f535473744e57576872373355646d3376614e7561574b436a4f6b375161665f4b67222c227061796d656e74223a22656432353531392e4d436f77425159444b325677417945412d3958724e554d6b4837546a4166494674374b774d6d6e7061704733673175366136453051357377524f30227d2c22636c69656e744b657972696e674e6f744166746572223a343130323434343830303030302c22636c69656e744b657972696e67536967223a2247386b6c7434626b5a4957724839326173654958766e4843314d51485f77314b637933625334613378696c44496255324b7a434465354a3563764b4e64436d4b416a724971533348706e6979523133785955506a4141222c22636c69656e74506f6c6963794b6579223a22656432353531392e4d436f77425159444b325677417945416b767163464175567066645a52627464623235336a3047344356795136436e7979514c6136686457485463222c22636c69656e74526f6f74223a6e756c6c2c226e6f6e6365223a225959555a543049315273514d727142695136632d6c41227d",
       "short-nonce" : "7b22636c69656e744b657972696e67223a7b2267617465776179223a22656432353531392e4d436f77425159444b3256774179454157634253625a415057424e416b5752625652766f51776c384e7552434e3458744672627772315a6e377363222c226f7264657273223a22656432353531392e4d436f77425159444b325677417945414f52777a6d345069455f535473744e57576872373355646d3376614e7561574b436a4f6b375161665f4b67222c227061796d656e74223a22656432353531392e4d436f77425159444b325677417945412d3958724e554d6b4837546a4166494674374b774d6d6e7061704733673175366136453051357377524f30227d2c22636c69656e744b657972696e674e6f744166746572223a343130323434343830303030302c22636c69656e744b657972696e67536967223a2247386b6c7434626b5a4957724839326173654958766e4843314d51485f77314b637933625334613378696c44496255324b7a434465354a3563764b4e64436d4b416a724971533348706e6979523133785955506a4141222c22636c69656e74506f6c6963794b6579223a22656432353531392e4d436f77425159444b325677417945416b767163464175567066645a52627464623235336a3047344356795136436e7979514c6136686457485463222c22636c69656e74526f6f74223a7b226e6f744166746572223a343130323434343830303030302c22726f6f74223a2259586d3331515f795076354d36684b44615374356a5167304364683541344551646e676c686f6f7763326f222c22726f6f744964223a2276383537356630326338373036222c22736967223a22737950775171726d7658716a2d39695a704b334f6d785f46673939314f497654627a767066696b5851366c5975636574496e674937655567744d4478363762516452524263547937516f7666436f6758646c53364341227d2c226e6f6e6365223a22457075562d485f306c73595f59612d6a62634546227d",
-      "short-root-sig" : "7b22636c69656e744b657972696e67223a7b2267617465776179223a22656432353531392e4d436f77425159444b3256774179454157634253625a415057424e416b5752625652766f51776c384e7552434e3458744672627772315a6e377363222c226f7264657273223a22656432353531392e4d436f77425159444b325677417945414f52777a6d345069455f535473744e57576872373355646d3376614e7561574b436a4f6b375161665f4b67222c227061796d656e74223a22656432353531392e4d436f77425159444b325677417945412d3958724e554d6b4837546a4166494674374b774d6d6e7061704733673175366136453051357377524f30227d2c22636c69656e744b657972696e674e6f744166746572223a343130323434343830303030302c22636c69656e744b657972696e67536967223a2247386b6c7434626b5a4957724839326173654958766e4843314d51485f77314b637933625334613378696c44496255324b7a434465354a3563764b4e64436d4b416a724971533348706e6979523133785955506a4141222c22636c69656e74506f6c6963794b6579223a22656432353531392e4d436f77425159444b325677417945416b767163464175567066645a52627464623235336a3047344356795136436e7979514c6136686457485463222c22636c69656e74526f6f74223a7b226e6f744166746572223a343130323434343830303030302c22726f6f74223a2259586d3331515f795076354d36684b44615374356a5167304364683541344551646e676c686f6f7763326f222c22726f6f744964223a2276383537356630326338373036222c22736967223a22737950775171726d7658716a2d39695a704b334f6d785f46673939314f497654627a767066696b5851366c5975636574496e674937655567744d4478363762516452524263547937516f7666436f6758646c5336227d2c226e6f6e6365223a22684c366f335365736e73785a64734a496e4e5a5a6a51227d"
+      "short-root-sig" : "7b22636c69656e744b657972696e67223a7b2267617465776179223a22656432353531392e4d436f77425159444b3256774179454157634253625a415057424e416b5752625652766f51776c384e7552434e3458744672627772315a6e377363222c226f7264657273223a22656432353531392e4d436f77425159444b325677417945414f52777a6d345069455f535473744e57576872373355646d3376614e7561574b436a4f6b375161665f4b67222c227061796d656e74223a22656432353531392e4d436f77425159444b325677417945412d3958724e554d6b4837546a4166494674374b774d6d6e7061704733673175366136453051357377524f30227d2c22636c69656e744b657972696e674e6f744166746572223a343130323434343830303030302c22636c69656e744b657972696e67536967223a2247386b6c7434626b5a4957724839326173654958766e4843314d51485f77314b637933625334613378696c44496255324b7a434465354a3563764b4e64436d4b416a724971533348706e6979523133785955506a4141222c22636c69656e74506f6c6963794b6579223a22656432353531392e4d436f77425159444b325677417945416b767163464175567066645a52627464623235336a3047344356795136436e7979514c6136686457485463222c22636c69656e74526f6f74223a7b226e6f744166746572223a343130323434343830303030302c22726f6f74223a2259586d3331515f795076354d36684b44615374356a5167304364683541344551646e676c686f6f7763326f222c22726f6f744964223a2276383537356630326338373036222c22736967223a22737950775171726d7658716a2d39695a704b334f6d785f46673939314f497654627a767066696b5851366c5975636574496e674937655567744d4478363762516452524263547937516f7666436f6758646c5336227d2c226e6f6e6365223a22684c366f335365736e73785a64734a496e4e5a5a6a51227d",
+      "relabelled-pin" : "7b22636c69656e744b657972696e67223a7b2267617465776179223a22656432353531392e4d436f77425159444b3256774179454157634253625a415057424e416b5752625652766f51776c384e7552434e3458744672627772315a6e377363222c226f7264657273223a22656432353531392e4d436f77425159444b325677417945414f52777a6d345069455f535473744e57576872373355646d3376614e7561574b436a4f6b375161665f4b67222c227061796d656e74223a22656432353531392e4d436f77425159444b325677417945412d3958724e554d6b4837546a4166494674374b774d6d6e7061704733673175366136453051357377524f30227d2c22636c69656e744b657972696e674e6f744166746572223a343130323434343830303030302c22636c69656e744b657972696e67536967223a2241694535544938654145316d645f67364c685477695a754e61554f6b324f506b3548574f6f423848454b57395a79444d5456517832346579547165437359514638714d55356c5a5036334c5466584543516c69594141222c22636c69656e74506f6c6963794b6579223a226d6c64736134342e4d436f77425159444b325677417945416b767163464175567066645a52627464623235336a3047344356795136436e7979514c6136686457485463222c22636c69656e74526f6f74223a7b226e6f744166746572223a343130323434343830303030302c22726f6f74223a2259586d3331515f795076354d36684b44615374356a5167304364683541344551646e676c686f6f7763326f222c22726f6f744964223a2276383537356630326338373036222c22736967223a22737950775171726d7658716a2d39695a704b334f6d785f46673939314f497654627a767066696b5851366c5975636574496e674937655567744d4478363762516452524263547937516f7666436f6758646c53364341227d2c226e6f6e6365223a2238576179503747504752523949727a534944672d4641227d",
+      "relabelled-pin-own-line" : "7b22636c69656e744b657972696e67223a7b2267617465776179223a22656432353531392e4d436f77425159444b3256774179454157634253625a415057424e416b5752625652766f51776c384e7552434e3458744672627772315a6e377363222c226f7264657273223a22656432353531392e4d436f77425159444b325677417945414f52777a6d345069455f535473744e57576872373355646d3376614e7561574b436a4f6b375161665f4b67222c227061796d656e74223a22656432353531392e4d436f77425159444b325677417945412d3958724e554d6b4837546a4166494674374b774d6d6e7061704733673175366136453051357377524f30227d2c22636c69656e744b657972696e674e6f744166746572223a343130323434343830303030302c22636c69656e744b657972696e67536967223a223566777446595139386c336942767a5442683951645f762d69344951696f7737775f71594c7743562d73315a66664e6970474d3447754947416e34346736756e54466658393169596a31714e54574d69424e31454277222c22636c69656e74506f6c6963794b6579223a226d6c64736134342e4d436f77425159444b325677417945416b767163464175567066645a52627464623235336a3047344356795136436e7979514c6136686457485463222c22636c69656e74526f6f74223a7b226e6f744166746572223a343130323434343830303030302c22726f6f74223a2259586d3331515f795076354d36684b44615374356a5167304364683541344551646e676c686f6f7763326f222c22726f6f744964223a2276383537356630326338373036222c22736967223a2262734c7338613669497458437868667173354b362d5634597546457368536938514d635f334358775a376f5f4156504950755071627861304d4b30326841556f386345374b7168377a5646506a5a4c356c494f714367227d2c226e6f6e6365223a22783566526c36414179752d515a6c5330456e6a353167227d"
     },
     "peers" : {
       "shop" : {
@@ -3322,6 +3426,321 @@
           "suspectSvc" : "gateway",
           "suspectInst" : "10.1.0.4"
         }
+      }
+    }, {
+      "name" : "the proof dropped on the way and orders' block altered: PROOF_MISMATCH before EXTENSION_MISMATCH",
+      "material" : "shop",
+      "service" : {
+        "svc" : "payment",
+        "inst" : "pay-1",
+        "origin" : false,
+        "verifier" : true
+      },
+      "actsOn" : [ "influence" ],
+      "allowedExtensions" : null,
+      "allowedOrigins" : [ "gateway" ],
+      "mode" : "enforce",
+      "request" : {
+        "method" : "POST",
+        "target" : "/pay",
+        "headers" : {
+          "X-Path-Chain" : "W3siYmluZCI6ImJpbmQtZ2F0ZXdheS10by1vcmRlcnMiLCJleHQiOiJYLWpqdkYwWFJjQ0ZtSGFrNkl3UjNHNHZWWHJQamR2Tmp3QThRZzRaang4IiwiaW5zdCI6Imd3LTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJvcmRlcnMiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJtZ3Vob1ozVXVoSXdrcmFHcWJEZTFQX1lDQjVTVXl5a3FJaUxPdk5paElCU2dmSWJ0QmlkWE5kS2UzSVFHZThTZFZfVmxYTzliTzVXTWZsOGFnbk1DdyIsInN2YyI6ImdhdGV3YXkiLCJ0cyI6MTc2NzIyNTU5ODUwMCwidiI6NX0seyJiaW5kIjoiTldlSXZEdjR3STZpRmFTZXZFbFhraUJuVU1uTTBxT0R2emFISkNyY3E2ZyIsImV4dCI6Ilgtamp2RjBYUmNDRm1IYWs2SXdSM0c0dlZYclBqZHZOandBOFFnNFpqeDgiLCJpbnN0Ijoib3JkLTEiLCJwcmV2IjoiQ0F1S1JqaVo4T3k3TUpRS1k2cjBQd1ltVnJLejkyUWFSSWF1US0xdmI5MCIsInByb29mIjoiQzVWRDBEYlFCZk91OF92MWNpX0RDTVM5SzhNdFIzck9TVkFFdmRRdlphYyIsInJjdiI6InBheW1lbnQiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJWcmxrdHhPN2JqaFBhTkV3VC1OTi01TE1DaWkyV1M1ZHJxRWdLaVJYME9rdmxGT0hFSjRzNG5WZnRsQXF0NmNRWGFPTXBtd0FxOFZIOFpVSVlQLTVEQSIsInN2YyI6Im9yZGVycyIsInRzIjoxNzY3MjI1NTk5NTAwLCJ2Ijo1fV0",
+          "X-Path-Extensions" : "W3siaXRlbXMiOnsiaW5mbHVlbmNlIjpbXX0sInJlcXVpcmVzIjpbXX0seyJpdGVtcyI6eyJpbmZsdWVuY2UiOlt7ImNpZCI6ImNpZC1vcmRlci0xIiwiY2xzIjoicHJpdmF0ZSIsImgiOiJoLW9yZGVyLTEiLCJvd25lciI6ImFsaWNlIiwic3JjIjoiaHR0cDpvcmRlcnMifSx7ImNpZCI6ImNpZC10aWNrZXQtMSIsImNscyI6InRoaXJkLXBhcnR5IiwiaCI6ImgtdGlja2V0LTEiLCJzcmMiOiJ0aWNrZXQ6dC0xIn1dfSwicmVxdWlyZXMiOltdfV0"
+        },
+        "body" : "7b22616d6f756e74223a3130307d"
+      },
+      "peer" : null,
+      "now" : 1767225600000,
+      "callMaxAgeMs" : 5000,
+      "runMaxAgeMs" : 1800000,
+      "nonceTtlMs" : 1805000,
+      "spent" : [ ],
+      "uses" : 1,
+      "read" : [ ],
+      "destinationOwner" : "bob",
+      "expected" : {
+        "refusal" : {
+          "status" : 403,
+          "body" : "7b22726561736f6e223a2250524f4f465f4d49534d41544348227d"
+        },
+        "verified" : false,
+        "handedOn" : null,
+        "attests" : false,
+        "publicWrite" : null,
+        "trustedRecord" : null
+      }
+    }, {
+      "name" : "a proof with a fifth member does not read, so is no proof, where the last stamp's proof is empty: the event names the last signer",
+      "material" : "shop",
+      "service" : {
+        "svc" : "payment",
+        "inst" : "pay-1",
+        "origin" : false,
+        "verifier" : true
+      },
+      "actsOn" : [ "influence" ],
+      "allowedExtensions" : null,
+      "allowedOrigins" : [ "gateway" ],
+      "mode" : "enforce",
+      "request" : {
+        "method" : "POST",
+        "target" : "/pay",
+        "headers" : {
+          "X-Path-Chain" : "W3siYmluZCI6ImJpbmQtZ2F0ZXdheS10by1vcmRlcnMiLCJleHQiOiJYLWpqdkYwWFJjQ0ZtSGFrNkl3UjNHNHZWWHJQamR2Tmp3QThRZzRaang4IiwiaW5zdCI6Imd3LTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJvcmRlcnMiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJtZ3Vob1ozVXVoSXdrcmFHcWJEZTFQX1lDQjVTVXl5a3FJaUxPdk5paElCU2dmSWJ0QmlkWE5kS2UzSVFHZThTZFZfVmxYTzliTzVXTWZsOGFnbk1DdyIsInN2YyI6ImdhdGV3YXkiLCJ0cyI6MTc2NzIyNTU5ODUwMCwidiI6NX0seyJiaW5kIjoiTldlSXZEdjR3STZpRmFTZXZFbFhraUJuVU1uTTBxT0R2emFISkNyY3E2ZyIsImV4dCI6Ilgtamp2RjBYUmNDRm1IYWs2SXdSM0c0dlZYclBqZHZOandBOFFnNFpqeDgiLCJpbnN0Ijoib3JkLTEiLCJwcmV2IjoiQ0F1S1JqaVo4T3k3TUpRS1k2cjBQd1ltVnJLejkyUWFSSWF1US0xdmI5MCIsInByb29mIjoiIiwicmN2IjoicGF5bWVudCIsInJpZCI6InJpZC1ydWxlcy0xIiwic2VzcyI6IiIsInNpZyI6IkQzYWJpVjFKMFZOSEZ6V0laSENKQUxBX3kxaWtqWmlsY1VpRlZvb1ZkMGlyLVNyb3B0eVpXWkRBUGY1TEpOZjA5R2xVbUxEZkFxYzk0Q3RPY0YwQkFRIiwic3ZjIjoib3JkZXJzIiwidHMiOjE3NjcyMjU1OTk1MDAsInYiOjV9XQ",
+          "X-Path-Proof" : "eyJkaXJzIjoiTCIsImV4dHJhIjoiIiwibGVhZlNhbHQiOiJDdXV1Z1MyZWZIWk82cEhUUGVzT2d3Iiwicm9vdElkIjoidjg1NzVmMDJjODcwNiIsInNpYmxpbmdzIjpbIm4xakpEWE9vU1pFdy0wZWVzNUpyRTVjM24yd2lJREFyR3pfT3R6SVJEUlUiXX0",
+          "X-Path-Extensions" : "W3siaXRlbXMiOnsiaW5mbHVlbmNlIjpbXX0sInJlcXVpcmVzIjpbXX0seyJpdGVtcyI6eyJpbmZsdWVuY2UiOltdfSwicmVxdWlyZXMiOltdfV0"
+        },
+        "body" : "7b22616d6f756e74223a3130307d"
+      },
+      "peer" : null,
+      "now" : 1767225600000,
+      "callMaxAgeMs" : 5000,
+      "runMaxAgeMs" : 1800000,
+      "nonceTtlMs" : 1805000,
+      "spent" : [ ],
+      "uses" : 1,
+      "read" : [ ],
+      "destinationOwner" : "bob",
+      "expected" : {
+        "refusal" : {
+          "status" : 403,
+          "body" : "7b22726561736f6e223a22504154485f4e4f545f414c4c4f574544227d"
+        },
+        "verified" : false,
+        "handedOn" : null,
+        "attests" : false,
+        "publicWrite" : null,
+        "trustedRecord" : null,
+        "event" : {
+          "reason" : "PATH_NOT_ALLOWED",
+          "suspectSvc" : "orders",
+          "suspectInst" : "ord-1"
+        }
+      }
+    }, {
+      "name" : "a proof whose dirs is one character short of its siblings does not read, so is no proof, where the last stamp's proof is empty: the event names the last signer",
+      "material" : "shop",
+      "service" : {
+        "svc" : "payment",
+        "inst" : "pay-1",
+        "origin" : false,
+        "verifier" : true
+      },
+      "actsOn" : [ "influence" ],
+      "allowedExtensions" : null,
+      "allowedOrigins" : [ "gateway" ],
+      "mode" : "enforce",
+      "request" : {
+        "method" : "POST",
+        "target" : "/pay",
+        "headers" : {
+          "X-Path-Chain" : "W3siYmluZCI6ImJpbmQtZ2F0ZXdheS10by1vcmRlcnMiLCJleHQiOiJYLWpqdkYwWFJjQ0ZtSGFrNkl3UjNHNHZWWHJQamR2Tmp3QThRZzRaang4IiwiaW5zdCI6Imd3LTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJvcmRlcnMiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJtZ3Vob1ozVXVoSXdrcmFHcWJEZTFQX1lDQjVTVXl5a3FJaUxPdk5paElCU2dmSWJ0QmlkWE5kS2UzSVFHZThTZFZfVmxYTzliTzVXTWZsOGFnbk1DdyIsInN2YyI6ImdhdGV3YXkiLCJ0cyI6MTc2NzIyNTU5ODUwMCwidiI6NX0seyJiaW5kIjoiTldlSXZEdjR3STZpRmFTZXZFbFhraUJuVU1uTTBxT0R2emFISkNyY3E2ZyIsImV4dCI6Ilgtamp2RjBYUmNDRm1IYWs2SXdSM0c0dlZYclBqZHZOandBOFFnNFpqeDgiLCJpbnN0Ijoib3JkLTEiLCJwcmV2IjoiQ0F1S1JqaVo4T3k3TUpRS1k2cjBQd1ltVnJLejkyUWFSSWF1US0xdmI5MCIsInByb29mIjoiIiwicmN2IjoicGF5bWVudCIsInJpZCI6InJpZC1ydWxlcy0xIiwic2VzcyI6IiIsInNpZyI6IkQzYWJpVjFKMFZOSEZ6V0laSENKQUxBX3kxaWtqWmlsY1VpRlZvb1ZkMGlyLVNyb3B0eVpXWkRBUGY1TEpOZjA5R2xVbUxEZkFxYzk0Q3RPY0YwQkFRIiwic3ZjIjoib3JkZXJzIiwidHMiOjE3NjcyMjU1OTk1MDAsInYiOjV9XQ",
+          "X-Path-Proof" : "eyJkaXJzIjoiIiwibGVhZlNhbHQiOiJDdXV1Z1MyZWZIWk82cEhUUGVzT2d3Iiwicm9vdElkIjoidjg1NzVmMDJjODcwNiIsInNpYmxpbmdzIjpbIm4xakpEWE9vU1pFdy0wZWVzNUpyRTVjM24yd2lJREFyR3pfT3R6SVJEUlUiXX0",
+          "X-Path-Extensions" : "W3siaXRlbXMiOnsiaW5mbHVlbmNlIjpbXX0sInJlcXVpcmVzIjpbXX0seyJpdGVtcyI6eyJpbmZsdWVuY2UiOltdfSwicmVxdWlyZXMiOltdfV0"
+        },
+        "body" : "7b22616d6f756e74223a3130307d"
+      },
+      "peer" : null,
+      "now" : 1767225600000,
+      "callMaxAgeMs" : 5000,
+      "runMaxAgeMs" : 1800000,
+      "nonceTtlMs" : 1805000,
+      "spent" : [ ],
+      "uses" : 1,
+      "read" : [ ],
+      "destinationOwner" : "bob",
+      "expected" : {
+        "refusal" : {
+          "status" : 403,
+          "body" : "7b22726561736f6e223a22504154485f4e4f545f414c4c4f574544227d"
+        },
+        "verified" : false,
+        "handedOn" : null,
+        "attests" : false,
+        "publicWrite" : null,
+        "trustedRecord" : null,
+        "event" : {
+          "reason" : "PATH_NOT_ALLOWED",
+          "suspectSvc" : "orders",
+          "suspectInst" : "ord-1"
+        }
+      }
+    }, {
+      "name" : "a proof with a fifth member does not read, so is no proof, where the last stamp commits to one",
+      "material" : "shop",
+      "service" : {
+        "svc" : "payment",
+        "inst" : "pay-1",
+        "origin" : false,
+        "verifier" : true
+      },
+      "actsOn" : [ "influence" ],
+      "allowedExtensions" : null,
+      "allowedOrigins" : [ "gateway" ],
+      "mode" : "enforce",
+      "request" : {
+        "method" : "POST",
+        "target" : "/pay",
+        "headers" : {
+          "X-Path-Chain" : "W3siYmluZCI6ImJpbmQtZ2F0ZXdheS10by1vcmRlcnMiLCJleHQiOiJYLWpqdkYwWFJjQ0ZtSGFrNkl3UjNHNHZWWHJQamR2Tmp3QThRZzRaang4IiwiaW5zdCI6Imd3LTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJvcmRlcnMiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJtZ3Vob1ozVXVoSXdrcmFHcWJEZTFQX1lDQjVTVXl5a3FJaUxPdk5paElCU2dmSWJ0QmlkWE5kS2UzSVFHZThTZFZfVmxYTzliTzVXTWZsOGFnbk1DdyIsInN2YyI6ImdhdGV3YXkiLCJ0cyI6MTc2NzIyNTU5ODUwMCwidiI6NX0seyJiaW5kIjoiTldlSXZEdjR3STZpRmFTZXZFbFhraUJuVU1uTTBxT0R2emFISkNyY3E2ZyIsImV4dCI6Ilgtamp2RjBYUmNDRm1IYWs2SXdSM0c0dlZYclBqZHZOandBOFFnNFpqeDgiLCJpbnN0Ijoib3JkLTEiLCJwcmV2IjoiQ0F1S1JqaVo4T3k3TUpRS1k2cjBQd1ltVnJLejkyUWFSSWF1US0xdmI5MCIsInByb29mIjoiQzVWRDBEYlFCZk91OF92MWNpX0RDTVM5SzhNdFIzck9TVkFFdmRRdlphYyIsInJjdiI6InBheW1lbnQiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJWcmxrdHhPN2JqaFBhTkV3VC1OTi01TE1DaWkyV1M1ZHJxRWdLaVJYME9rdmxGT0hFSjRzNG5WZnRsQXF0NmNRWGFPTXBtd0FxOFZIOFpVSVlQLTVEQSIsInN2YyI6Im9yZGVycyIsInRzIjoxNzY3MjI1NTk5NTAwLCJ2Ijo1fV0",
+          "X-Path-Proof" : "eyJkaXJzIjoiTCIsImV4dHJhIjoiIiwibGVhZlNhbHQiOiJDdXV1Z1MyZWZIWk82cEhUUGVzT2d3Iiwicm9vdElkIjoidjg1NzVmMDJjODcwNiIsInNpYmxpbmdzIjpbIm4xakpEWE9vU1pFdy0wZWVzNUpyRTVjM24yd2lJREFyR3pfT3R6SVJEUlUiXX0",
+          "X-Path-Extensions" : "W3siaXRlbXMiOnsiaW5mbHVlbmNlIjpbXX0sInJlcXVpcmVzIjpbXX0seyJpdGVtcyI6eyJpbmZsdWVuY2UiOltdfSwicmVxdWlyZXMiOltdfV0"
+        },
+        "body" : "7b22616d6f756e74223a3130307d"
+      },
+      "peer" : null,
+      "now" : 1767225600000,
+      "callMaxAgeMs" : 5000,
+      "runMaxAgeMs" : 1800000,
+      "nonceTtlMs" : 1805000,
+      "spent" : [ ],
+      "uses" : 1,
+      "read" : [ ],
+      "destinationOwner" : "bob",
+      "expected" : {
+        "refusal" : {
+          "status" : 403,
+          "body" : "7b22726561736f6e223a2250524f4f465f4d49534d41544348227d"
+        },
+        "verified" : false,
+        "handedOn" : null,
+        "attests" : false,
+        "publicWrite" : null,
+        "trustedRecord" : null
+      }
+    }, {
+      "name" : "a proof whose dirs is one character short of its siblings does not read, so is no proof, where the last stamp commits to one",
+      "material" : "shop",
+      "service" : {
+        "svc" : "payment",
+        "inst" : "pay-1",
+        "origin" : false,
+        "verifier" : true
+      },
+      "actsOn" : [ "influence" ],
+      "allowedExtensions" : null,
+      "allowedOrigins" : [ "gateway" ],
+      "mode" : "enforce",
+      "request" : {
+        "method" : "POST",
+        "target" : "/pay",
+        "headers" : {
+          "X-Path-Chain" : "W3siYmluZCI6ImJpbmQtZ2F0ZXdheS10by1vcmRlcnMiLCJleHQiOiJYLWpqdkYwWFJjQ0ZtSGFrNkl3UjNHNHZWWHJQamR2Tmp3QThRZzRaang4IiwiaW5zdCI6Imd3LTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJvcmRlcnMiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJtZ3Vob1ozVXVoSXdrcmFHcWJEZTFQX1lDQjVTVXl5a3FJaUxPdk5paElCU2dmSWJ0QmlkWE5kS2UzSVFHZThTZFZfVmxYTzliTzVXTWZsOGFnbk1DdyIsInN2YyI6ImdhdGV3YXkiLCJ0cyI6MTc2NzIyNTU5ODUwMCwidiI6NX0seyJiaW5kIjoiTldlSXZEdjR3STZpRmFTZXZFbFhraUJuVU1uTTBxT0R2emFISkNyY3E2ZyIsImV4dCI6Ilgtamp2RjBYUmNDRm1IYWs2SXdSM0c0dlZYclBqZHZOandBOFFnNFpqeDgiLCJpbnN0Ijoib3JkLTEiLCJwcmV2IjoiQ0F1S1JqaVo4T3k3TUpRS1k2cjBQd1ltVnJLejkyUWFSSWF1US0xdmI5MCIsInByb29mIjoiQzVWRDBEYlFCZk91OF92MWNpX0RDTVM5SzhNdFIzck9TVkFFdmRRdlphYyIsInJjdiI6InBheW1lbnQiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJWcmxrdHhPN2JqaFBhTkV3VC1OTi01TE1DaWkyV1M1ZHJxRWdLaVJYME9rdmxGT0hFSjRzNG5WZnRsQXF0NmNRWGFPTXBtd0FxOFZIOFpVSVlQLTVEQSIsInN2YyI6Im9yZGVycyIsInRzIjoxNzY3MjI1NTk5NTAwLCJ2Ijo1fV0",
+          "X-Path-Proof" : "eyJkaXJzIjoiIiwibGVhZlNhbHQiOiJDdXV1Z1MyZWZIWk82cEhUUGVzT2d3Iiwicm9vdElkIjoidjg1NzVmMDJjODcwNiIsInNpYmxpbmdzIjpbIm4xakpEWE9vU1pFdy0wZWVzNUpyRTVjM24yd2lJREFyR3pfT3R6SVJEUlUiXX0",
+          "X-Path-Extensions" : "W3siaXRlbXMiOnsiaW5mbHVlbmNlIjpbXX0sInJlcXVpcmVzIjpbXX0seyJpdGVtcyI6eyJpbmZsdWVuY2UiOltdfSwicmVxdWlyZXMiOltdfV0"
+        },
+        "body" : "7b22616d6f756e74223a3130307d"
+      },
+      "peer" : null,
+      "now" : 1767225600000,
+      "callMaxAgeMs" : 5000,
+      "runMaxAgeMs" : 1800000,
+      "nonceTtlMs" : 1805000,
+      "spent" : [ ],
+      "uses" : 1,
+      "read" : [ ],
+      "destinationOwner" : "bob",
+      "expected" : {
+        "refusal" : {
+          "status" : 403,
+          "body" : "7b22726561736f6e223a2250524f4f465f4d49534d41544348227d"
+        },
+        "verified" : false,
+        "handedOn" : null,
+        "attests" : false,
+        "publicWrite" : null,
+        "trustedRecord" : null
+      }
+    }, {
+      "name" : "a proof with a leafSalt of 15 bytes, which the last stamp commits to, reads and does not prove: the event names the last signer",
+      "material" : "shop",
+      "service" : {
+        "svc" : "payment",
+        "inst" : "pay-1",
+        "origin" : false,
+        "verifier" : true
+      },
+      "actsOn" : [ "influence" ],
+      "allowedExtensions" : null,
+      "allowedOrigins" : [ "gateway" ],
+      "mode" : "enforce",
+      "request" : {
+        "method" : "POST",
+        "target" : "/pay",
+        "headers" : {
+          "X-Path-Chain" : "W3siYmluZCI6ImJpbmQtZ2F0ZXdheS10by1vcmRlcnMiLCJleHQiOiJYLWpqdkYwWFJjQ0ZtSGFrNkl3UjNHNHZWWHJQamR2Tmp3QThRZzRaang4IiwiaW5zdCI6Imd3LTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJvcmRlcnMiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJtZ3Vob1ozVXVoSXdrcmFHcWJEZTFQX1lDQjVTVXl5a3FJaUxPdk5paElCU2dmSWJ0QmlkWE5kS2UzSVFHZThTZFZfVmxYTzliTzVXTWZsOGFnbk1DdyIsInN2YyI6ImdhdGV3YXkiLCJ0cyI6MTc2NzIyNTU5ODUwMCwidiI6NX0seyJiaW5kIjoiTldlSXZEdjR3STZpRmFTZXZFbFhraUJuVU1uTTBxT0R2emFISkNyY3E2ZyIsImV4dCI6Ilgtamp2RjBYUmNDRm1IYWs2SXdSM0c0dlZYclBqZHZOandBOFFnNFpqeDgiLCJpbnN0Ijoib3JkLTEiLCJwcmV2IjoiQ0F1S1JqaVo4T3k3TUpRS1k2cjBQd1ltVnJLejkyUWFSSWF1US0xdmI5MCIsInByb29mIjoicm9mNFZFNEhKVWtZYTF3U3JSaDNsSk1tYXUyZGRQdl9rNE1HUEwzVjlSTSIsInJjdiI6InBheW1lbnQiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJxT2k2amgtRDRaQWhFaklzcExLZW9namJob29SS3dkdVRGOWoza0VObERLUVMyc1hGWklseU1IX3JoS0tzUkFhek1RNkNMSjVoQV9ESm1IajVYbmRDdyIsInN2YyI6Im9yZGVycyIsInRzIjoxNzY3MjI1NTk5NTAwLCJ2Ijo1fV0",
+          "X-Path-Proof" : "eyJkaXJzIjoiTCIsImxlYWZTYWx0IjoiQ3V1dWdTMmVmSFpPNnBIVFBlc08iLCJyb290SWQiOiJ2ODU3NWYwMmM4NzA2Iiwic2libGluZ3MiOlsibjFqSkRYT29TWkV3LTBlZXM1SnJFNWMzbjJ3aUlEQXJHel9PdHpJUkRSVSJdfQ",
+          "X-Path-Extensions" : "W3siaXRlbXMiOnsiaW5mbHVlbmNlIjpbXX0sInJlcXVpcmVzIjpbXX0seyJpdGVtcyI6eyJpbmZsdWVuY2UiOltdfSwicmVxdWlyZXMiOltdfV0"
+        },
+        "body" : "7b22616d6f756e74223a3130307d"
+      },
+      "peer" : null,
+      "now" : 1767225600000,
+      "callMaxAgeMs" : 5000,
+      "runMaxAgeMs" : 1800000,
+      "nonceTtlMs" : 1805000,
+      "spent" : [ ],
+      "uses" : 1,
+      "read" : [ ],
+      "destinationOwner" : "bob",
+      "expected" : {
+        "refusal" : {
+          "status" : 403,
+          "body" : "7b22726561736f6e223a22504154485f4e4f545f414c4c4f574544227d"
+        },
+        "verified" : false,
+        "handedOn" : null,
+        "attests" : false,
+        "publicWrite" : null,
+        "trustedRecord" : null,
+        "event" : {
+          "reason" : "PATH_NOT_ALLOWED",
+          "suspectSvc" : "orders",
+          "suspectInst" : "ord-1"
+        }
+      }
+    }, {
+      "name" : "a proof with a leafSalt of 15 bytes, which the last stamp commits to, sent twice: the first spent its nonce key",
+      "material" : "shop",
+      "service" : {
+        "svc" : "payment",
+        "inst" : "pay-1",
+        "origin" : false,
+        "verifier" : true
+      },
+      "actsOn" : [ "influence" ],
+      "allowedExtensions" : null,
+      "allowedOrigins" : [ "gateway" ],
+      "mode" : "enforce",
+      "request" : {
+        "method" : "POST",
+        "target" : "/pay",
+        "headers" : {
+          "X-Path-Chain" : "W3siYmluZCI6ImJpbmQtZ2F0ZXdheS10by1vcmRlcnMiLCJleHQiOiJYLWpqdkYwWFJjQ0ZtSGFrNkl3UjNHNHZWWHJQamR2Tmp3QThRZzRaang4IiwiaW5zdCI6Imd3LTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJvcmRlcnMiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJtZ3Vob1ozVXVoSXdrcmFHcWJEZTFQX1lDQjVTVXl5a3FJaUxPdk5paElCU2dmSWJ0QmlkWE5kS2UzSVFHZThTZFZfVmxYTzliTzVXTWZsOGFnbk1DdyIsInN2YyI6ImdhdGV3YXkiLCJ0cyI6MTc2NzIyNTU5ODUwMCwidiI6NX0seyJiaW5kIjoiTldlSXZEdjR3STZpRmFTZXZFbFhraUJuVU1uTTBxT0R2emFISkNyY3E2ZyIsImV4dCI6Ilgtamp2RjBYUmNDRm1IYWs2SXdSM0c0dlZYclBqZHZOandBOFFnNFpqeDgiLCJpbnN0Ijoib3JkLTEiLCJwcmV2IjoiQ0F1S1JqaVo4T3k3TUpRS1k2cjBQd1ltVnJLejkyUWFSSWF1US0xdmI5MCIsInByb29mIjoicm9mNFZFNEhKVWtZYTF3U3JSaDNsSk1tYXUyZGRQdl9rNE1HUEwzVjlSTSIsInJjdiI6InBheW1lbnQiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJxT2k2amgtRDRaQWhFaklzcExLZW9namJob29SS3dkdVRGOWoza0VObERLUVMyc1hGWklseU1IX3JoS0tzUkFhek1RNkNMSjVoQV9ESm1IajVYbmRDdyIsInN2YyI6Im9yZGVycyIsInRzIjoxNzY3MjI1NTk5NTAwLCJ2Ijo1fV0",
+          "X-Path-Proof" : "eyJkaXJzIjoiTCIsImxlYWZTYWx0IjoiQ3V1dWdTMmVmSFpPNnBIVFBlc08iLCJyb290SWQiOiJ2ODU3NWYwMmM4NzA2Iiwic2libGluZ3MiOlsibjFqSkRYT29TWkV3LTBlZXM1SnJFNWMzbjJ3aUlEQXJHel9PdHpJUkRSVSJdfQ",
+          "X-Path-Extensions" : "W3siaXRlbXMiOnsiaW5mbHVlbmNlIjpbXX0sInJlcXVpcmVzIjpbXX0seyJpdGVtcyI6eyJpbmZsdWVuY2UiOltdfSwicmVxdWlyZXMiOltdfV0"
+        },
+        "body" : "7b22616d6f756e74223a3130307d"
+      },
+      "peer" : null,
+      "now" : 1767225600000,
+      "callMaxAgeMs" : 5000,
+      "runMaxAgeMs" : 1800000,
+      "nonceTtlMs" : 1805000,
+      "spent" : [ ],
+      "uses" : 2,
+      "read" : [ ],
+      "destinationOwner" : "bob",
+      "expected" : {
+        "refusal" : {
+          "status" : 403,
+          "body" : "7b22726561736f6e223a225245504c4159227d"
+        },
+        "verified" : false,
+        "handedOn" : null,
+        "attests" : false,
+        "publicWrite" : null,
+        "trustedRecord" : null
       }
     }, {
       "name" : "an extensions header that is not base64url",
@@ -5042,6 +5461,58 @@
         "publicWrite" : "INFLUENCE_DENIED",
         "trustedRecord" : false
       }
+    }, {
+      "name" : "audit, the proof dropped on the way: served, not as verified",
+      "material" : "shop",
+      "service" : {
+        "svc" : "payment",
+        "inst" : "pay-1",
+        "origin" : false,
+        "verifier" : true
+      },
+      "actsOn" : [ "influence" ],
+      "allowedExtensions" : null,
+      "allowedOrigins" : [ "gateway" ],
+      "mode" : "audit",
+      "request" : {
+        "method" : "POST",
+        "target" : "/pay",
+        "headers" : {
+          "X-Path-Chain" : "W3siYmluZCI6ImJpbmQtZ2F0ZXdheS10by1vcmRlcnMiLCJleHQiOiJYLWpqdkYwWFJjQ0ZtSGFrNkl3UjNHNHZWWHJQamR2Tmp3QThRZzRaang4IiwiaW5zdCI6Imd3LTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJvcmRlcnMiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJtZ3Vob1ozVXVoSXdrcmFHcWJEZTFQX1lDQjVTVXl5a3FJaUxPdk5paElCU2dmSWJ0QmlkWE5kS2UzSVFHZThTZFZfVmxYTzliTzVXTWZsOGFnbk1DdyIsInN2YyI6ImdhdGV3YXkiLCJ0cyI6MTc2NzIyNTU5ODUwMCwidiI6NX0seyJiaW5kIjoiTldlSXZEdjR3STZpRmFTZXZFbFhraUJuVU1uTTBxT0R2emFISkNyY3E2ZyIsImV4dCI6Ilgtamp2RjBYUmNDRm1IYWs2SXdSM0c0dlZYclBqZHZOandBOFFnNFpqeDgiLCJpbnN0Ijoib3JkLTEiLCJwcmV2IjoiQ0F1S1JqaVo4T3k3TUpRS1k2cjBQd1ltVnJLejkyUWFSSWF1US0xdmI5MCIsInByb29mIjoiQzVWRDBEYlFCZk91OF92MWNpX0RDTVM5SzhNdFIzck9TVkFFdmRRdlphYyIsInJjdiI6InBheW1lbnQiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJWcmxrdHhPN2JqaFBhTkV3VC1OTi01TE1DaWkyV1M1ZHJxRWdLaVJYME9rdmxGT0hFSjRzNG5WZnRsQXF0NmNRWGFPTXBtd0FxOFZIOFpVSVlQLTVEQSIsInN2YyI6Im9yZGVycyIsInRzIjoxNzY3MjI1NTk5NTAwLCJ2Ijo1fV0",
+          "X-Path-Extensions" : "W3siaXRlbXMiOnsiaW5mbHVlbmNlIjpbXX0sInJlcXVpcmVzIjpbXX0seyJpdGVtcyI6eyJpbmZsdWVuY2UiOltdfSwicmVxdWlyZXMiOltdfV0"
+        },
+        "body" : "7b22616d6f756e74223a3130307d"
+      },
+      "peer" : null,
+      "now" : 1767225600000,
+      "callMaxAgeMs" : 5000,
+      "runMaxAgeMs" : 1800000,
+      "nonceTtlMs" : 1805000,
+      "spent" : [ ],
+      "uses" : 1,
+      "read" : [ ],
+      "destinationOwner" : "bob",
+      "expected" : {
+        "refusal" : null,
+        "verified" : false,
+        "handedOn" : {
+          "influence" : [ {
+            "svc" : "gateway",
+            "items" : [ ]
+          }, {
+            "svc" : "orders",
+            "items" : [ ]
+          } ]
+        },
+        "attests" : false,
+        "publicWrite" : "OK",
+        "trustedRecord" : false,
+        "event" : {
+          "reason" : "PROOF_MISMATCH",
+          "suspectSvc" : "",
+          "suspectInst" : ""
+        }
+      }
     } ],
     "attestation" : [ {
       "name" : "enforce, refused",
@@ -5491,6 +5962,110 @@
         "attests" : true,
         "publicWrite" : null,
         "trustedRecord" : null
+      }
+    }, {
+      "name" : "no mode, the proof dropped on the way: served, unattested",
+      "material" : "shop",
+      "service" : {
+        "svc" : "payment",
+        "inst" : "pay-1",
+        "origin" : false,
+        "verifier" : true
+      },
+      "actsOn" : [ "influence" ],
+      "allowedExtensions" : null,
+      "allowedOrigins" : [ "gateway" ],
+      "mode" : null,
+      "request" : {
+        "method" : "POST",
+        "target" : "/pay",
+        "headers" : {
+          "X-Path-Chain" : "W3siYmluZCI6ImJpbmQtZ2F0ZXdheS10by1vcmRlcnMiLCJleHQiOiJYLWpqdkYwWFJjQ0ZtSGFrNkl3UjNHNHZWWHJQamR2Tmp3QThRZzRaang4IiwiaW5zdCI6Imd3LTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJvcmRlcnMiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJtZ3Vob1ozVXVoSXdrcmFHcWJEZTFQX1lDQjVTVXl5a3FJaUxPdk5paElCU2dmSWJ0QmlkWE5kS2UzSVFHZThTZFZfVmxYTzliTzVXTWZsOGFnbk1DdyIsInN2YyI6ImdhdGV3YXkiLCJ0cyI6MTc2NzIyNTU5ODUwMCwidiI6NX0seyJiaW5kIjoiTldlSXZEdjR3STZpRmFTZXZFbFhraUJuVU1uTTBxT0R2emFISkNyY3E2ZyIsImV4dCI6Ilgtamp2RjBYUmNDRm1IYWs2SXdSM0c0dlZYclBqZHZOandBOFFnNFpqeDgiLCJpbnN0Ijoib3JkLTEiLCJwcmV2IjoiQ0F1S1JqaVo4T3k3TUpRS1k2cjBQd1ltVnJLejkyUWFSSWF1US0xdmI5MCIsInByb29mIjoiQzVWRDBEYlFCZk91OF92MWNpX0RDTVM5SzhNdFIzck9TVkFFdmRRdlphYyIsInJjdiI6InBheW1lbnQiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJWcmxrdHhPN2JqaFBhTkV3VC1OTi01TE1DaWkyV1M1ZHJxRWdLaVJYME9rdmxGT0hFSjRzNG5WZnRsQXF0NmNRWGFPTXBtd0FxOFZIOFpVSVlQLTVEQSIsInN2YyI6Im9yZGVycyIsInRzIjoxNzY3MjI1NTk5NTAwLCJ2Ijo1fV0",
+          "X-Path-Extensions" : "W3siaXRlbXMiOnsiaW5mbHVlbmNlIjpbXX0sInJlcXVpcmVzIjpbXX0seyJpdGVtcyI6eyJpbmZsdWVuY2UiOltdfSwicmVxdWlyZXMiOltdfV0"
+        },
+        "body" : "7b22616d6f756e74223a3130307d"
+      },
+      "peer" : null,
+      "now" : 1767225600000,
+      "callMaxAgeMs" : 5000,
+      "runMaxAgeMs" : 1800000,
+      "nonceTtlMs" : 1805000,
+      "spent" : [ ],
+      "uses" : 1,
+      "read" : [ ],
+      "destinationOwner" : "bob",
+      "expected" : {
+        "refusal" : null,
+        "verified" : false,
+        "handedOn" : {
+          "influence" : [ {
+            "svc" : "gateway",
+            "items" : [ ]
+          }, {
+            "svc" : "orders",
+            "items" : [ ]
+          } ]
+        },
+        "attests" : false,
+        "publicWrite" : "OK",
+        "trustedRecord" : false
+      }
+    }, {
+      "name" : "audit, the proof dropped on the way, then the request as its signer sent it: verified and attested",
+      "material" : "shop",
+      "service" : {
+        "svc" : "payment",
+        "inst" : "pay-1",
+        "origin" : false,
+        "verifier" : true
+      },
+      "actsOn" : [ "influence" ],
+      "allowedExtensions" : null,
+      "allowedOrigins" : [ "gateway" ],
+      "mode" : "audit",
+      "request" : {
+        "method" : "POST",
+        "target" : "/pay",
+        "headers" : {
+          "X-Path-Chain" : "W3siYmluZCI6ImJpbmQtZ2F0ZXdheS10by1vcmRlcnMiLCJleHQiOiJYLWpqdkYwWFJjQ0ZtSGFrNkl3UjNHNHZWWHJQamR2Tmp3QThRZzRaang4IiwiaW5zdCI6Imd3LTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJvcmRlcnMiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJtZ3Vob1ozVXVoSXdrcmFHcWJEZTFQX1lDQjVTVXl5a3FJaUxPdk5paElCU2dmSWJ0QmlkWE5kS2UzSVFHZThTZFZfVmxYTzliTzVXTWZsOGFnbk1DdyIsInN2YyI6ImdhdGV3YXkiLCJ0cyI6MTc2NzIyNTU5ODUwMCwidiI6NX0seyJiaW5kIjoiTldlSXZEdjR3STZpRmFTZXZFbFhraUJuVU1uTTBxT0R2emFISkNyY3E2ZyIsImV4dCI6Ilgtamp2RjBYUmNDRm1IYWs2SXdSM0c0dlZYclBqZHZOandBOFFnNFpqeDgiLCJpbnN0Ijoib3JkLTEiLCJwcmV2IjoiQ0F1S1JqaVo4T3k3TUpRS1k2cjBQd1ltVnJLejkyUWFSSWF1US0xdmI5MCIsInByb29mIjoiQzVWRDBEYlFCZk91OF92MWNpX0RDTVM5SzhNdFIzck9TVkFFdmRRdlphYyIsInJjdiI6InBheW1lbnQiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJWcmxrdHhPN2JqaFBhTkV3VC1OTi01TE1DaWkyV1M1ZHJxRWdLaVJYME9rdmxGT0hFSjRzNG5WZnRsQXF0NmNRWGFPTXBtd0FxOFZIOFpVSVlQLTVEQSIsInN2YyI6Im9yZGVycyIsInRzIjoxNzY3MjI1NTk5NTAwLCJ2Ijo1fV0",
+          "X-Path-Proof" : "eyJkaXJzIjoiTCIsImxlYWZTYWx0IjoiQ3V1dWdTMmVmSFpPNnBIVFBlc09ndyIsInJvb3RJZCI6InY4NTc1ZjAyYzg3MDYiLCJzaWJsaW5ncyI6WyJuMWpKRFhPb1NaRXctMGVlczVKckU1YzNuMndpSURBckd6X090eklSRFJVIl19",
+          "X-Path-Extensions" : "W3siaXRlbXMiOnsiaW5mbHVlbmNlIjpbXX0sInJlcXVpcmVzIjpbXX0seyJpdGVtcyI6eyJpbmZsdWVuY2UiOltdfSwicmVxdWlyZXMiOltdfV0"
+        },
+        "body" : "7b22616d6f756e74223a3130307d"
+      },
+      "peer" : null,
+      "now" : 1767225600000,
+      "callMaxAgeMs" : 5000,
+      "runMaxAgeMs" : 1800000,
+      "nonceTtlMs" : 1805000,
+      "spent" : [ ],
+      "uses" : 1,
+      "read" : [ ],
+      "destinationOwner" : "bob",
+      "earlier" : [ {
+        "method" : "POST",
+        "target" : "/pay",
+        "headers" : {
+          "X-Path-Chain" : "W3siYmluZCI6ImJpbmQtZ2F0ZXdheS10by1vcmRlcnMiLCJleHQiOiJYLWpqdkYwWFJjQ0ZtSGFrNkl3UjNHNHZWWHJQamR2Tmp3QThRZzRaang4IiwiaW5zdCI6Imd3LTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJvcmRlcnMiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJtZ3Vob1ozVXVoSXdrcmFHcWJEZTFQX1lDQjVTVXl5a3FJaUxPdk5paElCU2dmSWJ0QmlkWE5kS2UzSVFHZThTZFZfVmxYTzliTzVXTWZsOGFnbk1DdyIsInN2YyI6ImdhdGV3YXkiLCJ0cyI6MTc2NzIyNTU5ODUwMCwidiI6NX0seyJiaW5kIjoiTldlSXZEdjR3STZpRmFTZXZFbFhraUJuVU1uTTBxT0R2emFISkNyY3E2ZyIsImV4dCI6Ilgtamp2RjBYUmNDRm1IYWs2SXdSM0c0dlZYclBqZHZOandBOFFnNFpqeDgiLCJpbnN0Ijoib3JkLTEiLCJwcmV2IjoiQ0F1S1JqaVo4T3k3TUpRS1k2cjBQd1ltVnJLejkyUWFSSWF1US0xdmI5MCIsInByb29mIjoiQzVWRDBEYlFCZk91OF92MWNpX0RDTVM5SzhNdFIzck9TVkFFdmRRdlphYyIsInJjdiI6InBheW1lbnQiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJWcmxrdHhPN2JqaFBhTkV3VC1OTi01TE1DaWkyV1M1ZHJxRWdLaVJYME9rdmxGT0hFSjRzNG5WZnRsQXF0NmNRWGFPTXBtd0FxOFZIOFpVSVlQLTVEQSIsInN2YyI6Im9yZGVycyIsInRzIjoxNzY3MjI1NTk5NTAwLCJ2Ijo1fV0",
+          "X-Path-Extensions" : "W3siaXRlbXMiOnsiaW5mbHVlbmNlIjpbXX0sInJlcXVpcmVzIjpbXX0seyJpdGVtcyI6eyJpbmZsdWVuY2UiOltdfSwicmVxdWlyZXMiOltdfV0"
+        },
+        "body" : "7b22616d6f756e74223a3130307d"
+      } ],
+      "expected" : {
+        "refusal" : null,
+        "verified" : true,
+        "handedOn" : {
+          "influence" : [ {
+            "svc" : "gateway",
+            "items" : [ ]
+          }, {
+            "svc" : "orders",
+            "items" : [ ]
+          } ]
+        },
+        "attests" : true,
+        "publicWrite" : "OK",
+        "trustedRecord" : true
       }
     } ],
     "peerCertificates" : [ {
@@ -8255,6 +8830,70 @@
         "handshake" : {
           "peer" : "shop",
           "request" : "no-root",
+          "body" : null
+        },
+        "as" : "u1",
+        "expected" : {
+          "status" : 200,
+          "error" : null,
+          "sessionStatus" : "unsafe",
+          "disabled" : [ "POST /refund", "GET /statements/{id}" ],
+          "extensions" : [ "influence" ]
+        }
+      } ]
+    }, {
+      "name" : "a pinned client key in a suite not implemented, the request signed over the ed25519 line, opens an unsafe session",
+      "partner" : {
+        "material" : "psp",
+        "pinned" : [ "shop-policy-mldsa44" ],
+        "clientOrigins" : [ "payment" ],
+        "unsafeDisabled" : [ "POST /refund", "GET /statements/{id}" ],
+        "maxSessionsPerPeer" : 16,
+        "sessionIdleMs" : 900000,
+        "callMaxAgeMs" : 5000,
+        "runMaxAgeMs" : 5000,
+        "nonceTtlMs" : 1805000,
+        "actsOn" : [ "influence" ],
+        "allowedExtensions" : null,
+        "start" : 1767225600000
+      },
+      "steps" : [ {
+        "at" : 1767225600000,
+        "handshake" : {
+          "peer" : "shop",
+          "request" : "relabelled-pin",
+          "body" : null
+        },
+        "as" : "u1",
+        "expected" : {
+          "status" : 200,
+          "error" : null,
+          "sessionStatus" : "unsafe",
+          "disabled" : [ "POST /refund", "GET /statements/{id}" ],
+          "extensions" : [ "influence" ]
+        }
+      } ]
+    }, {
+      "name" : "a pinned client key in a suite not implemented, the request signed over that suite's line, opens an unsafe session",
+      "partner" : {
+        "material" : "psp",
+        "pinned" : [ "shop-policy-mldsa44" ],
+        "clientOrigins" : [ "payment" ],
+        "unsafeDisabled" : [ "POST /refund", "GET /statements/{id}" ],
+        "maxSessionsPerPeer" : 16,
+        "sessionIdleMs" : 900000,
+        "callMaxAgeMs" : 5000,
+        "runMaxAgeMs" : 5000,
+        "nonceTtlMs" : 1805000,
+        "actsOn" : [ "influence" ],
+        "allowedExtensions" : null,
+        "start" : 1767225600000
+      },
+      "steps" : [ {
+        "at" : 1767225600000,
+        "handshake" : {
+          "peer" : "shop",
+          "request" : "relabelled-pin-own-line",
           "body" : null
         },
         "as" : "u1",
@@ -11633,6 +12272,92 @@
         "publicWrite" : null,
         "trustedRecord" : null
       }
+    }, {
+      "name" : "orders' stamp signed over its bytes without the suite line",
+      "material" : "shop",
+      "service" : {
+        "svc" : "payment",
+        "inst" : "pay-1",
+        "origin" : false,
+        "verifier" : true
+      },
+      "actsOn" : [ "influence" ],
+      "allowedExtensions" : null,
+      "allowedOrigins" : [ "gateway" ],
+      "mode" : "enforce",
+      "request" : {
+        "method" : "POST",
+        "target" : "/pay",
+        "headers" : {
+          "X-Path-Chain" : "W3siYmluZCI6ImJpbmQtZ2F0ZXdheS10by1vcmRlcnMiLCJleHQiOiJYLWpqdkYwWFJjQ0ZtSGFrNkl3UjNHNHZWWHJQamR2Tmp3QThRZzRaang4IiwiaW5zdCI6Imd3LTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJvcmRlcnMiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJtZ3Vob1ozVXVoSXdrcmFHcWJEZTFQX1lDQjVTVXl5a3FJaUxPdk5paElCU2dmSWJ0QmlkWE5kS2UzSVFHZThTZFZfVmxYTzliTzVXTWZsOGFnbk1DdyIsInN2YyI6ImdhdGV3YXkiLCJ0cyI6MTc2NzIyNTU5ODUwMCwidiI6NX0seyJiaW5kIjoiTldlSXZEdjR3STZpRmFTZXZFbFhraUJuVU1uTTBxT0R2emFISkNyY3E2ZyIsImV4dCI6Ilgtamp2RjBYUmNDRm1IYWs2SXdSM0c0dlZYclBqZHZOandBOFFnNFpqeDgiLCJpbnN0Ijoib3JkLTEiLCJwcmV2IjoiQ0F1S1JqaVo4T3k3TUpRS1k2cjBQd1ltVnJLejkyUWFSSWF1US0xdmI5MCIsInByb29mIjoiQzVWRDBEYlFCZk91OF92MWNpX0RDTVM5SzhNdFIzck9TVkFFdmRRdlphYyIsInJjdiI6InBheW1lbnQiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJLZkp6aUVOcTNsdGZnNU94eHhySzJwRG9MNUlQNENzTmxSLUpWY3VHZkVlUkVzT2p5VjNBcGJkeUtwcW1QYzh4ZXpfaHJ2UzFQN3VFWlczVFNyZVlEZyIsInN2YyI6Im9yZGVycyIsInRzIjoxNzY3MjI1NTk5NTAwLCJ2Ijo1fV0",
+          "X-Path-Proof" : "eyJkaXJzIjoiTCIsImxlYWZTYWx0IjoiQ3V1dWdTMmVmSFpPNnBIVFBlc09ndyIsInJvb3RJZCI6InY4NTc1ZjAyYzg3MDYiLCJzaWJsaW5ncyI6WyJuMWpKRFhPb1NaRXctMGVlczVKckU1YzNuMndpSURBckd6X090eklSRFJVIl19",
+          "X-Path-Extensions" : "W3siaXRlbXMiOnsiaW5mbHVlbmNlIjpbXX0sInJlcXVpcmVzIjpbXX0seyJpdGVtcyI6eyJpbmZsdWVuY2UiOltdfSwicmVxdWlyZXMiOltdfV0"
+        },
+        "body" : "7b22616d6f756e74223a3130307d"
+      },
+      "peer" : null,
+      "now" : 1767225600000,
+      "callMaxAgeMs" : 5000,
+      "runMaxAgeMs" : 1800000,
+      "nonceTtlMs" : 1805000,
+      "spent" : [ ],
+      "uses" : 1,
+      "read" : [ ],
+      "destinationOwner" : "bob",
+      "expected" : {
+        "refusal" : {
+          "status" : 403,
+          "body" : "7b22726561736f6e223a224241445f5349474e4154555245227d"
+        },
+        "verified" : false,
+        "handedOn" : null,
+        "attests" : false,
+        "publicWrite" : null,
+        "trustedRecord" : null
+      }
+    }, {
+      "name" : "orders' stamp with a signature of 63 bytes",
+      "material" : "shop",
+      "service" : {
+        "svc" : "payment",
+        "inst" : "pay-1",
+        "origin" : false,
+        "verifier" : true
+      },
+      "actsOn" : [ "influence" ],
+      "allowedExtensions" : null,
+      "allowedOrigins" : [ "gateway" ],
+      "mode" : "enforce",
+      "request" : {
+        "method" : "POST",
+        "target" : "/pay",
+        "headers" : {
+          "X-Path-Chain" : "W3siYmluZCI6ImJpbmQtZ2F0ZXdheS10by1vcmRlcnMiLCJleHQiOiJYLWpqdkYwWFJjQ0ZtSGFrNkl3UjNHNHZWWHJQamR2Tmp3QThRZzRaang4IiwiaW5zdCI6Imd3LTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJvcmRlcnMiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJtZ3Vob1ozVXVoSXdrcmFHcWJEZTFQX1lDQjVTVXl5a3FJaUxPdk5paElCU2dmSWJ0QmlkWE5kS2UzSVFHZThTZFZfVmxYTzliTzVXTWZsOGFnbk1DdyIsInN2YyI6ImdhdGV3YXkiLCJ0cyI6MTc2NzIyNTU5ODUwMCwidiI6NX0seyJiaW5kIjoiTldlSXZEdjR3STZpRmFTZXZFbFhraUJuVU1uTTBxT0R2emFISkNyY3E2ZyIsImV4dCI6Ilgtamp2RjBYUmNDRm1IYWs2SXdSM0c0dlZYclBqZHZOandBOFFnNFpqeDgiLCJpbnN0Ijoib3JkLTEiLCJwcmV2IjoiQ0F1S1JqaVo4T3k3TUpRS1k2cjBQd1ltVnJLejkyUWFSSWF1US0xdmI5MCIsInByb29mIjoiQzVWRDBEYlFCZk91OF92MWNpX0RDTVM5SzhNdFIzck9TVkFFdmRRdlphYyIsInJjdiI6InBheW1lbnQiLCJyaWQiOiJyaWQtcnVsZXMtMSIsInNlc3MiOiIiLCJzaWciOiJWcmxrdHhPN2JqaFBhTkV3VC1OTi01TE1DaWkyV1M1ZHJxRWdLaVJYME9rdmxGT0hFSjRzNG5WZnRsQXF0NmNRWGFPTXBtd0FxOFZIOFpVSVlQLTUiLCJzdmMiOiJvcmRlcnMiLCJ0cyI6MTc2NzIyNTU5OTUwMCwidiI6NX1d",
+          "X-Path-Proof" : "eyJkaXJzIjoiTCIsImxlYWZTYWx0IjoiQ3V1dWdTMmVmSFpPNnBIVFBlc09ndyIsInJvb3RJZCI6InY4NTc1ZjAyYzg3MDYiLCJzaWJsaW5ncyI6WyJuMWpKRFhPb1NaRXctMGVlczVKckU1YzNuMndpSURBckd6X090eklSRFJVIl19",
+          "X-Path-Extensions" : "W3siaXRlbXMiOnsiaW5mbHVlbmNlIjpbXX0sInJlcXVpcmVzIjpbXX0seyJpdGVtcyI6eyJpbmZsdWVuY2UiOltdfSwicmVxdWlyZXMiOltdfV0"
+        },
+        "body" : "7b22616d6f756e74223a3130307d"
+      },
+      "peer" : null,
+      "now" : 1767225600000,
+      "callMaxAgeMs" : 5000,
+      "runMaxAgeMs" : 1800000,
+      "nonceTtlMs" : 1805000,
+      "spent" : [ ],
+      "uses" : 1,
+      "read" : [ ],
+      "destinationOwner" : "bob",
+      "expected" : {
+        "refusal" : {
+          "status" : 403,
+          "body" : "7b22726561736f6e223a224241445f5349474e4154555245227d"
+        },
+        "verified" : false,
+        "handedOn" : null,
+        "attests" : false,
+        "publicWrite" : null,
+        "trustedRecord" : null
+      }
     } ],
     "boundaryRefusals" : [ {
       "name" : "a stamp signed with another key",
@@ -12349,6 +13074,223 @@
             } ]
           },
           "trustedRecord" : true
+        }
+      } ]
+    }, {
+      "name" : "a boundary stamp that commits to no proof, sent with no proof",
+      "partner" : {
+        "material" : "psp",
+        "pinned" : [ "shop-policy" ],
+        "clientOrigins" : [ "payment" ],
+        "unsafeDisabled" : [ "POST /refund", "GET /statements/{id}" ],
+        "maxSessionsPerPeer" : 16,
+        "sessionIdleMs" : 900000,
+        "callMaxAgeMs" : 5000,
+        "runMaxAgeMs" : 5000,
+        "nonceTtlMs" : 1805000,
+        "actsOn" : [ "influence" ],
+        "allowedExtensions" : null,
+        "start" : 1767225600000
+      },
+      "steps" : [ {
+        "at" : 1767225600000,
+        "handshake" : {
+          "peer" : "shop",
+          "request" : "shop",
+          "body" : null
+        },
+        "as" : "s1",
+        "expected" : {
+          "status" : 200,
+          "error" : null,
+          "sessionStatus" : "attested",
+          "disabled" : [ ],
+          "extensions" : [ "influence" ]
+        }
+      }, {
+        "at" : 1767225601000,
+        "call" : {
+          "peer" : "shop",
+          "session" : {
+            "of" : "s1"
+          },
+          "method" : "POST",
+          "target" : "/charge",
+          "routePattern" : "/charge",
+          "body" : "7b22636861726765223a3130307d",
+          "stamp" : {
+            "svc" : "payment",
+            "inst" : "pay-1",
+            "rid" : "rid-b-1",
+            "ts" : 1767225600900,
+            "sess" : {
+              "of" : "s1"
+            },
+            "rcv" : "psp",
+            "proof" : "",
+            "key" : "payment",
+            "body" : "7b22636861726765223a3130307d",
+            "block" : {
+              "items" : {
+                "influence" : [ {
+                  "cls" : "private",
+                  "src" : "boundary:payment",
+                  "h" : "o-oCR628LHpiiY79eSPCsfjM2WyB8sLzGkmVPoItVgg",
+                  "owner" : "alice"
+                }, {
+                  "cls" : "public",
+                  "src" : "boundary:payment",
+                  "h" : "yoABHNuEn9Fyg58VhQiHze_wcgofX8jWoEN5CJkranA"
+                } ]
+              },
+              "requires" : [ ]
+            }
+          },
+          "proofHeader" : null,
+          "extensionsHeader" : "W3siaXRlbXMiOnsiaW5mbHVlbmNlIjpbeyJjbHMiOiJwcml2YXRlIiwiaCI6Im8tb0NSNjI4TEhwaWlZNzllU1BDc2ZqTTJXeUI4c0x6R2ttVlBvSXRWZ2ciLCJvd25lciI6ImFsaWNlIiwic3JjIjoiYm91bmRhcnk6cGF5bWVudCJ9LHsiY2xzIjoicHVibGljIiwiaCI6InlvQUJITnVFbjlGeWc1OFZoUWlIemVfd2Nnb2ZYOGpXb0VONUNKa3JhbkEiLCJzcmMiOiJib3VuZGFyeTpwYXltZW50In1dfSwicmVxdWlyZXMiOltdfV0"
+        },
+        "expected" : {
+          "refusal" : {
+            "status" : 403,
+            "body" : "7b22726561736f6e223a22504154485f4e4f545f414c4c4f574544227d"
+          },
+          "attested" : false,
+          "handedOn" : null,
+          "trustedRecord" : null
+        }
+      } ]
+    }, {
+      "name" : "the boundary proof dropped, sent by a peer that is not the stamp's signer: PROOF_MISMATCH before PEER_MISMATCH",
+      "partner" : {
+        "material" : "psp",
+        "pinned" : [ "shop-policy" ],
+        "clientOrigins" : [ "payment" ],
+        "unsafeDisabled" : [ "POST /refund", "GET /statements/{id}" ],
+        "maxSessionsPerPeer" : 16,
+        "sessionIdleMs" : 900000,
+        "callMaxAgeMs" : 5000,
+        "runMaxAgeMs" : 5000,
+        "nonceTtlMs" : 1805000,
+        "actsOn" : [ "influence" ],
+        "allowedExtensions" : null,
+        "start" : 1767225600000
+      },
+      "steps" : [ {
+        "at" : 1767225600000,
+        "handshake" : {
+          "peer" : "clinic",
+          "request" : "shop",
+          "body" : null
+        },
+        "as" : "c1",
+        "expected" : {
+          "status" : 200,
+          "error" : null,
+          "sessionStatus" : "attested",
+          "disabled" : [ ],
+          "extensions" : [ "influence" ]
+        }
+      }, {
+        "at" : 1767225601000,
+        "call" : {
+          "peer" : "clinic",
+          "session" : {
+            "of" : "c1"
+          },
+          "method" : "POST",
+          "target" : "/charge",
+          "routePattern" : "/charge",
+          "body" : "7b22636861726765223a3130307d",
+          "stamp" : {
+            "svc" : "payment",
+            "inst" : "pay-1",
+            "rid" : "rid-b-1",
+            "ts" : 1767225600900,
+            "sess" : {
+              "of" : "c1"
+            },
+            "rcv" : "psp",
+            "proof" : "QXjLKfjxvCAlog-faDEZthu6eF8snUfNN7TCecmpA0Y",
+            "key" : "payment",
+            "body" : "7b22636861726765223a3130307d",
+            "block" : {
+              "items" : {
+                "influence" : [ {
+                  "cls" : "private",
+                  "src" : "boundary:payment",
+                  "h" : "o-oCR628LHpiiY79eSPCsfjM2WyB8sLzGkmVPoItVgg",
+                  "owner" : "alice"
+                }, {
+                  "cls" : "public",
+                  "src" : "boundary:payment",
+                  "h" : "yoABHNuEn9Fyg58VhQiHze_wcgofX8jWoEN5CJkranA"
+                } ]
+              },
+              "requires" : [ ]
+            }
+          },
+          "proofHeader" : null,
+          "extensionsHeader" : "W3siaXRlbXMiOnsiaW5mbHVlbmNlIjpbeyJjbHMiOiJwcml2YXRlIiwiaCI6Im8tb0NSNjI4TEhwaWlZNzllU1BDc2ZqTTJXeUI4c0x6R2ttVlBvSXRWZ2ciLCJvd25lciI6ImFsaWNlIiwic3JjIjoiYm91bmRhcnk6cGF5bWVudCJ9LHsiY2xzIjoicHVibGljIiwiaCI6InlvQUJITnVFbjlGeWc1OFZoUWlIemVfd2Nnb2ZYOGpXb0VONUNKa3JhbkEiLCJzcmMiOiJib3VuZGFyeTpwYXltZW50In1dfSwicmVxdWlyZXMiOltdfV0"
+        },
+        "expected" : {
+          "refusal" : {
+            "status" : 403,
+            "body" : "7b22726561736f6e223a2250524f4f465f4d49534d41544348227d"
+          },
+          "attested" : false,
+          "handedOn" : null,
+          "trustedRecord" : null
+        }
+      }, {
+        "at" : 1767225601500,
+        "call" : {
+          "peer" : "clinic",
+          "session" : {
+            "of" : "c1"
+          },
+          "method" : "POST",
+          "target" : "/charge",
+          "routePattern" : "/charge",
+          "body" : "7b22636861726765223a3130307d",
+          "stamp" : {
+            "svc" : "payment",
+            "inst" : "pay-1",
+            "rid" : "rid-b-1",
+            "ts" : 1767225600900,
+            "sess" : {
+              "of" : "c1"
+            },
+            "rcv" : "psp",
+            "proof" : "QXjLKfjxvCAlog-faDEZthu6eF8snUfNN7TCecmpA0Y",
+            "key" : "payment",
+            "body" : "7b22636861726765223a3130307d",
+            "block" : {
+              "items" : {
+                "influence" : [ {
+                  "cls" : "private",
+                  "src" : "boundary:payment",
+                  "h" : "o-oCR628LHpiiY79eSPCsfjM2WyB8sLzGkmVPoItVgg",
+                  "owner" : "alice"
+                }, {
+                  "cls" : "public",
+                  "src" : "boundary:payment",
+                  "h" : "yoABHNuEn9Fyg58VhQiHze_wcgofX8jWoEN5CJkranA"
+                } ]
+              },
+              "requires" : [ ]
+            }
+          },
+          "proofHeader" : "eyJkaXJzIjoiUiIsImxlYWZTYWx0IjoiY2pweTUzaUNFQ01YaDJ0QnVZVmV2dyIsInJvb3RJZCI6InY4NTc1ZjAyYzg3MDYiLCJzaWJsaW5ncyI6WyJTLUZkQW90SGUxeXkxT1dRVEx2ZWh4eUxpcmJ2STZWVVhEWnNPa19wZ2ZzIl19",
+          "extensionsHeader" : "W3siaXRlbXMiOnsiaW5mbHVlbmNlIjpbeyJjbHMiOiJwcml2YXRlIiwiaCI6Im8tb0NSNjI4TEhwaWlZNzllU1BDc2ZqTTJXeUI4c0x6R2ttVlBvSXRWZ2ciLCJvd25lciI6ImFsaWNlIiwic3JjIjoiYm91bmRhcnk6cGF5bWVudCJ9LHsiY2xzIjoicHVibGljIiwiaCI6InlvQUJITnVFbjlGeWc1OFZoUWlIemVfd2Nnb2ZYOGpXb0VONUNKa3JhbkEiLCJzcmMiOiJib3VuZGFyeTpwYXltZW50In1dfSwicmVxdWlyZXMiOltdfV0"
+        },
+        "expected" : {
+          "refusal" : {
+            "status" : 403,
+            "body" : "7b22726561736f6e223a22504545525f4d49534d41544348227d"
+          },
+          "attested" : false,
+          "handedOn" : null,
+          "trustedRecord" : null
         }
       } ]
     }, {
