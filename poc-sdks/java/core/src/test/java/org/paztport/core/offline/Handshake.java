@@ -48,6 +48,8 @@ final class Handshake {
         long serverKeyring = FAR;
         /** The text the client keyring signs for pi's key; null for pi's real key. */
         String piKey;
+        /** A suite name the client keyring files pi's real key under, its bytes unchanged; null for its own. */
+        String piSuite;
         /** The text the client root signs as its root; null for the client tree's root, base64url. */
         String clientRootText;
     }
@@ -71,7 +73,8 @@ final class Handshake {
         String rootText = o.clientRootText == null ? Base64Url.encode(clientTree.root()) : o.clientRootText;
         SignedRoot clientRoot = new SignedRoot("c1", rootText, Base64Url.encode(RawEd25519.sign(clientPolicy,
                 SignedRoot.signingBytes("ed25519", "c1", rootText, o.clientRoot))), o.clientRoot);
-        Map<String, String> clientServices = Map.of("session", key(session), "pi", o.piKey == null ? key(pi) : o.piKey);
+        String piText = o.piSuite == null ? key(pi) : o.piSuite + key(pi).substring(key(pi).indexOf('.'));
+        Map<String, String> clientServices = Map.of("session", key(session), "pi", o.piKey == null ? piText : o.piKey);
         // Signed over the keyring's bytes whatever its values hold, as a policy key could: a signer of this SDK
         // refuses a value that is not a key text, and a test needs a signed request holding one.
         KeyringFile clientRing = new KeyringFile(clientServices, clientKey, Base64Url.encode(RawEd25519.sign(

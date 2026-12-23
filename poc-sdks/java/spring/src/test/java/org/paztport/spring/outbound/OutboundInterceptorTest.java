@@ -52,13 +52,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.paztport.core.crypto.Crypto;
 import org.paztport.core.crypto.SigningKey;
+import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.ContentLabel;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.influence.InfluenceClass;
 import org.paztport.core.influence.InfluenceEntry;
 import org.paztport.core.policy.Keyring;
-import org.paztport.core.policy.MerkleProof;
 import org.paztport.core.policy.OperationTable;
 import org.paztport.core.policy.PolicyBuilder;
 import org.paztport.core.stamp.Block;
@@ -270,8 +271,8 @@ class OutboundInterceptorTest {
             assertEquals(RequestBinding.compute("POST", "/pay",
                     "{\"amount\":1}".getBytes(StandardCharsets.UTF_8)), last.bind());
             assertNotNull(call.getFirst(PaztportHeaders.PROOF));
-            assertEquals(MerkleProof.commit(MerkleProof.decode(call.getFirst(PaztportHeaders.PROOF))), last.proof(),
-                    "the caller's own stamp commits to the proof the interceptor sends");
+            assertEquals(Base64Url.encode(Crypto.sha256(Base64Url.decode(call.getFirst(PaztportHeaders.PROOF)))),
+                    last.proof(), "the caller's own stamp holds the hash of the very bytes the header carries");
         }
     }
 

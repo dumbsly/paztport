@@ -566,6 +566,36 @@ class InboundFilterTest {
         assertNotNull(handler.getRequest(), "the handler ran");
     }
 
+    // verification.md, Modes and refusals, and Who attests: in audit mode a request refused at check 8b is served,
+    // but not as verified, an audit event reports it, and its response is not attested. No nonce key was spent, so
+    // the request as its signer sent it is then verified and its response attested.
+    @Test
+    void aDroppedProofInAuditModeIsServedUnverifiedAndItsResponseIsNotAttested() throws Exception {
+        Headers h = validHeaders();
+        InboundFilter filter = attestingFilter(paymentVerifier(), VerificationMode.AUDIT);
+        MockHttpServletResponse audited = new MockHttpServletResponse();
+        Seen seen = new Seen();
+
+        filter.doFilter(paymentRequest(new Headers(h.chain(), null, h.blocks()), TO_PAYMENT), audited,
+                new MockFilterChain(seen));
+
+        assertEquals(200, audited.getStatus());
+        assertTrue(seen.reached, "audit mode serves it");
+        assertEquals(false, seen.verified, "but not as verified");
+        assertNull(audited.getHeader(PaztportHeaders.RESPONSE), "and its response is not attested");
+        assertEquals(1, events.all.size());
+        assertEquals("PROOF_MISMATCH", events.all.get(0).reason());
+        assertTrue(events.all.get(0).audit());
+        assertEquals("", events.all.get(0).suspectSvc());
+
+        MockHttpServletResponse genuine = new MockHttpServletResponse();
+        Seen again = new Seen();
+        filter.doFilter(paymentRequest(h, TO_PAYMENT), genuine, new MockFilterChain(again));
+        assertEquals(true, again.verified, "no key was spent, so the genuine request verifies");
+        assertNotNull(genuine.getHeader(PaztportHeaders.RESPONSE));
+        assertEquals(1, events.all.size(), "and reports nothing");
+    }
+
     // Payment acts on influence, so the handler's label rides in the response's own block, which requires influence
     // of the caller and which the response stamp commits to; the binding covers the status and the body (spec
     // influence.md, Content labels; wire.md, HTTP responses).

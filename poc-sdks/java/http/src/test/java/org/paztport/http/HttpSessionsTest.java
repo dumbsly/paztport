@@ -24,6 +24,7 @@ import org.paztport.core.internal.JsonValue;
 import org.paztport.core.internal.JsonWriter;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.PolicyBuilder;
+import org.paztport.core.policy.SignedRoot;
 import org.paztport.core.session.ReplyCert;
 import org.paztport.core.session.SessionReply;
 import org.paztport.core.session.SessionRequest;
@@ -179,6 +180,67 @@ class HttpSessionsTest {
 
         HttpAnswer answer = HttpSessions.serve(body(request(shortNonce)), orders, sessions);
 
+        assertEquals(400, answer.status());
+        assertEquals("{\"error\":\"NO_SESSION\"}", text(answer));
+    }
+
+    /**
+     * sessions.md, Over HTTP, on key texts and the root's signature. A {@code clientPolicyKey} or a keyring value
+     * that is a malformed key text, a key of an earlier wire version among them, is {@code 400 INVALID_PARAMS}; one
+     * in a suite the partner does not implement reads, and the session opens unsafe. A client root {@code sig} that
+     * is not canonical base64url opens no session ({@code 400 NO_SESSION}); one of another length than its suite's
+     * is a signature that does not verify, so the session opens, unsafe.
+     */
+    @Test
+    void theHandshakeReadsKeyTextsByGrammarAndNoRootSignaturesLength() throws IOException {
+        SignedRoot root = PolicyBuilder.build(List.of(List.of("orders", "psp")), 4, NOT_AFTER, shopPolicy)
+                .signedRoot();
+        byte[] good = SessionRequest.of(root, pub(shopPolicy), shopKeyring, Sessions.newNonce()).toJson()
+                .getBytes(StandardCharsets.UTF_8);
+        assertEquals("attested", SessionReply.parse(HttpSessions.serve(body(good), orders, sessions).json()).status(),
+                "the control: the request each case below alters in one member");
+        String bare = pub(shopPolicy).substring("ed25519.".length());
+        String ordersKey = shopKeyring.services().get("orders");
+
+        Map<String, JsonValue> barePolicy = members(good);
+        barePolicy.put("clientPolicyKey", new JsonValue.Str(bare));
+        Map<String, JsonValue> bareRing = members(good);
+        bareRing.put("clientKeyring", new JsonValue.Obj(Map.of("orders",
+                new JsonValue.Str(ordersKey.substring("ed25519.".length())))));
+        for (Map<String, JsonValue> malformed : List.of(barePolicy, bareRing)) {
+            HttpAnswer answer = HttpSessions.serve(body(wire(malformed)), orders, sessions);
+            assertEquals(400, answer.status());
+            assertEquals("{\"error\":\"INVALID_PARAMS\"}", text(answer));
+        }
+
+        Map<String, JsonValue> otherSuitePolicy = members(good);
+        otherSuitePolicy.put("clientPolicyKey", new JsonValue.Str("mldsa44." + bare));
+        Map<String, JsonValue> otherSuiteRing = members(good);
+        otherSuiteRing.put("clientKeyring", new JsonValue.Obj(Map.of("orders", new JsonValue.Str("mldsa44.AAAA"))));
+        for (Map<String, JsonValue> reads : List.of(otherSuitePolicy, otherSuiteRing)) {
+            reads.put("nonce", new JsonValue.Str(Sessions.newNonce()));
+            HttpAnswer answer = HttpSessions.serve(body(wire(reads)), orders, sessions);
+            assertEquals(200, answer.status());
+            assertEquals("unsafe", SessionReply.parse(answer.json()).status());
+        }
+
+        JsonValue.Obj rootTree = (JsonValue.Obj) members(good).get("clientRoot");
+        for (int length : new int[] {0, 63, 65}) {
+            Map<String, JsonValue> odd = members(good);
+            Map<String, JsonValue> oddRoot = new LinkedHashMap<>(rootTree.members());
+            oddRoot.put("sig", new JsonValue.Str(Base64.getUrlEncoder().withoutPadding().encodeToString(
+                    new byte[length])));
+            odd.put("clientRoot", new JsonValue.Obj(oddRoot));
+            odd.put("nonce", new JsonValue.Str(Sessions.newNonce()));
+            HttpAnswer answer = HttpSessions.serve(body(wire(odd)), orders, sessions);
+            assertEquals(200, answer.status(), "a root signature of " + length + " bytes");
+            assertEquals("unsafe", SessionReply.parse(answer.json()).status());
+        }
+        Map<String, JsonValue> notCanonical = members(good);
+        Map<String, JsonValue> badRoot = new LinkedHashMap<>(rootTree.members());
+        badRoot.put("sig", new JsonValue.Str(root.sig() + "="));
+        notCanonical.put("clientRoot", new JsonValue.Obj(badRoot));
+        HttpAnswer answer = HttpSessions.serve(body(wire(notCanonical)), orders, sessions);
         assertEquals(400, answer.status());
         assertEquals("{\"error\":\"NO_SESSION\"}", text(answer));
     }

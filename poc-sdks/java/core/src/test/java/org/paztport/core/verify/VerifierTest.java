@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.paztport.core.RawEd25519;
 import org.paztport.core.Vectors;
 import org.paztport.core.crypto.Crypto;
 import org.paztport.core.crypto.SigningKey;
@@ -680,6 +681,51 @@ class VerifierTest {
         // a service whose only key cannot be used is known, and its signature fails
         assertEquals(new VerifyResult(ReasonCode.BAD_SIGNATURE, "", "", null),
                 keyedBy(ring(Map.of("session", SESSION.verifyKey(), "pi", relabelled))));
+    }
+
+    /**
+     * The other half of that last case: pi's stamp signed over the bytes that name the relabelled key's own suite,
+     * which a verifier that tried the bytes as an Ed25519 key under that line would accept. It verifies under
+     * neither the relabelled key nor pi's own.
+     */
+    @Test
+    void aStampSignedOverAnotherSuitesLineVerifiesUnderNoKey() {
+        VerifyKey relabelled = VerifyKey.parse("mldsa44" + PI.verifyKey().text().substring(7));
+        List<Stamp> genuine = Chains.parse(chain(new Case(), PROOF)).stamps();
+        Stamp b = genuine.get(1);
+        Stamp overItsOwn = new Stamp(b.svc(), b.inst(), b.rid(), b.ts(), b.sess(), b.rcv(), b.bind(), b.ext(),
+                b.proof(), b.prev(), Base64Url.encode(RawEd25519.sign(PI, b.signingBytes("mldsa44"))));
+        String chain = Chains.toJson(List.of(genuine.get(0), overItsOwn));
+        for (VerifyKey key : List.of(relabelled, PI.verifyKey())) {
+            Verifier v = new Verifier(new VerifierConfig(
+                    List.of(ring(Map.of("session", SESSION.verifyKey(), "pi", key))), List.of(root(TREE)), NOT_AFTER,
+                    Set.of("session"), "s", new InMemoryNonceCache(RUN + CALL), () -> NOW, CALL, RUN,
+                    ExtensionSettings.NONE));
+            assertEquals(ReasonCode.BAD_SIGNATURE,
+                    v.verify(new VerifyInput(chain, "b", null, PROOF, "target", true, "k", null)).reason());
+        }
+        // the control: the chain as pi signed it verifies under pi's key
+        assertEquals(OK_PI, keyedBy(ring(Map.of("session", SESSION.verifyKey(), "pi", PI.verifyKey()))));
+    }
+
+    /**
+     * verification.md, HTTP requests and responses: a proof that does not read is no proof received, so beside a
+     * last stamp that holds "" check 8b holds and the route is not proven (PATH_NOT_ALLOWED), naming the last signer.
+     * Beside a stamp that commits it is PROOF_MISMATCH ({@code carried} above).
+     */
+    @Test
+    void anUnreadableProofBesideAStampThatCommitsToNoneIsPathNotAllowed() {
+        MerkleProof p = MerkleProof.parse(PROOF);
+        String fifthMember = PROOF.replace("{\"dirs\"", "{\"also\":1,\"dirs\"");
+        String dirsShort = PROOF.replace("\"dirs\":\"" + p.dirs(), "\"dirs\":\"" + p.dirs().substring(1));
+        for (String unreadable : List.of("{", "\"x\"", " " + PROOF, fifthMember, dirsShort)) {
+            assertThrows(IllegalArgumentException.class, () -> MerkleProof.parse(unreadable), unreadable);
+            VerifyInput in = new VerifyInput(chain(new Case().commit(""), null), "b", null, unreadable, "target",
+                    true, "r|target|req", null);
+            assertEquals(new VerifyResult(ReasonCode.PATH_NOT_ALLOWED, "pi", "i", null), with(EXAMPLE).verify(in),
+                    unreadable);
+            assertEquals(MISMATCH, with(EXAMPLE).verify(carried(unreadable, null)), unreadable);
+        }
     }
 
     // Check 8b: the proof received is the one its stamp signed for.

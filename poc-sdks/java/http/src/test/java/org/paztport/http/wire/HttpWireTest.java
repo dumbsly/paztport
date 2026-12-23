@@ -572,7 +572,7 @@ class HttpWireTest {
         Stamper.Stamped s = stamper("orders", ordersKey, false).next(first.chain(), "payment", "b2", Block.EMPTY,
                 policy.bundles().get("orders"));
         Stamp stamp = Stamp.sign("payment", "payment-1", "a\nb", NOW, "", "orders", "x", "", "",
-                s.chain().get(1).sig(), paymentKey);
+                Stamp.prevOf(s.chain().get(1).sig()), paymentKey);
         var check = check(s, emptyBlocks(s), HttpWire.encodeResponse(stamp, Block.EMPTY));
         assertEquals(ReasonCode.BINDING_MISMATCH, check.result().reason());
     }

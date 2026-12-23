@@ -85,7 +85,17 @@ class StampTest {
         Stamp s = Stamp.sign("pi", "i", "r", 1, "", "x", "b", "", "", "", KEY);
         assertFalse(s.verifiesUnder(null));
         assertFalse(s.verifiesUnder(SigningKey.generate().verifyKey()));
-        assertFalse(s.verifiesUnder(VerifyKey.parse("mldsa44" + KEY.verifyKey().text().substring(7))));
+        // the signer's own bytes under another suite's name: neither the stamp signed over the ed25519 line, which
+        // a verifier that dropped the key's suite name would accept, nor one over the line naming that suite, which
+        // one that tried the bytes as an Ed25519 key would
+        VerifyKey relabelled = VerifyKey.parse("mldsa44" + KEY.verifyKey().text().substring(7));
+        assertFalse(s.verifiesUnder(relabelled));
+        Stamp unsigned = new Stamp("pi", "i", "r", 1, "", "x", "b", "", "", "", "");
+        Stamp overItsOwn = new Stamp("pi", "i", "r", 1, "", "x", "b", "", "", "",
+                Base64Url.encode(RawEd25519.sign(KEY, unsigned.signingBytes("mldsa44"))));
+        assertFalse(overItsOwn.verifiesUnder(relabelled));
+        assertFalse(overItsOwn.verifiesUnder(KEY.verifyKey()), "nor under the key in its own suite");
+        assertTrue(s.verifiesUnder(KEY.verifyKey()), "the control");
         assertFalse(new Stamp("pi", "i", "r", 1, "", "x", "b", "", "", "", "not base64url!").verifiesUnder(
                 KEY.verifyKey()));
         assertFalse(new Stamp("pi", "\ud800", "r", 1, "", "x", "b", "", "", "", s.sig()).verifiesUnder(

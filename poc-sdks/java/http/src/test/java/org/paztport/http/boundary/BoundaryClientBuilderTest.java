@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.paztport.core.RawEd25519;
 import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.BoundaryInfluence;
 import org.paztport.core.policy.KeyringFile;
@@ -81,19 +82,20 @@ class BoundaryClientBuilderTest {
     @Test
     void aPolicyKeyThatCannotBeUsedIsRefusedNamingTheSetting() {
         String bare = pub(policy).substring("ed25519.".length());
+        assertTrue(bare.startsWith("MCow"));
         for (String unusable : List.of("mldsa44." + bare, "ed25519.AAAA", bare)) {
             BoundaryClient.InvalidSetting own = assertThrows(BoundaryClient.InvalidSetting.class,
                     () -> sound().ownPolicyKey(unusable).build());
             assertEquals(BoundaryClient.Fault.POLICY_KEY_UNUSABLE, own.fault());
             assertTrue(own.getMessage().startsWith("the policy key (ownPolicyKey) cannot be used: "),
                     own.getMessage());
-            assertFalse(own.getMessage().contains("MCow"));
+            assertFalse(RawEd25519.quotes(own.getMessage(), unusable), own.getMessage());
             BoundaryClient.InvalidSetting partner = assertThrows(BoundaryClient.InvalidSetting.class,
                     () -> sound().pinnedPartnerKey(unusable).build());
             assertEquals(BoundaryClient.Fault.PARTNER_KEY_UNUSABLE, partner.fault());
             assertTrue(partner.getMessage().startsWith(
                     "the pinned partner policy key (pinnedPartnerKey) cannot be used: "), partner.getMessage());
-            assertFalse(partner.getMessage().contains("MCow"));
+            assertFalse(RawEd25519.quotes(partner.getMessage(), unusable), partner.getMessage());
         }
     }
 

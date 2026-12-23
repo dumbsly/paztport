@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,6 +40,7 @@ import org.paztport.core.intent.Intent;
 import org.paztport.core.intent.IntentFacts;
 import org.paztport.core.internal.JsonFields;
 import org.paztport.core.internal.JsonReader;
+import org.paztport.core.internal.JsonValue;
 import org.paztport.core.internal.JsonWriter;
 import org.paztport.core.policy.Keyring;
 import org.paztport.core.policy.OperationTable;
@@ -607,10 +609,10 @@ class HttpReceiverTest {
 
     /** A stamp's JSON in the wire table's member order, not JCS's. */
     private static String wireOrder(Stamp s) {
-        return "{\"v\":4,\"svc\":\"" + s.svc() + "\",\"inst\":\"" + s.inst() + "\",\"rid\":\"" + s.rid()
-                + "\",\"ts\":" + s.ts() + ",\"sess\":\"" + s.sess() + "\",\"rcv\":\"" + s.rcv()
-                + "\",\"bind\":\"" + s.bind() + "\",\"ext\":\"" + s.ext() + "\",\"prev\":\"" + s.prev()
-                + "\",\"sig\":\"" + s.sig() + "\"}";
+        return "{\"v\":" + Stamp.VERSION + ",\"svc\":\"" + s.svc() + "\",\"inst\":\"" + s.inst() + "\",\"rid\":\""
+                + s.rid() + "\",\"ts\":" + s.ts() + ",\"sess\":\"" + s.sess() + "\",\"rcv\":\"" + s.rcv()
+                + "\",\"bind\":\"" + s.bind() + "\",\"ext\":\"" + s.ext() + "\",\"proof\":\"" + s.proof()
+                + "\",\"prev\":\"" + s.prev() + "\",\"sig\":\"" + s.sig() + "\"}";
     }
 
     @Test
@@ -618,6 +620,11 @@ class HttpReceiverTest {
         Headers valid = validHeaders();
         List<Stamp> sent = Chains.parse(HttpWire.decodeChain(valid.chain())).stamps();
         String text = "[" + String.join(",", sent.stream().map(HttpReceiverTest::wireOrder).toList()) + "]";
+        // The same stamps, every member a version 5 stamp has and no other, so only the order is at fault: sorted
+        // into JCS order by a lenient reader, the text is the chain that verifies.
+        JsonValue.Obj first = (JsonValue.Obj) JsonReader.fileText(text.substring(1, text.indexOf("},") + 1));
+        assertEquals(new TreeSet<>(((JsonValue.Obj) JsonReader.wireText(sent.get(0).toJson())).members().keySet()),
+                new TreeSet<>(first.members().keySet()));
         Headers h = new Headers(Base64Url.encode(text.getBytes(StandardCharsets.UTF_8)), valid.proof(),
                 valid.blocks());
 
@@ -1295,6 +1302,34 @@ class HttpReceiverTest {
         assertEquals(1, traceLines().size());
         assertTrue(traceLines().get(0).contains(" reason=PATH_NOT_ALLOWED receiver=payment ✗ peer=none "),
                 traceLines().get(0));
+    }
+
+    // verification.md, Modes and refusals, and Who attests: a request refused at check 8b is, in audit mode, served,
+    // but not as verified, reported as an audit event, and not attested; at a service that verifies only to attest
+    // it is served unattested. Neither spends the nonce key, so the request as its signer sent it is then verified
+    // and attested.
+    @Test
+    void aDroppedProofInAuditModeIsServedUnverifiedAndUnattested() {
+        Headers h = validHeaders();
+        Headers dropped = new Headers(h.chain(), null, h.blocks());
+        HttpReceiver payment = attesting(paymentVerifier());
+        Accepted audited = payment.accept(paymentRequest(dropped, TO_PAYMENT), null, VerificationMode.AUDIT);
+        assertNull(audited.refusal(), "audit mode serves it");
+        assertNull(audited.verifiedChain(), "but not as verified");
+        assertFalse(audited.attests());
+        assertFalse(audited.handOver().verified(), "what it is handed is not verified");
+        assertEquals("PROOF_MISMATCH", events.all.get(0).reason());
+        assertTrue(events.all.get(0).audit());
+        assertEquals("", events.all.get(0).suspectSvc());
+        Accepted genuine = payment.accept(paymentRequest(h, TO_PAYMENT), null, VerificationMode.AUDIT);
+        assertNotNull(genuine.verifiedChain(), "no key was spent, so the genuine request verifies");
+        assertTrue(genuine.attests());
+
+        HttpReceiver attesting = nonEnforcing(paymentVerifier());
+        Accepted unattested = attesting.accept(paymentRequest(dropped, TO_PAYMENT), null, VerificationMode.OFF);
+        assertNull(unattested.refusal());
+        assertFalse(unattested.attests(), "a failure of the live order withholds the attestation");
+        assertTrue(attesting.accept(paymentRequest(h, TO_PAYMENT), null, VerificationMode.OFF).attests());
     }
 
     // verification.md, HTTP requests and responses: a request whose proof was dropped, swapped for another route's

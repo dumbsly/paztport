@@ -4,6 +4,7 @@
 package org.paztport.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -300,6 +301,31 @@ class OfflineVerifierTest {
     /** The good call's recorded time. */
     private static long recorded() {
         return good().get("recordedTs").get("last").asLong();
+    }
+
+    /**
+     * verification.md, Offline verification, row 8b: it runs as it does live, on the proof recorded with the chain.
+     * The good call's last stamp commits to its proof, so recorded with none, with another tree's proof or with a
+     * proof that does not read, it is PROOF_MISMATCH, names no one, and the record's nonce key is not spent.
+     */
+    @Test
+    void aRecordWhoseProofIsNotTheOneItsStampSignedForIsProofMismatchAndSpendsNoKey() {
+        JsonNode c = good();
+        OfflineInput in = VectorsV5Test.offlineInput(c, VectorsV5Test.policy(c));
+        String another = second.proofFor(c.get("proofRoute").asText()).toJson();
+        for (String recorded : Arrays.asList(null, another, "{", " " + in.proof())) {
+            OfflineConfig cfg = VectorsV5Test.offlineConfig(c);
+            OfflineInput with = new OfflineInput(in.stamps(), in.expectedBind(), in.blocks(), recorded,
+                    in.receiver(), in.receiverInRoute(), in.nonceKey(), in.rid(), in.recordedTs(), in.prompt());
+            OfflineResult r = run(with, cfg);
+            assertEquals(ReasonCode.PROOF_MISMATCH, r.reason(), String.valueOf(recorded));
+            assertEquals("", r.suspectSvc());
+            assertFalse(cfg.seen().contains(in.nonceKey()), "refused at check 8b, before the key is spent");
+        }
+        // the control: recorded with its own proof it verifies, and spends its key
+        OfflineConfig cfg = VectorsV5Test.offlineConfig(c);
+        assertEquals(ReasonCode.OK, run(in, cfg).reason());
+        assertTrue(cfg.seen().contains(in.nonceKey()));
     }
 
     @Test

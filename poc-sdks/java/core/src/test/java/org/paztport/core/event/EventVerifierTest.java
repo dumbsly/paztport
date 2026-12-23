@@ -106,7 +106,11 @@ class EventVerifierTest {
     void refusesASignatureWithoutTheDomainPrefix() {
         String payload = Base64Url.encode(eventJson(NOW, "a").getBytes(StandardCharsets.UTF_8));
         String sig = Base64Url.encode(RawEd25519.sign(payment, payload.getBytes(StandardCharsets.UTF_8)));
-        assertTrue(accept(new EventEnvelope("payment", payload, sig).toJson()).isEmpty());
+        assertEquals(EventVerifier.Refusal.BAD_SIGNATURE,
+                refusal(new EventEnvelope("payment", payload, sig).toJson()));
+        // the control: the same payload, signed over the prefix, the suite and the payload, is accepted
+        String good = Base64Url.encode(RawEd25519.sign(payment, EventEnvelope.signingBytes("ed25519", payload)));
+        assertNull(refusal(new EventEnvelope("payment", payload, good).toJson()));
     }
 
     /** An event signed over an earlier wire version's bytes, with no suite line, is BAD_SIGNATURE. */

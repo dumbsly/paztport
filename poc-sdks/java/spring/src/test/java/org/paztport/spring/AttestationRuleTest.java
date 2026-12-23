@@ -27,6 +27,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.paztport.core.crypto.Crypto;
 import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.Influence;
@@ -260,14 +261,17 @@ class AttestationRuleTest {
 
     /**
      * Runs after the stamping interceptor and swaps the chain for one anyone could write: an origin stamp with
-     * signature {@code sig} and the {@code ext} {@code commit} gives for the blocks the caller sent.
+     * signature {@code sig}, the {@code ext} {@code commit} gives for the blocks the caller sent, and the commitment
+     * of the proof that travels with it ({@code ""} when none does), so that the proof is not what is false.
      */
     private static ClientHttpRequestInterceptor forging(String sig, Function<List<Block>, String> commit) {
         return (request, body, execution) -> {
             List<Block> sent = Block.parseAll(HttpWire.decodeBlocks(
                     request.getHeaders().getFirst(PaztportHeaders.EXTENSIONS)));
+            String proof = request.getHeaders().getFirst(PaztportHeaders.PROOF);
             Stamp forged = new Stamp("localhost", "x", UUID.randomUUID().toString(),
-                    System.currentTimeMillis(), "", "localhost", "b", commit.apply(sent), "", "", sig);
+                    System.currentTimeMillis(), "", "localhost", "b", commit.apply(sent),
+                    proof == null ? "" : Base64Url.encode(Crypto.sha256(Base64Url.decode(proof))), "", sig);
             request.getHeaders().set(PaztportHeaders.CHAIN, HttpWire.encodeChain(List.of(forged)));
             return execution.execute(request, body);
         };

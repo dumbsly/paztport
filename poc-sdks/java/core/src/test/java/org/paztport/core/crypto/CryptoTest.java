@@ -62,11 +62,13 @@ class CryptoTest {
         assertTrue(Crypto.verifyEd25519(spki, Crypto.signedBytes("paztport-stamp\n", "ed25519", body), sig));
         assertFalse(Crypto.verifyEd25519(spki, body, sig));
         assertFalse(Crypto.verifyEd25519(spki, bytes("paztport-stamp\nbody"), sig));
-        assertFalse(Crypto.verifyEd25519(null, body, sig));
+        // each of these is given the message that was signed, so only the argument named is at fault
+        byte[] signed = Crypto.signedBytes("paztport-stamp\n", "ed25519", body);
+        assertFalse(Crypto.verifyEd25519(null, signed, sig));
         assertFalse(Crypto.verifyEd25519(spki, null, sig));
-        assertFalse(Crypto.verifyEd25519(spki, body, null));
-        assertFalse(Crypto.verifyEd25519(Arrays.copyOf(spki, 43), body, sig));
-        assertFalse(Crypto.verifyEd25519(Arrays.copyOf(spki, 45), body, sig));
+        assertFalse(Crypto.verifyEd25519(spki, signed, null));
+        assertFalse(Crypto.verifyEd25519(Arrays.copyOf(spki, 43), signed, sig));
+        assertFalse(Crypto.verifyEd25519(Arrays.copyOf(spki, 45), signed, sig));
     }
 
     /**

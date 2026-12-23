@@ -16,7 +16,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.paztport.core.RawEd25519;
 import org.paztport.core.crypto.VerifyKey;
+import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.policy.Keyring;
 import org.paztport.core.policy.MerkleProof;
 import org.paztport.core.stamp.Bindings;
@@ -80,17 +82,29 @@ class RecordSetTest {
     // verifies nothing, so a stamp under it is BAD_SIGNATURE."
     @Test
     void aRecordedKeyTheVerifierCannotUseIsKeptAndSignsNoCall() {
-        Handshake keys = Handshake.attested();
-        // pi's own bytes under a suite this SDK does not implement, and ed25519 over bytes that are not a key
-        for (String unusable : List.of("mldsa44" + Handshake.key(keys.pi).substring(7), "ed25519.AAAA")) {
-            Handshake h = Handshake.with(o -> o.piKey = unusable);
-            assertTrue(h.recorded().attested(), "the policy key signed the keyring's text");
-            VerifyKey kept = h.recorded().callConfig(Set.of("session"), new HashSet<>(), null, null,
-                    ExtensionSettings.NONE).keyrings().get(0).keys().keyFor("pi");
-            assertEquals(unusable, kept.text(), "the key is kept: its service is known");
-            assertFalse(kept.usable());
-            assertEquals(ReasonCode.BAD_SIGNATURE, checkCall(h, call(h, NOW), NOW, new RecordSet().spent()));
-        }
+        // The recorded keyring files pi's own key, the one that signs the call, under a suite this SDK does not
+        // implement. So only the suite is at fault: the call signed over the ed25519 line, which a verifier that
+        // dropped the key's suite name would accept, and the same call signed over the line naming that suite, which
+        // one that tried the bytes as an Ed25519 key would, are each BAD_SIGNATURE.
+        Handshake relabelled = Handshake.with(o -> o.piSuite = "mldsa44");
+        assertTrue(relabelled.recorded().attested(), "the policy key signed the keyring's text");
+        VerifyKey kept = relabelled.recorded().callConfig(Set.of("session"), new HashSet<>(), null, null,
+                ExtensionSettings.NONE).keyrings().get(0).keys().keyFor("pi");
+        assertEquals("mldsa44" + Handshake.key(relabelled.pi).substring(7), kept.text(), "the key is kept");
+        assertFalse(kept.usable());
+        assertEquals(ReasonCode.BAD_SIGNATURE,
+                checkCall(relabelled, call(relabelled, NOW), NOW, new RecordSet().spent()));
+        List<Stamp> signed = Chains.parse(call(relabelled, NOW)).stamps();
+        Stamp hop = signed.get(1);
+        Stamp overItsOwn = new Stamp(hop.svc(), hop.inst(), hop.rid(), hop.ts(), hop.sess(), hop.rcv(), hop.bind(),
+                hop.ext(), hop.proof(), hop.prev(),
+                Base64Url.encode(RawEd25519.sign(relabelled.pi, hop.signingBytes("mldsa44"))));
+        assertEquals(ReasonCode.BAD_SIGNATURE, checkCall(relabelled,
+                Chains.toJson(List.of(signed.get(0), overItsOwn)), NOW, new RecordSet().spent()));
+        // ed25519 over bytes that are not a key: kept too, and it signs no call
+        Handshake notAKey = Handshake.with(o -> o.piKey = "ed25519.AAAA");
+        assertTrue(notAKey.recorded().attested());
+        assertEquals(ReasonCode.BAD_SIGNATURE, checkCall(notAKey, call(notAKey, NOW), NOW, new RecordSet().spent()));
         Handshake good = Handshake.attested();
         assertEquals(ReasonCode.OK, checkCall(good, call(good, NOW), NOW, new RecordSet().spent()));
     }

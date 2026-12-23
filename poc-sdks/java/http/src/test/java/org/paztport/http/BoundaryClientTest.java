@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.paztport.core.crypto.Crypto;
 import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.BoundaryInfluence;
@@ -316,7 +317,8 @@ class BoundaryClientTest {
         MerkleProof proof = MerkleProof.decode(call.header(PaztportHeaders.PROOF));
         assertTrue(proof.verify("payment/psp", built.signedRoot().rootBytes()));
         // sessions.md, Between organisations: the boundary stamp commits to the proof the egress sends.
-        assertEquals(MerkleProof.commit(proof), stamp.get("proof").textValue());
+        assertEquals(Base64Url.encode(Crypto.sha256(Base64Url.decode(call.header(PaztportHeaders.PROOF)))),
+                stamp.get("proof").textValue(), "the hash of the very bytes the header carries");
         assertEquals(43, stamp.get("proof").textValue().length());
 
         // The block names influence with the request's influence, blinded, and the stamp commits to it.

@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.paztport.core.RawEd25519;
 import org.paztport.core.crypto.SigningKey;
 
 class KeyringTest {
@@ -65,6 +66,7 @@ class KeyringTest {
         String bare = SigningKey.generate().verifyKey().text().substring(8);
         KeyringFile file = new KeyringFile(Map.of("gateway", bare), "ed25519.AAAA", null, 1L);
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> Keyring.fromFile(file));
-        assertFalse(e.getMessage().contains("MCow"));
+        assertTrue(bare.startsWith("MCow"));
+        assertFalse(RawEd25519.quotes(e.getMessage(), bare), e.getMessage());
     }
 }
