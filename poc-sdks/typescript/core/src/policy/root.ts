@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { decode, encode } from "../encoding/b64url.ts";
-import { concat, sign, utf8, verify } from "../crypto/crypto.ts";
+import { sign, signedBytes, verify } from "../crypto/crypto.ts";
 import { writeWire } from "../encoding/jcs.ts";
 import { readFile, readToken, type JsonValue } from "../encoding/json.ts";
 import { exactly, int, object, str } from "../internal/fields.ts";
@@ -11,14 +11,26 @@ import { isNotAfter } from "./validity.ts";
 /** The policy root signed by the policy key; `notAfter` (ms since the epoch, inclusive) is when the owner stops vouching for its routes. */
 export type SignedRoot = { rootId: string; root: string; sig: string; notAfter: number };
 
-/** The bytes a root signature covers, `root` as its base64url text: domain prefix + JCS of notAfter, root and rootId; throws on a notAfter outside [0, 2^53 − 1]. */
-export function rootSigningBytes(rootId: string, root: string, notAfter: number): Uint8Array {
+/** The root's domain prefix (spec wire.md, Encodings). */
+const ROOT_DOMAIN = "paztport-root\n";
+
+/** The JCS of notAfter, root and rootId, `root` as its base64url text, which a root signature covers after the prefix and the suite; throws on a notAfter outside [0, 2^53 − 1]. */
+function rootBody(rootId: string, root: string, notAfter: number): Uint8Array {
   if (!isNotAfter(notAfter)) throw new TypeError("notAfter must be an integer in [0, 2^53 - 1]");
-  return concat(utf8("paztport-root\n"), writeWire({ notAfter, root, rootId }));
+  return writeWire({ notAfter, root, rootId });
+}
+
+/**
+ * The bytes a root signature covers under a policy key of `suite`, `root` as its base64url text: the domain prefix,
+ * the suite's name and a line feed, then the JCS of notAfter, root and rootId. Throws on a notAfter outside
+ * [0, 2^53 − 1].
+ */
+export function rootSigningBytes(rootId: string, root: string, notAfter: number, suite: string): Uint8Array {
+  return signedBytes(ROOT_DOMAIN, suite, rootBody(rootId, root, notAfter));
 }
 
 function signText(rootId: string, rootB64: string, policyPrivateKey: string, notAfter: number): SignedRoot {
-  const sig = encode(sign(policyPrivateKey, rootSigningBytes(rootId, rootB64, notAfter)));
+  const sig = encode(sign(policyPrivateKey, ROOT_DOMAIN, rootBody(rootId, rootB64, notAfter)));
   return { rootId, root: rootB64, sig, notAfter };
 }
 
@@ -55,12 +67,12 @@ export function signRenewedRoot(sr: SignedRoot, notAfter: number, policyPrivateK
   return signText(sr.rootId, sr.root, policyPrivateKey, notAfter);
 }
 
-/** True when the signature verifies under `policyPublicKey` over the root's own `notAfter`, which must be in [0, 2^53 − 1]; one that is missing (or inherited) fails. Never throws, and says nothing about time (see isCurrent). */
+/** True when the signature verifies under `policyPublicKey`, by that key's suite, over the root's own `notAfter`, which must be in [0, 2^53 − 1]; one that is missing (or inherited) fails, and so does every root under a key that cannot be used. Never throws, and says nothing about time (see isCurrent). */
 export function verifyRoot(sr: SignedRoot, policyPublicKey: string): boolean {
   try {
     if (typeof sr.rootId !== "string" || typeof sr.root !== "string" || typeof sr.sig !== "string") return false;
     if (!Object.hasOwn(sr, "notAfter") || !isNotAfter(sr.notAfter)) return false;
-    return verify(policyPublicKey, rootSigningBytes(sr.rootId, sr.root, sr.notAfter), decode(sr.sig));
+    return verify(policyPublicKey, ROOT_DOMAIN, rootBody(sr.rootId, sr.root, sr.notAfter), decode(sr.sig));
   } catch {
     return false;
   }

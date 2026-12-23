@@ -1,7 +1,7 @@
 // Copyright 2026 The Paztport Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Pinned version 4 vectors for cross-implementation conformance: every case is replayed from the committed JSON
+// Pinned version 5 vectors for cross-implementation conformance: every case is replayed from the committed JSON
 // alone. Cases may be added; a recorded answer changes only with a protocol change.
 
 import { readFileSync } from "node:fs";
@@ -11,25 +11,27 @@ import {
   encode, entryOf, extensionSettings, isAttestedSession, labelOf, newRecordSet, publicWriteRefused, readBlocks,
   readRequestInfluence, recordedCallReason, recordedSession, requirement, responseEntries, sessionStatus,
   readSessionRequest, readSessionReply, isCurrent, isNotAfter, pinnedNotAfter, printFile, signReplyCert,
-  keyringSigningBytes, readKeyringFile, readReplyCertFile, readRootFile, replyCertSigningBytes, rootSigningBytes, sign,
-  signKeyring, signRoot, signSessionReply, signingBytes, utf8, verifyChainOffline, verifyChain, verifyKeyring,
+  keyringSigningBytes, readKeyringFile, readReplyCertFile, readRootFile, replyCertSigningBytes, rootSigningBytes,
+  signKeyring, signRoot, signSessionReply, signStamp, signingBytes, utf8, verifyChainOffline, verifyChain, verifyKeyring,
   verifyRecordedLocalStep, verifyReplyCert, verifyResponse, verifyRoot, verifySessionReply, bindResult,
+  commitProof, concat, isKeyText, isUsablePublicKey, nonceKey, opensSession, prevOf, readChain, sha256, suiteOf,
 } from "@paztport/core";
 import type {
   ChainVerification, JsonValue, OfflineConfig, OfflineInput, PinnedKeyring, PinnedRoot, SessionReply, VerifierConfig,
   VerifyInput,
 } from "@paztport/core";
 import { InvalidParams, bindMcpCall, readSessionParams, sessionReplyToken } from "../src/index.ts";
-import { buildVectors, vectorsText } from "./vectors-v4-export.ts";
+import { buildVectors, vectorsText } from "./vectors-v5-export.ts";
 
 type Sections =
   | "signingBytes" | "signatures" | "keyring" | "root" | "verify" | "offline" | "recordedHandshake" | "recordedCall"
   | "recordedLocalStep" | "responseAttestation" | "sessionParams" | "sessionResult" | "replyCert" | "sessionReply"
-  | "sessionRequirement" | "sessionStatus" | "sessionRequest";
-const committedText = readFileSync(new URL("../../../spec/vectors/v4.json", import.meta.url), "utf8");
+  | "sessionRequirement" | "sessionStatus" | "sessionRequest" | "keyText" | "prev";
+const committedText = readFileSync(new URL("../../../spec/vectors/v5.json", import.meta.url), "utf8");
 type Keys = Record<string, { pub: string; priv: string }>;
-const committed: Record<Sections, any[]> & { keys: Keys; policies: any; blocks: any; influence: any } =
-  JSON.parse(committedText);
+const committed: Record<Sections, any[]> & {
+  keys: Keys; otherKeys: Record<string, string>; policies: any; blocks: any; influence: any;
+} = JSON.parse(committedText);
 
 /** The verify case whose blocks token does not read, the one blocks token that is not its value's JCS bytes. */
 const UNREADABLE_BLOCKS_CASE = "a blocks token that does not read";
@@ -52,9 +54,12 @@ function refused(c: any): void {
   for (const { at, current } of c.current ?? []) expect(current, String(at)).toBe(false);
 }
 
-/** A keyring's keys from its service-to-key-name map, each key from `keys`. */
+/** The public key text a case's key name stands for: one of the file's keys, or one of its `otherKeys`. */
+const keyOf = (v: any, name: string): string => (Object.hasOwn(v.keys, name) ? v.keys[name].pub : v.otherKeys[name]);
+
+/** A keyring's keys from its service-to-key-name map, each key from `keys` or `otherKeys`. */
 const keysOf = (v: any, keyring: Record<string, string>): Record<string, string> =>
-  Object.fromEntries(Object.entries(keyring).map(([svc, name]) => [svc, v.keys[name].pub as string]));
+  Object.fromEntries(Object.entries(keyring).map(([svc, name]) => [svc, keyOf(v, name)]));
 
 /** A policy's root from `policies`, pinned until `notAfter`. */
 const rootOf = (v: any, name: string, notAfter: number): PinnedRoot => ({ root: decode(v.policies[name].root), rootId: v.policies[name].rootId, notAfter });
@@ -78,8 +83,9 @@ function pinsOf(v: any, c: any, single: number, absent: number): { keyrings: Pin
 const settingsOf = (c: any) => extensionSettings(c.actsOn, c.allowedExtensions ?? undefined);
 
 /**
- * The config fields both verifiers share, from a case's names, and its input. The proof is always `policy`'s, which
- * with `roots` names only where the proof comes from; the pinned material is `pinsOf`'s.
+ * The config fields both verifiers share, from a case's names, and its input. The proof is the case's `proofToken`
+ * when it has one, else `policy`'s for `proofRoute`, which with `roots` names only where the proof comes from; the
+ * pinned material is `pinsOf`'s.
  */
 function shared(v: any, c: any) {
   const policy = v.policies[c.policy];
@@ -88,7 +94,7 @@ function shared(v: any, c: any) {
     chain: c.chainToken,
     expectedBind: c.expectedBind,
     blocks: c.blocksToken,
-    proof: c.proofRoute === null ? null : policy.proofTokens[c.proofRoute],
+    proof: Object.hasOwn(c, "proofToken") ? c.proofToken : c.proofRoute === null ? null : policy.proofTokens[c.proofRoute],
     receiver: c.receiver,
     receiverInRoute: c.receiverInRoute,
   };
@@ -101,12 +107,16 @@ function outcome(result: ChainVerification) {
   return { reason: result.reason, suspectSvc: result.suspectSvc, suspectInst: result.suspectInst, handOver };
 }
 
-/** Runs a live case `uses` times against one nonce cache, use i from `peers[i]`, or each from `peer`; the last result. */
+/**
+ * Runs a live case `uses` times against one nonce cache, use i from `peers[i]`, or each from `peer`, and with the
+ * proof of `proofRoutes[i]` where the case has them; the last result, and whether the case's nonce key is then spent.
+ */
 function replayLive(v: any, c: any) {
   const { cfg, input } = shared(v, c);
+  const nonces = new NonceCache(c.nonceTtlMs);
   // a live member always has a window: one without is never current
   const live: VerifierConfig = {
-    ...cfg, ...pinsOf(v, c, c.policyNotAfter, Number.NaN), nonces: new NonceCache(c.nonceTtlMs), now: c.now,
+    ...cfg, ...pinsOf(v, c, c.policyNotAfter, Number.NaN), nonces, now: c.now,
     callMaxAgeMs: c.callMaxAgeMs, runMaxAgeMs: c.runMaxAgeMs, policyNotAfter: c.policyNotAfter,
   };
   // a case's policyNotAfter is the pinning factory's, from the members it pins
@@ -114,11 +124,14 @@ function replayLive(v: any, c: any) {
   const peers = Object.hasOwn(c, "peers") ? c.peers : Array.from({ length: c.uses }, () => c.peer);
   expect(peers.length, "a peer per use").toBe(c.uses);
   let result: ChainVerification | undefined;
-  for (const peer of peers) {
-    const full: VerifyInput = peer === null ? input : { ...input, peer };
+  peers.forEach((peer: any, i: number) => {
+    const route = Object.hasOwn(c, "proofRoutes") ? c.proofRoutes[i] : undefined;
+    const sent = route === undefined ? input : { ...input, proof: route === null ? null : v.policies[c.policy].proofTokens[route] };
+    const full: VerifyInput = peer === null ? sent : { ...sent, peer };
     result = verifyChain(full, live);
-  }
-  return outcome(result!);
+  });
+  // asking records the key, and the cache is not used again
+  return { expected: outcome(result!), keySpent: nonces.seenBefore(c.nonceKey, c.now) };
 }
 
 /** Runs an offline case against the record set's spent nonce keys, `seen`. */
@@ -127,18 +140,19 @@ function replayOffline(v: any, c: any) {
   // a null member is absent: no recorded time, or the limit not configured
   const recordedTs = c.recordedTs === null ? undefined : c.recordedTs.run === undefined ? { last: c.recordedTs.last } : { last: c.recordedTs.last, run: new Set<number>(c.recordedTs.run) };
   // offline, a member without a window counts for every record
+  const seen = new Set<string>(c.seen);
   const offline: OfflineConfig = {
-    ...cfg, ...pinsOf(v, c, Infinity, Infinity), seen: new Set<string>(c.seen), callMaxAgeMs: c.callMaxAgeMs ?? undefined,
+    ...cfg, ...pinsOf(v, c, Infinity, Infinity), seen, callMaxAgeMs: c.callMaxAgeMs ?? undefined,
     runMaxAgeMs: c.runMaxAgeMs ?? undefined,
   };
   const full: OfflineInput = { ...input, rid: c.rid, recordedTs: recordedTs as never, prompt: c.prompt };
-  return outcome(verifyChainOffline(full, offline));
+  return { expected: outcome(verifyChainOffline(full, offline)), keySpent: seen.has(c.nonceKey) };
 }
 
 /** A recorded handshake case's session, as the library reads it: at each `at`, at all, and the response limit. */
 function replayHandshake(v: any, c: any) {
   const s = recordedSession({
-    request: c.requestToken, reply: c.replyToken, pin: v.keys[c.pin].pub, serverEntry: c.serverEntry,
+    request: c.requestToken, reply: c.replyToken, pin: keyOf(v, c.pin), serverEntry: c.serverEntry,
   });
   return { attested: s.attested, attestedAt: c.at.map((t: number) => s.attestedAt(t)), responseNotAfter: s.responseNotAfter ?? null };
 }
@@ -191,26 +205,37 @@ function replayLocalStep(v: any, c: any) {
     keyring: keysOf(v, c.client.keyring), root: decode(policy.root), rootId: policy.rootId as string,
     rules: c.client.rules, rootNotAfter: c.client.rootNotAfter, keyringNotAfter: c.client.keyringNotAfter,
   };
+  const seen = new Set<string>(c.seen);
   const result = verifyRecordedLocalStep(
     {
       ...step, decision: decisionToken, chain: chainToken, blocks: blocksToken,
       proof: proofRoute === null ? null : policy.proofTokens[proofRoute],
     },
-    { client, signers: c.signers, run: { prompt: c.run.prompt, ts: new Set<number>(c.run.ts) }, seen: new Set<string>(c.seen) },
+    { client, signers: c.signers, run: { prompt: c.run.prompt, ts: new Set<number>(c.run.ts) }, seen },
   );
-  return { reason: result.reason, verdict: result.verdict ?? null };
+  return {
+    expected: { reason: result.reason, verdict: result.verdict ?? null },
+    keySpent: seen.has(nonceKey([c.step.rid, c.step.callId, "local"])),
+  };
 }
 
 /** A response attestation case (MCP profile): the client's check of the token, once, with its own extensions. */
 function replayResponseAttestation(v: any, c: any) {
   const s = c.server;
+  const nonces = new NonceCache(s.nonceTtlMs);
   const r = verifyResponse(c.attestationToken, c.result, c.call, {
     keyrings: [{ keys: keysOf(v, s.keyring), notAfter: s.policyNotAfter }],
     roots: [rootOf(v, s.policy, s.policyNotAfter)],
-    allowedOrigins: s.allowedOrigins, sess: s.sess, nonces: new NonceCache(s.nonceTtlMs), now: c.now,
+    allowedOrigins: s.allowedOrigins, sess: s.sess, nonces, now: c.now,
     policyNotAfter: s.policyNotAfter, extensions: settingsOf(c),
   });
-  return { reason: r.reason };
+  return { expected: { reason: r.reason }, keySpent: nonces.seenBefore(nonceKey([c.call.rid, c.call.callId, "resp"]), c.now) };
+}
+
+/** A replay's answer against its case: the expected result, and whether the nonce key is spent where the case says. */
+function expectCase(got: { expected: unknown; keySpent: boolean }, c: any): void {
+  expect(got.expected).toEqual(c.expected);
+  if (Object.hasOwn(c, "keySpent")) expect(got.keySpent, "keySpent").toBe(c.keySpent);
 }
 
 /** Whether `read` reads the item, as an entry or a label: a reader that refuses it throws. */
@@ -219,7 +244,7 @@ const reads = (read: (item: JsonValue) => unknown, item: JsonValue): boolean => 
 /** A section of the file by its path, `influence.rule` being the member `rule` of the member `influence`. */
 const sectionAt = (file: any, path: string): unknown => path.split(".").reduce((o, k) => o?.[k], file);
 
-describe("known-answer vectors, version 4", () => {
+describe("known-answer vectors, version 5", () => {
   it("the committed file is what the exporter builds", () => expect(buildVectors()).toEqual(committed));
   it("the committed file is byte for byte what the exporter writes", () => expect(committedText).toBe(vectorsText()));
 
@@ -234,17 +259,54 @@ describe("known-answer vectors, version 4", () => {
     expect(committed.blocks.commit.length).toBeGreaterThan(0);
   });
 
+  // Key text by its grammar, and for one that is well formed, its suite and whether the suite ed25519 can use it.
+  it.each(committed.keyText.map((c: any): [string, any] => [c.name, c]))("key text %s", (_n, c: any) => {
+    expect(isKeyText(c.text)).toBe(c.wellFormed);
+    expect(Object.hasOwn(c, "suite") && Object.hasOwn(c, "usable")).toBe(c.wellFormed);
+    if (c.wellFormed) {
+      expect(suiteOf(c.text)).toBe(c.suite);
+      expect(isUsablePublicKey(c.text)).toBe(c.usable);
+    } else {
+      expect(() => suiteOf(c.text)).toThrow();
+      expect(isUsablePublicKey(c.text)).toBe(false);
+    }
+  });
+  it("every key of the file is key text in the suite ed25519", () => {
+    for (const [name, key] of Object.entries(committed.keys)) {
+      expect([suiteOf(key.pub), suiteOf(key.priv), isUsablePublicKey(key.pub)], name).toEqual(["ed25519", "ed25519", true]);
+    }
+    expect(Object.keys(committed.otherKeys).some((name) => Object.hasOwn(committed.keys, name))).toBe(false);
+  });
+  it.each(committed.prev.map((c: any, i: number): [number, any] => [i, c]))("prev %i", (_i, c: any) => {
+    expect(prevOf(c.sig)).toBe(c.prev);
+    expect(encode(sha256(concat(utf8("paztport-prev\n"), decode(c.sig))))).toBe(c.prev);
+  });
+
   it.each(committed.signingBytes.map((c: any): [string, any] => [c.hex, c]))("signing bytes %s", (_h, c: any) => {
-    const bytes = signingBytes(c.stamp);
+    const bytes = signingBytes(c.stamp, c.suite);
     expect(Buffer.from(bytes).toString("hex")).toBe(c.hex);
     expect(Buffer.from(bytes).toString("utf8")).toBe(c.text);
   });
   const stamps = committed.signingBytes.map((c: any): [string, any] => [c.hex, c]);
-  it.each(stamps)("signing bytes %s are the prefix and the JCS of the stamp", (_h, c: any) => {
+  it.each(stamps)("signing bytes %s are the prefix, the suite and the JCS of the stamp", (_h, c: any) => {
     const { sig: _sig, ...unsigned } = c.stamp;
-    expect(Buffer.from(utf8("paztport-stamp\n" + canonicalize(unsigned))).toString("hex")).toBe(c.hex);
+    expect(Buffer.from(utf8(`paztport-stamp\n${c.suite}\n` + canonicalize(unsigned))).toString("hex")).toBe(c.hex);
   });
-  it.each(committed.signatures.map((c: any, i: number): [number, any] => [i, c]))("signature %i", (_i, c: any) => expect(encode(sign(committed.keys[c.key].priv, signingBytes({ v: 4, ...c.fields })))).toBe(c.sig));
+  it.each(committed.signatures.map((c: any, i: number): [number, any] => [i, c]))("signature %i", (_i, c: any) => expect(signStamp(c.fields, committed.keys[c.key].priv).sig).toBe(c.sig));
+
+  // Each stamp of a chain that reads holds a `proof`: "" or a commitment, 43 characters of base64url.
+  it("every chain's stamps hold a proof, and a proof route's commitment is its proof's", () => {
+    for (const c of committed.verify) {
+      const chain = readOr(() => readChain(c.chainToken));
+      if (chain === undefined) continue;
+      for (const s of chain) expect(typeof s.proof, c.name).toBe("string");
+    }
+    const ok = committed.verify.find((c: any) => c.name === "mcp call ok");
+    const proof = committed.policies[ok.policy].proofs[ok.proofRoute];
+    expect(ok.chain[1].proof).toBe(commitProof(proof));
+    expect(ok.chain[1].proof).toBe(encode(sha256(utf8(canonicalize(proof)))));
+    expect(ok.chain[0].proof).toBe("");
+  });
   // A keyring, root or certificate case is replayed from its `file` alone. One that does not read never verifies,
   // has no signed bytes and is current at no time; one that reads is the case's readable value.
   it.each(committed.keyring.map((c: any): [string, any] => [c.name, c]))("keyring %s", (_n, k: any) => {
@@ -252,12 +314,26 @@ describe("known-answer vectors, version 4", () => {
     if (read === undefined) return refused(k);
     const { policy, services, notAfter } = read;
     expect({ ...read, services: { ...services } }).toEqual(k.signed);
-    expect(encode(keyringSigningBytes(policy, services, notAfter))).toBe(k.signingBytes);
-    expect(encode(utf8("paztport-keyring\n" + canonicalize({ notAfter, policy, services })))).toBe(k.signingBytes);
-    expect(verifyKeyring(read, committed.keys[k.policyKey].pub)).toBe(k.verifies);
+    const suite = suiteOf(policy);
+    expect(encode(keyringSigningBytes(policy, services, notAfter, suite))).toBe(k.signingBytes);
+    expect(encode(utf8(`paztport-keyring\n${suite}\n` + canonicalize({ notAfter, policy, services })))).toBe(k.signingBytes);
+    expect(verifyKeyring(read, keyOf(committed, k.policyKey))).toBe(k.verifies);
     for (const { at, current } of k.current ?? []) expect(isCurrent(read, at), String(at)).toBe(current);
     // Every keyring that verifies is reproduced byte for byte by signing it.
     if (k.verifies) expect(signKeyring(services, policy, committed.keys[k.policyKey].priv, notAfter).sig).toBe(k.sig);
+  });
+  // Nothing is accepted under a key that cannot be used, and a keyring that reads keeps a key it cannot use.
+  it("the keyring, root and certificate cases under a pin in another suite do not verify", () => {
+    const under = "under a pin in a suite no implementation builds";
+    for (const section of ["keyring", "root", "replyCert"] as const) {
+      const c = committed[section].find((x: any) => x.name === under);
+      expect([section, c.verifies, isUsablePublicKey(keyOf(committed, c.policyKey ?? c.pin))]).toEqual([section, false, false]);
+      expect(c.signingBytes, section).not.toBeNull();
+    }
+    const kept = committed.keyring.find((c: any) => c.name === "a service key in a suite no implementation builds");
+    expect([kept.verifies, suiteOf(kept.signed.services.pi)]).toEqual([true, "mldsa44"]);
+    const refused = committed.keyring.find((c: any) => c.name === "a malformed service key");
+    expect([refused.verifies, refused.signingBytes, isKeyText(refused.signed.services.pi)]).toEqual([false, null, false]);
   });
   it("root section", () => expect(committed.root.length).toBeGreaterThan(0));
   it.each(committed.root.map((c: any): [string, any] => [c.name, c]))("root %s", (_n, r: any) => {
@@ -267,9 +343,10 @@ describe("known-answer vectors, version 4", () => {
     expect(read).toEqual(r.signed);
     expect(root).toBe(committed.policies[r.policy].root);
     expect(rootId).toBe(committed.policies[r.policy].rootId);
-    expect(encode(rootSigningBytes(rootId, root, notAfter))).toBe(r.signingBytes);
-    expect(encode(utf8("paztport-root\n" + canonicalize({ notAfter, root, rootId })))).toBe(r.signingBytes);
-    expect(verifyRoot(read, committed.keys[r.policyKey].pub)).toBe(r.verifies);
+    const suite = suiteOf(keyOf(committed, r.policyKey));
+    expect(encode(rootSigningBytes(rootId, root, notAfter, suite))).toBe(r.signingBytes);
+    expect(encode(utf8(`paztport-root\n${suite}\n` + canonicalize({ notAfter, root, rootId })))).toBe(r.signingBytes);
+    expect(verifyRoot(read, keyOf(committed, r.policyKey))).toBe(r.verifies);
     for (const { at, current } of r.current ?? []) expect(isCurrent(read, at), String(at)).toBe(current);
     // Every root that verifies is reproduced byte for byte by signing it.
     if (r.verifies) expect(signRoot(decode(root), rootId, committed.keys[r.policyKey].priv, notAfter).sig).toBe(sig);
@@ -302,15 +379,46 @@ describe("known-answer vectors, version 4", () => {
     }
     expect(spliced).toBe(6);
   });
-  it.each(committed.verify.map((c: any): [string, any] => [c.name, c]))("verify %s", (_n, c: any) => expect(replayLive(committed, c)).toEqual(c.expected));
-  it.each(committed.offline.map((c: any): [string, any] => [c.name, c]))("offline %s", (_n, c: any) => expect(replayOffline(committed, c)).toEqual(c.expected));
+  it.each(committed.verify.map((c: any): [string, any] => [c.name, c]))("verify %s", (_n, c: any) => expectCase(replayLive(committed, c), c));
+  it.each(committed.offline.map((c: any): [string, any] => [c.name, c]))("offline %s", (_n, c: any) => expectCase(replayOffline(committed, c), c));
+
+  // Check 8b comes before the nonce: no case refused PROOF_MISMATCH spends its key, in any section that states it,
+  // and each section holds such a case.
+  it("no case refused at check 8b spends its nonce key", () => {
+    for (const section of ["verify", "offline", "responseAttestation", "recordedLocalStep"] as const) {
+      const stated = committed[section].filter((c: any) => Object.hasOwn(c, "keySpent"));
+      const refused = stated.filter((c: any) => c.expected.reason === "PROOF_MISMATCH" && c.keySpent === false);
+      expect(refused.length, section).toBeGreaterThan(0);
+      expect(stated.some((c: any) => c.keySpent === true), section).toBe(true);
+      // a recorded local step's own PROOF_MISMATCH, for its route verdict, comes after its chain, whose key is spent
+      const atCheck8b = (c: any) => c.expected.reason === "PROOF_MISMATCH" && !(section === "recordedLocalStep" && c.keySpent === true);
+      for (const c of stated.filter(atCheck8b)) expect(c.keySpent, `${section} ${c.name}`).toBe(false);
+    }
+  });
+
+  // Without a peer, an unproven route names the last signer of a call and no one for a response; a proof mismatch
+  // names no one.
+  it("without a peer, only a call's unproven route names its last signer", () => {
+    const noPeer = committed.verify.filter((c: any) => !Object.hasOwn(c, "peers") && c.peer === null);
+    const unproven = noPeer.filter((c: any) => c.expected.reason === "PATH_NOT_ALLOWED");
+    expect(unproven.some((c: any) => c.receiverInRoute)).toBe(true);
+    expect(unproven.some((c: any) => !c.receiverInRoute)).toBe(true);
+    for (const c of unproven) {
+      const last = c.chain[c.chain.length - 1];
+      const named = c.receiverInRoute ? [last.svc, last.inst] : ["", ""];
+      expect([c.expected.suspectSvc, c.expected.suspectInst], c.name).toEqual(named);
+    }
+    for (const c of noPeer.filter((x: any) => x.expected.reason === "PROOF_MISMATCH")) {
+      expect([c.expected.suspectSvc, c.expected.suspectInst], c.name).toEqual(["", ""]);
+    }
+  });
 
   // Every code the live order gives (verification.md, Reason codes, those marked live) is some verify case's answer.
   it("everyReasonTheLiveOrderGivesHasACase", () => {
     const reasons = new Set(committed.verify.map((c: any) => c.expected.reason));
     for (const code of [
       "OK", "CHAIN_MISSING", "BAD_ORIGIN", "BAD_SIGNATURE", "BROKEN_LINK", "EXPIRED", "RID_MISMATCH",
-      "BINDING_MISMATCH", "REPLAY", "PATH_NOT_ALLOWED", "SESSION_UNKNOWN", "EXTENSION_MISMATCH",
+      "BINDING_MISMATCH", "PROOF_MISMATCH", "REPLAY", "PATH_NOT_ALLOWED", "SESSION_UNKNOWN", "EXTENSION_MISMATCH",
       "EXTENSION_NOT_ALLOWED", "EXTENSION_REQUIRED", "PEER_MISMATCH", "POLICY_EXPIRED",
     ]) {
       expect(reasons.has(code), code).toBe(true);
@@ -361,6 +469,12 @@ describe("known-answer vectors, version 4", () => {
         if (c.name !== "stamp ts of -2^63") expect(c.chainToken, c.name).toBe(encode(utf8(canonicalize(c.chain))));
         blocksToken(c, c.name);
         tokens += 2;
+        // a proof received in place of a policy's: its token beside its readable value
+        expect(Object.hasOwn(c, "proofToken"), c.name).toBe(Object.hasOwn(c, "proof"));
+        if (Object.hasOwn(c, "proof")) {
+          expect(c.proofToken, c.name).toBe(encode(utf8(canonicalize(c.proof))));
+          tokens += 1;
+        }
       }
     }
     const recordedCalls = [...committed.recordedCall, ...committed.influence.recordedCall];
@@ -432,7 +546,7 @@ describe("known-answer vectors, version 4", () => {
   });
   const localSteps = committed.recordedLocalStep.map((c: any): [string, any] => [c.name, c]);
   it.each(localSteps)("recorded local step %s", (_n, c: any) => {
-    expect(replayLocalStep(committed, c)).toEqual(c.expected);
+    expectCase(replayLocalStep(committed, c), c);
   });
   it("each offline-only code a local step can give has a case", () => {
     const codes = new Set(committed.recordedLocalStep.map((c: any) => c.expected.reason));
@@ -442,7 +556,7 @@ describe("known-answer vectors, version 4", () => {
   });
   const attestations = committed.responseAttestation.map((c: any): [string, any] => [c.name, c]);
   it.each(attestations)("response attestation %s", (_n, c: any) => {
-    expect(replayResponseAttestation(committed, c)).toEqual(c.expected);
+    expectCase(replayResponseAttestation(committed, c), c);
   });
   it("every attestation token is the JCS bytes of its value, but for one whose members are out of JCS order", () => {
     for (const c of committed.responseAttestation) {
@@ -542,6 +656,35 @@ describe("known-answer vectors, version 4", () => {
     ["sessionRequirement", "a Method not found answer (-32601)"],
     ["sessionRequirement", "a Method not found answer (-32601), with the switch"],
     ["responseAttestation", "a first stamp whose rid is not the call's"],
+    ["verify", "a signer whose only key is in a suite the verifier does not implement"],
+    ["verify", "a keyring holding a key the verifier cannot use still verifies its other services"],
+    ["verify", "a signer with one unusable and one good key across two keyrings"],
+    ["verify", "a stamp signed over version 4's bytes, with no suite line"],
+    ["verify", "a stamp whose v is 4"],
+    ["verify", "a prev holding the previous sig in full"],
+    ["verify", "the proof dropped on the way"],
+    ["verify", "the proof dropped on the way, then the request as its signer sent it"],
+    ["verify", "the proof swapped for another route's"],
+    ["verify", "the proof altered by one sibling"],
+    ["verify", "a stamp whose proof is empty, received with a proof"],
+    ["verify", "a stamp whose proof is no proof's commitment, received with none"],
+    ["verify", "no peer, path not allowed"],
+    ["verify", "a response whose response stamp commits too"],
+    ["verify", "a response chain of one stamp"],
+    ["verify", "a response's unproven route, no peer"],
+    ["verify", "a proof that does not read, its stamp committing to its bytes"],
+    ["verify", "a proof with a salt of 15 bytes, which its stamp commits to"],
+    ["offline", "recorded with no proof, its stamp committing to one"],
+    ["responseAttestation", "the response stamp committing, the entry stamp's proof empty"],
+    ["responseAttestation", "a proof that does not read"],
+    ["recordedLocalStep", "listed, its proof dropped from the record"],
+    ["recordedLocalStep", "unlisted tool, recorded with a proof"],
+    ["recordedLocalStep", "proven but recorded as not listed"],
+    ["recordedHandshake", "a request holding a malformed key"],
+    ["sessionStatus", "a client root signature of 63 bytes"],
+    ["sessionStatus", "a pinned client policy key in a suite no implementation builds"],
+    ["sessionRequest", "a client root sig that is not canonical base64url"],
+    ["sessionResult", "a reply whose serverPolicyKey is malformed"],
   ])("the committed vectors carry %s: %s", (section, name) => {
     const cases = sectionAt(committed, section) as any[];
     expect(cases.some((c) => c.name === name)).toBe(true);
@@ -559,9 +702,10 @@ describe("known-answer vectors, version 4", () => {
     if (read === undefined) return refused(c);
     const { policy, svc, key, notAfter, sig } = read;
     expect(read).toEqual(c.cert);
-    expect(encode(replyCertSigningBytes(policy, svc, key, notAfter))).toBe(c.signingBytes);
-    expect(encode(utf8("paztport-reply-cert\n" + canonicalize({ key, notAfter, policy, svc })))).toBe(c.signingBytes);
-    expect(verifyReplyCert(read, committed.keys[c.pin].pub)).toBe(c.verifies);
+    const suite = suiteOf(policy);
+    expect(encode(replyCertSigningBytes(policy, svc, key, notAfter, suite))).toBe(c.signingBytes);
+    expect(encode(utf8(`paztport-reply-cert\n${suite}\n` + canonicalize({ key, notAfter, policy, svc })))).toBe(c.signingBytes);
+    expect(verifyReplyCert(read, keyOf(committed, c.pin))).toBe(c.verifies);
     // Every certificate that verifies is reproduced byte for byte by issuing it.
     if (c.verifies) expect(signReplyCert(policy, svc, key, notAfter, committed.keys[c.signer].priv).sig).toBe(sig);
   });
@@ -569,7 +713,7 @@ describe("known-answer vectors, version 4", () => {
   it("session reply section", () => expect(committed.sessionReply.length).toBeGreaterThan(0));
 
   it.each(committed.sessionReply.map((c: any): [string, any] => [c.name, c]))("session reply %s", (_n, c: any) => {
-    const pin = committed.keys[c.pin].pub;
+    const pin = keyOf(committed, c.pin);
     const request = readSessionRequest(c.requestToken);
     expect(checkSessionReply(c.replyToken, request, pin, c.serverEntry, c.now, c.requires ?? [])).toBe(c.expected);
     // Offline, judged at the same time, the handshake is attested exactly when the live check passes steps 1 to 4:
@@ -588,19 +732,23 @@ describe("known-answer vectors, version 4", () => {
   it("session request section", () => expect(committed.sessionRequest.length).toBeGreaterThan(0));
 
   it.each(committed.sessionRequest.map((c: any): [string, any] => [c.name, c]))("session request %s", (_n, c: any) => {
-    let got = "OK";
+    let got: string;
     try {
-      readSessionRequest(c.requestToken);
+      got = opensSession(readSessionRequest(c.requestToken)) ? "OK" : "NO_SESSION";
     } catch {
       got = "MALFORMED";
     }
     expect(got).toBe(c.expected);
   });
+  it("each answer a session request can get has a case", () => {
+    const answers = new Set(committed.sessionRequest.map((c: any) => c.expected));
+    expect([...answers].sort()).toEqual(["MALFORMED", "NO_SESSION", "OK"]);
+  });
 
   it.each(committed.sessionStatus.map((c: any): [string, any] => [c.name, c]))("session status %s", (_n, c: any) => {
     const ring = readKeyringFile(utf8(c.serverKeyringFile));
     const root = readRootFile(utf8(c.serverRootFile));
-    const pinned = c.pinned.map((n: string) => committed.keys[n].pub);
+    const pinned = c.pinned.map((n: string) => keyOf(committed, n));
     const request = readSessionRequest(c.requestToken);
     const status = sessionStatus(request, root, ring.notAfter, committed.keys[c.serverPolicyKey].pub, pinned, c.now);
     expect(status).toBe(c.expected);
@@ -639,9 +787,8 @@ describe("known-answer vectors, version 4", () => {
   it("each keyring case's named services and policy key are its readable keyring's", () => {
     for (const k of committed.keyring) {
       expect(k.signed.sig).toBe(k.sig);
-      const named = Object.fromEntries(Object.entries(k.services as Record<string, string>).map(([svc, name]) => [svc, committed.keys[name].pub]));
-      expect(k.signed.services).toEqual(named);
-      expect(k.signed.policy).toBe(committed.keys[k.policyKey].pub);
+      expect(k.signed.services).toEqual(keysOf(committed, k.services));
+      expect(k.signed.policy).toBe(keyOf(committed, k.policyKey));
     }
   });
 });

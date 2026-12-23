@@ -9,10 +9,12 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   canonicalize, decode, encode, isCurrent, printFile, readFile, readKeyringFile, readLocalRulesFile,
-  readProofBundleFile, readReplyCertFile, readRootFile, renewKeyring, signRenewedRoot, rulesHash, rulesRoute, sign,
-  utf8, verify, verifyKeyring, verifyProof, verifyReplyCert, verifyRoot,
+  generateKeyPair, isKeyText, isUsablePublicKey, keyPairMatches, readProofBundleFile, readReplyCertFile, readRootFile,
+  renewKeyring, signRenewedRoot, rulesHash, rulesRoute, suiteOf, utf8, verifyKeyring, verifyProof,
+  verifyReplyCert, verifyRoot,
 } from "@paztport/core";
 import type { MerkleProof, SignedKeyring } from "@paztport/core";
+import { rawSign } from "../../core/test/helpers/raw-sign.ts";
 import { readKey } from "../src/files.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -50,11 +52,60 @@ describe("policy-tool CLIs", () => {
     expect(r.status).toBe(0);
     const ring = ringAt(join(out, "keyring.json"));
     expect(Object.keys(ring.services)).toEqual(["a", "b", "c"]);
-    const msg = utf8("hello");
+    // every key is written as its key text, in the suite ed25519, and each private key is its public key's
     for (const [name, pub] of [...Object.entries(ring.services), ["policy", ring.policy]] as const) {
       const priv = readKey(join(out, `${name}.key`));
-      expect(verify(pub, msg, sign(priv, msg))).toBe(true);
+      expect([suiteOf(pub), suiteOf(priv), isUsablePublicKey(pub)], name).toEqual(["ed25519", "ed25519", true]);
+      expect(readFileSync(join(out, `${name}.key`), "utf8").startsWith("ed25519.MC4CAQAwBQYDK2VwBCIEI"), name).toBe(true);
+      expect(keyPairMatches(priv, pub), name).toBe(true);
     }
+  });
+
+  it("policyRefusesAKeyFileFromAnEarlierWireVersionNamingItAndNeverQuotingIt", () => {
+    const { keys, policyArgs } = certWorld();
+    const keyFile = join(keys, "policy.key");
+    const keyText = readKey(keyFile);
+    // the key as version 4 wrote it: the same bytes, with no suite
+    const bare = keyText.slice("ed25519.".length);
+    writeFileSync(keyFile, bare + "\n");
+    const out = tmp();
+    const r = run(policy, policyArgs(out, "--keyring", join(keys, "keyring.json")));
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain(keyFile);
+    expect(r.stderr).toContain("earlier wire version");
+    expect(r.stderr).toContain("make new keys");
+    for (const needle of ["MC4CAQAw", bare, keyText]) expect(r.stdout + r.stderr).not.toContain(needle);
+    expect(readdirSync(out)).toEqual([]);
+  });
+
+  it("policyRefusesAKeyringFromAnEarlierWireVersionAndSaysToMakeNewKeys", () => {
+    const { keys, policyArgs } = certWorld();
+    const ring = ringAt(join(keys, "keyring.json"));
+    // the keyring as version 4 wrote it: each key with no suite
+    const bare = (key: string) => key.slice("ed25519.".length);
+    const services = Object.fromEntries(Object.entries(ring.services).map(([svc, key]) => [svc, bare(key)]));
+    const path = join(tmp(), "keyring.json");
+    writeFileSync(path, JSON.stringify({ ...ring, services, policy: bare(ring.policy) }));
+    const out = tmp();
+    const r = run(policy, policyArgs(out, "--keyring", path));
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain(`${path} is missing or not a keyring`);
+    expect(r.stderr).toContain("make new keys");
+    for (const needle of ["MCow", bare(ring.policy), ring.policy]) expect(r.stdout + r.stderr).not.toContain(needle);
+    expect(readdirSync(out)).toEqual([]);
+  });
+
+  it("policyRefusesAPrivateKeyItCannotUseAndNeverQuotesIt", () => {
+    const { keys, policyArgs } = certWorld();
+    const keyFile = join(keys, "policy.key");
+    const keyText = readKey(keyFile);
+    // well formed, in a suite the tool does not implement
+    writeFileSync(keyFile, `mldsa44.${keyText.slice("ed25519.".length)}`);
+    const out = tmp();
+    const r = run(policy, policyArgs(out, "--keyring", join(keys, "keyring.json")));
+    expect(r.status).toBe(2);
+    for (const needle of ["MC4CAQAw", keyText.slice("ed25519.".length), keyText]) expect(r.stdout + r.stderr).not.toContain(needle);
+    expect(readdirSync(out)).toEqual([]);
   });
 
   it("keygenSignsTheKeyringWithThePolicyKey", () => {
@@ -288,7 +339,7 @@ describe("policy-tool CLIs", () => {
     const { keys, policyArgs } = certWorld();
     const ring = ringAt(join(keys, "keyring.json"));
     const body = canonicalize({ policy: ring.policy, services: ring.services });
-    const sig = encode(sign(readKey(join(keys, "policy.key")), utf8("paztport-keyring\n" + body)));
+    const sig = encode(rawSign(readKey(join(keys, "policy.key")), utf8("paztport-keyring\ned25519\n" + body)));
     const path = join(tmp(), "keyring.json");
     writeFileSync(path, JSON.stringify({ services: ring.services, policy: ring.policy, sig }));
     const out = tmp();
@@ -540,9 +591,10 @@ describe("policy-tool CLIs", () => {
     const ring = ringAt(join(keys, "keyring.json"));
     const priv = readKey(join(keys, "policy.key"));
     const rootFile = readFileSync(join(out, "root.json"), "utf8");
-    const noRootWindow = { rootId: built.rootId, root: built.root, sig: encode(sign(priv, utf8(`${built.rootId}|${built.root}`))) };
+    const rootBody = canonicalize({ root: built.root, rootId: built.rootId });
+    const noRootWindow = { rootId: built.rootId, root: built.root, sig: encode(rawSign(priv, utf8("paztport-root\ned25519\n" + rootBody))) };
     const ringBody = canonicalize({ policy: ring.policy, services: ring.services });
-    const noRingWindow = { services: ring.services, policy: ring.policy, sig: encode(sign(priv, utf8("paztport-keyring\n" + ringBody))) };
+    const noRingWindow = { services: ring.services, policy: ring.policy, sig: encode(rawSign(priv, utf8("paztport-keyring\ned25519\n" + ringBody))) };
     for (const [name, file, bad, why] of [
       ["root", join(out, "root.json"), noRootWindow, "is missing or not a signed root"],
       ["keyring", join(keys, "keyring.json"), noRingWindow, "is missing or not a keyring"],
@@ -621,11 +673,37 @@ describe("readKey", () => {
     const dir = mkdtempSync(join(tmpdir(), "paztport-readkey-"));
     try {
       const file = join(dir, "svc.key");
-      writeFileSync(file, " \t\r\nabc\n\r\t ");
-      expect(readKey(file)).toBe("abc");
+      const key = generateKeyPair().privateKey;
+      writeFileSync(file, ` \t\r\n${key}\n\r\t `);
+      expect(readKey(file)).toBe(key);
+      // any other character stays in the text, which is then no key text: the file is refused, naming it
       for (const c of ["\u00a0", "\u000b", "\u000c", "\u0085", "\ufeff", "\u3000"]) {
-        writeFileSync(file, `${c}abc${c}`);
-        expect(readKey(file), c.codePointAt(0)!.toString(16)).toBe(`${c}abc${c}`);
+        writeFileSync(file, `${c}${key}${c}`);
+        expect(isKeyText(`${c}${key}${c}`), c.codePointAt(0)!.toString(16)).toBe(false);
+        expect(() => readKey(file), c.codePointAt(0)!.toString(16)).toThrow(file);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a key that names no suite, naming the file and never quoting the key", () => {
+    const dir = mkdtempSync(join(tmpdir(), "paztport-readkey-"));
+    try {
+      const file = join(dir, "svc.key");
+      const key = generateKeyPair().privateKey;
+      const bare = key.slice("ed25519.".length);
+      for (const text of [bare, "", "abc", `ed25519.${bare}.`, `${key} ${key}`]) {
+        writeFileSync(file, text);
+        let message = "";
+        try {
+          readKey(file);
+        } catch (e) {
+          message = (e as Error).message;
+        }
+        expect(message, text).toContain(file);
+        expect(message, text).toContain("make new keys");
+        for (const needle of ["MC4CAQAw", bare, key]) expect(message.includes(needle), text).toBe(false);
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });

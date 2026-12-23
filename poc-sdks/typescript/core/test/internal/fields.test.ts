@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { utf8 } from "../../src/crypto/crypto.ts";
 import { readFile, type JsonValue } from "../../src/encoding/json.ts";
-import { array, bool, exactly, int, object, str, stringMap } from "../../src/internal/fields.ts";
+import { array, bool, exactly, int, keyText, keyTextMap, object, str, stringMap } from "../../src/internal/fields.ts";
 
 const REQUIRED = ["one", "two"];
 const OPTIONAL = ["three"];
@@ -88,5 +88,30 @@ describe("fields", () => {
     for (const json of ['{"m":[]}', '{"m":"x"}', "{}"]) {
       expect(() => stringMap(obj(json), "m"), json).toThrow(/^member m is not an object$/);
     }
+  });
+
+  // wire.md, Suites, Reading a key text: a reader checks a key text's grammar and nothing more
+  it("aKeyTextMemberIsAKeyTextByItsGrammarWhateverItsSuite", () => {
+    for (const key of ["ed25519.AAAA", "mldsa44.AAAA", "ml-dsa-44.AA", `${"a".repeat(32)}.AAAA`]) {
+      expect(keyText(obj(`{"k":"${key}"}`), "k"), key).toBe(key);
+    }
+    for (const key of ["", "AAAA", "ed25519.", ".AAAA", "Ed25519.AAAA", "ed25519.A", "ed25519.AAAA.AAAA", `${"a".repeat(33)}.AAAA`]) {
+      expect(() => keyText(obj(`{"k":"${key}"}`), "k"), key).toThrow(/^member k is not a key text$/);
+    }
+    expect(() => keyText(obj('{"k":1}'), "k")).toThrow(/^member k is not a string$/);
+    expect(() => keyText(obj('{"k":null}'), "k")).toThrow(/^member k is not a string$/);
+    // an absent member is refused as str refuses one: `exactly` is what names a member that is missing
+    expect(() => keyText(obj("{}"), "k")).toThrow(/^member k is not a string$/);
+  });
+
+  it("aKeyTextMapHoldsKeyTextsOnlyAndNamesItsMemberAlone", () => {
+    expect(keyTextMap(obj('{"m":{"b":"mldsa44.AAAA","a":"ed25519.AAAA"}}'), "m")).toEqual({ b: "mldsa44.AAAA", a: "ed25519.AAAA" });
+    expect(keyTextMap(obj('{"m":{}}'), "m")).toEqual({});
+    expect(Object.getPrototypeOf(keyTextMap(obj('{"m":{"__proto__":"mldsa44.AAAA"}}'), "m"))).toBeNull();
+    for (const json of ['{"m":{"a":"ed25519.AAAA","secret":"SECRETKEY"}}', '{"m":{"__proto__":"SECRETKEY"}}', '{"m":{"a":""}}']) {
+      expect(() => keyTextMap(obj(json), "m"), json).toThrow(/^member m holds a value that is not a key text$/);
+    }
+    expect(() => keyTextMap(obj('{"m":{"a":1}}'), "m")).toThrow(/^member m holds a value that is not a string$/);
+    expect(() => keyTextMap(obj('{"m":[]}'), "m")).toThrow(/^member m is not an object$/);
   });
 });

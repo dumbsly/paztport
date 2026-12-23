@@ -17,7 +17,8 @@ const localStep = (svc: string, toolName = "read") => () =>
   stampLocalStep(
     {
       svc, inst: "i", rid: "r", ts: 1, prev: "", block: EMPTY_BLOCK, toolName, callId: "c", input: {},
-      resolved: { paths: [], programs: [], parse: "ok", readOnly: true }, verdict: "OK", listed: true, rulesHash: null,
+      resolved: { paths: [], programs: [], parse: "ok", readOnly: true }, verdict: "PATH_NOT_ALLOWED", listed: false,
+      proof: null, rulesHash: null,
     },
     privateKey,
   );
@@ -39,10 +40,10 @@ describe("stamping names", () => {
     expect(() => requireStampableNames("session", "pi😀")).not.toThrow();
   });
   it("signStamp stays the low-level builder and signs an empty rcv", () => {
-    expect(() => signStamp({ svc: "s", inst: "i", rid: "r", ts: 1, sess: "", rcv: "", bind: "b", ext: "", prev: "" }, privateKey)).not.toThrow();
+    expect(() => signStamp({ svc: "s", inst: "i", rid: "r", ts: 1, sess: "", rcv: "", bind: "b", ext: "", proof: "", prev: "" }, privateKey)).not.toThrow();
   });
   it("signStamp signs a pipe in any field: only a route node refuses one", () => {
-    const fields = { svc: "a|b", inst: "a|b", rid: "a|b", ts: 1, sess: "a|b", rcv: "a|b", bind: "a|b", ext: "a|b", prev: "a|b" };
+    const fields = { svc: "a|b", inst: "a|b", rid: "a|b", ts: 1, sess: "a|b", rcv: "a|b", bind: "a|b", ext: "a|b", proof: "a|b", prev: "a|b" };
     expect(signStamp(fields, privateKey)).toMatchObject(fields);
     expect(() => origin("session", "a|b")()).toThrow(/^rcv must be a route node/);
   });

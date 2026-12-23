@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { decode, encode } from "../../src/encoding/b64url.ts";
-import { concat, generateKeyPair, sign, utf8 } from "../../src/crypto/crypto.ts";
+import { generateKeyPair, sign, utf8 } from "../../src/crypto/crypto.ts";
 import { writeToken, writeWire } from "../../src/encoding/jcs.ts";
 import type { JsonValue } from "../../src/encoding/json.ts";
 import { signKeyring } from "../../src/policy/keyring.ts";
@@ -55,13 +55,13 @@ describe("serverPolicyNotAfter", () => {
 describe("checkSessionReply", () => {
   const T = 5;
   /** A request and the attested, entry-key-form reply that answers it. */
-  function handshake(status: "attested" | "unsafe" = "attested", extensions: string[] = []) {
+  function handshake(status: "attested" | "unsafe" = "attested", extensions: string[] = [], services: Record<string, string> = {}) {
     const policy = generateKeyPair();
     const client = generateKeyPair();
     const entry = generateKeyPair();
     const { signedRoot } = buildPolicy([["mcp-entry", "github-tools"]], 8, policy.privateKey, 20);
     const clientRoot = buildPolicy([["pi", "mcp:github.t"]], 8, client.privateKey, 20).signedRoot;
-    const ring = signKeyring({ "mcp-entry": entry.publicKey }, policy.publicKey, policy.privateKey, 10);
+    const ring = signKeyring({ "mcp-entry": entry.publicKey, ...services }, policy.publicKey, policy.privateKey, 10);
     const req: SessionRequest = {
       clientRoot,
       clientPolicyKey: client.publicKey,
@@ -95,8 +95,7 @@ describe("checkSessionReply", () => {
   /** `r` with `edit` applied and signed again by `key`, over every member it then has. */
   const resigned = (r: SessionReply, key: string, edit: Record<string, unknown>): string => {
     const { sig: _sig, ...body } = { ...r, ...edit };
-    const signed = concat(utf8("paztport-session-reply\n"), writeWire(body as JsonValue));
-    return token(body, { sig: encode(sign(key, signed)) });
+    return token(body, { sig: encode(sign(key, "paztport-session-reply\n", writeWire(body as JsonValue))) });
   };
   it("namesEachOutcome", () => {
     const h = handshake();
@@ -104,8 +103,8 @@ describe("checkSessionReply", () => {
     const u = handshake("unsafe");
     expect(checkSessionReply(token(u.reply), u.req, u.pin, "mcp-entry", T)).toBe("UNSAFE");
     expect(checkSessionReply(token(h.reply, { disabled: "x" }), h.req, h.pin, "mcp-entry", T)).toBe("MALFORMED_REPLY");
-    expect(checkSessionReply(token(h.reply, { serverKeyring: { "a/b": "k" } }), h.req, h.pin, "mcp-entry", T)).toBe("MALFORMED_REPLY");
-    expect(() => readSessionReply(token(h.reply, { serverKeyring: { "a/b": "k" } }))).toThrow("member serverKeyring holds a name that is not a route node");
+    expect(checkSessionReply(token(h.reply, { serverKeyring: { "a/b": "mldsa44.AAAA" } }), h.req, h.pin, "mcp-entry", T)).toBe("MALFORMED_REPLY");
+    expect(() => readSessionReply(token(h.reply, { serverKeyring: { "a/b": "mldsa44.AAAA" } }))).toThrow("member serverKeyring holds a name that is not a route node");
     expect(checkSessionReply(writeToken(null), h.req, h.pin, "mcp-entry", T)).toBe("MALFORMED_REPLY");
     expect(checkSessionReply(token(h.reply), h.req, generateKeyPair().publicKey, "mcp-entry", T)).toBe("PIN_MISMATCH");
     expect(checkSessionReply(token(h.reply), h.req, h.pin, "github-tools", T)).toBe("BAD_SIGNATURE");
@@ -149,6 +148,42 @@ describe("checkSessionReply", () => {
     expect(check({ serverEntry: "mcp-entry" })).toBe("MALFORMED_REPLY");
     expect(check({ serverReplyCert: { ...h.reply.serverReplyCert!, note: "added" } })).toBe("MALFORMED_REPLY");
     expect(check({ serverRoot: { ...h.reply.serverRoot!, note: "added" } })).toBe("MALFORMED_REPLY");
+  });
+  // sessions.md, The reply: nor does a reply read "whose serverPolicyKey, or a value of whose serverKeyring, is a
+  // malformed key text"; its certificate is read as a reply certificate, whose key and policy are key texts
+  it("aReplyHoldingAMalformedKeyTextIsMalformed", () => {
+    const h = handshake();
+    const check = (edit: Record<string, unknown>, pin = h.pin) =>
+      checkSessionReply(resigned(h.reply, h.entry, edit), h.req, pin, "mcp-entry", T);
+    const bare = h.pin.slice("ed25519.".length);
+    for (const key of ["", "k", bare, "ed25519.", ".AAAA", "Ed25519.AAAA", `${"a".repeat(33)}.AAAA`, "ed25519.A"]) {
+      // the pin is given as the same text, so step 2 would pass: the reply is refused at step 1
+      expect(check({ serverPolicyKey: key }, key), key).toBe("MALFORMED_REPLY");
+      expect(check({ serverKeyring: { ...h.reply.serverKeyring, other: key } }), key).toBe("MALFORMED_REPLY");
+      expect(check({ serverReplyCert: { ...h.reply.serverReplyCert!, key } }), key).toBe("MALFORMED_REPLY");
+      expect(check({ serverReplyCert: { ...h.reply.serverReplyCert!, policy: key } }), key).toBe("MALFORMED_REPLY");
+    }
+    expect(() => readSessionReply(resigned(h.reply, h.entry, { serverPolicyKey: bare }))).toThrow(new Error("member serverPolicyKey is not a key text"));
+    expect(() => readSessionReply(resigned(h.reply, h.entry, { serverKeyring: { "mcp-entry": bare } })))
+      .toThrow(new Error("member serverKeyring holds a value that is not a key text"));
+  });
+  it("aReplyWhoseKeyringHoldsAKeyTheClientCannotUseReadsAndIsChecked", () => {
+    for (const key of ["mldsa44.AAAA", "ed25519.AAAA"]) {
+      const h = handshake("attested", [], { next: key });
+      expect(readSessionReply(token(h.reply)).serverKeyring.next).toBe(key);
+      expect(checkSessionReply(token(h.reply), h.req, h.pin, "mcp-entry", T), key).toBe("ATTESTED");
+    }
+  });
+  it("nothingVerifiesUnderAPinTheClientCannotUse", () => {
+    // the reply names the pin as its policy key, text for text, so step 2 passes and step 3 fails
+    const h = handshake();
+    const relabelled = `mldsa44.${h.pin.slice("ed25519.".length)}`;
+    for (const pin of [relabelled, "mldsa44.AAAA", "ed25519.AAAA"]) {
+      const reply = resigned(h.reply, h.entry, { serverPolicyKey: pin });
+      expect(checkSessionReply(reply, h.req, pin, "mcp-entry", T), pin).toBe("BAD_SIGNATURE");
+    }
+    // the same bytes under two suite names are two keys
+    expect(checkSessionReply(token(h.reply), h.req, relabelled, "mcp-entry", T)).toBe("PIN_MISMATCH");
   });
   it("neverThrowsOnWhatTheWireCarries", () => {
     const h = handshake();

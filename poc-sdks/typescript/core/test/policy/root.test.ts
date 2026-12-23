@@ -3,8 +3,8 @@
 
 import { describe, expect, it } from "vitest";
 import { decode, encode } from "../../src/encoding/b64url.ts";
-import { generateKeyPair, sha256, sign, utf8 } from "../../src/crypto/crypto.ts";
-import { writeToken } from "../../src/encoding/jcs.ts";
+import { generateKeyPair, sha256, utf8 } from "../../src/crypto/crypto.ts";
+import { canonicalize, writeToken } from "../../src/encoding/jcs.ts";
 import { printFile } from "../../src/encoding/json-file.ts";
 import { MalformedJson } from "../../src/encoding/json-rules.ts";
 import type { JsonValue } from "../../src/encoding/json.ts";
@@ -15,6 +15,7 @@ import {
   readRoot, readRootFile, signRenewedRoot, rootSigningBytes, signRoot, verifyRoot, type SignedRoot,
 } from "../../src/policy/root.ts";
 import { earliestNotAfter, isCurrent, pinnedNotAfter, readNotAfter } from "../../src/policy/validity.ts";
+import { rawSign } from "../helpers/raw-sign.ts";
 
 const POLICY = generateKeyPair();
 const NOT_AFTER = 1_798_761_600_000;
@@ -23,15 +24,38 @@ const ROOT = sha256(utf8("root"));
 
 const signed = () => signRoot(ROOT, "v1", POLICY.privateKey, NOT_AFTER);
 /** A root with no notAfter, signed by the policy key over `rootId|root`. */
-const unwindowed = () => ({ rootId: "v1", root: encode(ROOT), sig: encode(sign(POLICY.privateKey, utf8(`v1|${encode(ROOT)}`))) }) as unknown as SignedRoot;
+const unwindowed = () => ({ rootId: "v1", root: encode(ROOT), sig: encode(rawSign(POLICY.privateKey, utf8(`v1|${encode(ROOT)}`))) }) as unknown as SignedRoot;
 const text = (b: Uint8Array) => Buffer.from(b).toString("utf8");
 
 describe("signed root", () => {
-  it("signs under its own domain prefix", () => {
-    expect(text(rootSigningBytes("v1", "R", NOT_AFTER))).toBe('paztport-root\n{"notAfter":1798761600000,"root":"R","rootId":"v1"}');
-    expect(text(rootSigningBytes("v1", "R", MAX_SAFE))).toBe('paztport-root\n{"notAfter":9007199254740991,"root":"R","rootId":"v1"}');
+  it("signs under its own domain prefix and the suite's name", () => {
+    expect(text(rootSigningBytes("v1", "R", NOT_AFTER, "ed25519"))).toBe('paztport-root\ned25519\n{"notAfter":1798761600000,"root":"R","rootId":"v1"}');
+    expect(text(rootSigningBytes("v1", "R", MAX_SAFE, "ed25519"))).toBe('paztport-root\ned25519\n{"notAfter":9007199254740991,"root":"R","rootId":"v1"}');
+    expect(text(rootSigningBytes("v1", "R", 0, "mldsa44"))).toBe('paztport-root\nmldsa44\n{"notAfter":0,"root":"R","rootId":"v1"}');
     for (const bad of [-1, MAX_SAFE + 1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, undefined]) {
-      expect(() => rootSigningBytes("v1", "R", bad as number), String(bad)).toThrow(TypeError);
+      expect(() => rootSigningBytes("v1", "R", bad as number, "ed25519"), String(bad)).toThrow(TypeError);
+    }
+  });
+
+  it("the signature is the policy key's over those bytes, and no other bytes verify", () => {
+    const r = signed();
+    const over = (bytes: Uint8Array) => ({ ...r, sig: encode(rawSign(POLICY.privateKey, bytes)) });
+    expect(over(rootSigningBytes(r.rootId, r.root, r.notAfter, "ed25519")).sig).toBe(r.sig);
+    // the bytes of an earlier wire version, with no suite line, and the bytes under another suite's name
+    const body = canonicalize({ notAfter: r.notAfter, root: r.root, rootId: r.rootId });
+    expect(verifyRoot(over(utf8(`paztport-root\n${body}`)), POLICY.publicKey)).toBe(false);
+    expect(verifyRoot(over(rootSigningBytes(r.rootId, r.root, r.notAfter, "mldsa44")), POLICY.publicKey)).toBe(false);
+  });
+
+  it("no root verifies under a policy key that cannot be used", () => {
+    const r = signed();
+    const bytes = POLICY.publicKey.slice("ed25519.".length);
+    // the policy key's own Ed25519 signature over the bytes that name the other suite: trying the bytes as an
+    // Ed25519 key would verify it
+    const forged = { ...r, sig: encode(rawSign(POLICY.privateKey, rootSigningBytes(r.rootId, r.root, r.notAfter, "mldsa44"))) };
+    expect(verifyRoot(forged, `mldsa44.${bytes}`)).toBe(false);
+    for (const key of ["mldsa44.AAAA", "ed25519.AAAA", `mldsa44.${bytes}`, bytes, "ed25519.", ""]) {
+      expect(verifyRoot(r, key), key).toBe(false);
     }
   });
 

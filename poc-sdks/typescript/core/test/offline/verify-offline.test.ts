@@ -6,11 +6,11 @@ import { bindPrompt } from "../../src/stamp/binding.ts";
 import { encode } from "../../src/encoding/b64url.ts";
 import { generateKeyPair, randomBytes, utf8 } from "../../src/crypto/crypto.ts";
 import { canonicalize } from "../../src/encoding/jcs.ts";
-import { buildTree } from "../../src/policy/merkle.ts";
+import { buildTree, commitProof } from "../../src/policy/merkle.ts";
 import { commitBlock, EMPTY_BLOCK, makeBlock } from "../../src/stamp/block.ts";
 import { extensionSettings, NO_EXTENSIONS } from "../../src/verify/extensions.ts";
 import { NonceCache } from "../../src/verify/nonce.ts";
-import { signStamp, type Stamp } from "../../src/stamp/stamp.ts";
+import { prevOf, signStamp, type Stamp } from "../../src/stamp/stamp.ts";
 import { verifyChainOffline, type OfflineConfig, type OfflineInput } from "../../src/offline/verify-offline.ts";
 import { NONCE_TTL_MS, verifyChain } from "../../src/verify/verify-chain.ts";
 
@@ -42,9 +42,16 @@ function world() {
   const tree = buildTree([ROUTE, "session/pi/local:write"].map((path) => ({ salt: randomBytes(16), path })), 8, "v1");
   const bind = "step-bind";
   const origin = (over: Fields = {}, key = session.privateKey) =>
-    signStamp({ svc: "session", inst: "pi-1", rid: "rid-1", ts: RUN_TS, sess: "", rcv: "pi", bind: bindPrompt(PROMPT), ext: "", prev: "", ...over }, key);
+    signStamp({ svc: "session", inst: "pi-1", rid: "rid-1", ts: RUN_TS, sess: "", rcv: "pi", bind: bindPrompt(PROMPT), ext: "", proof: "", prev: "", ...over }, key);
+  /** The step's stamp, whose rcv ends the route: it commits to the proof recorded with the chain, the route's own. */
   const step = (o: Stamp, over: Fields = {}, key = pi.privateKey) =>
-    signStamp({ svc: "pi", inst: "pi-1", rid: "rid-1", ts: STEP_TS, sess: "", rcv: RECEIVER, bind, ext: commitBlock(STEP_BLOCK), prev: o.sig, ...over }, key);
+    signStamp(
+      {
+        svc: "pi", inst: "pi-1", rid: "rid-1", ts: STEP_TS, sess: "", rcv: RECEIVER, bind, ext: commitBlock(STEP_BLOCK),
+        proof: commitProof(tree.proofFor(ROUTE)), prev: prevOf(o.sig), ...over,
+      },
+      key,
+    );
   const chain = (stepOver: Fields = {}, originOver: Fields = {}) => {
     const o = origin(originOver);
     return [o, step(o, stepOver)];
@@ -105,6 +112,7 @@ describe("verifyChainOffline", () => {
       ["7", "EXPIRED", verifyChainOffline(w.input(w.chain()), w.cfg({ runMaxAgeMs: 999 }))],
       ["7", "PROMPT_MISMATCH", verifyChainOffline(w.input(w.chain(), { prompt: "other" }), w.cfg())],
       ["8", "BINDING_MISMATCH", verifyChainOffline(w.input(w.chain(), { expectedBind: "zz" }), w.cfg())],
+      ["8b", "PROOF_MISMATCH", verifyChainOffline(w.input(w.chain(), { proof: null }), w.cfg())],
       ["9a", "EXTENSION_MISMATCH", verifyChainOffline(w.input(w.chain(), { blocks: [] }), w.cfg())],
       ["9b", "EXTENSION_NOT_ALLOWED", verifyChainOffline(w.input(w.chain()), w.cfg({ extensions: extensionSettings([], ["other"]) }))],
       ["11", "REPLAY", verifyChainOffline(w.input(w.chain()), spent)],
@@ -112,8 +120,70 @@ describe("verifyChainOffline", () => {
     for (const [check, reason, r] of cases) {
       expect([check, r.reason, r.suspectSvc, r.suspectInst, r.handOver]).toEqual([check, reason, "", "", null]);
     }
+    // check 12 names the last signer, as it does live for a call with no peer: its stamp committed to the proof judged
     const denied = verifyChainOffline(w.input(w.chain({ rcv: "local:bash" }), { receiver: "local:bash" }), w.cfg());
-    expect(denied).toEqual({ ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "", suspectInst: "", handOver: null });
+    expect(denied).toEqual({ ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "pi", suspectInst: "pi-1", handOver: null });
+  });
+
+  // verification.md, Offline verification, row 8b: "Runs as it does live, on the proof recorded with the chain. A
+  // chain recorded with no proof is one that received none."
+  it("theProofRecordedIsHeldToTheStampThatSignedForIt", () => {
+    const w = world();
+    const mismatch = { ok: false, reason: "PROOF_MISMATCH", suspectSvc: "", suspectInst: "", handOver: null };
+    const seen = new Set<string>();
+    // recorded with no proof, with another route's, and with one that does not read, beside a stamp that commits
+    expect(verifyChainOffline(w.input(w.chain(), { proof: null }), w.cfg({ seen }))).toEqual(mismatch);
+    expect(verifyChainOffline(w.input(w.chain(), { proof: w.tree.proofFor("session/pi/local:write") }), w.cfg({ seen }))).toEqual(mismatch);
+    expect(verifyChainOffline(w.input(w.chain(), { proof: "junk" }), w.cfg({ seen }))).toEqual(mismatch);
+    expect(verifyChainOffline({ ...w.input(w.chain()), proof: "not*base64url" }, w.cfg({ seen }))).toEqual(mismatch);
+    // recorded with a proof beside a stamp that commits to none
+    expect(verifyChainOffline(w.input(w.chain({ proof: "" })), w.cfg({ seen }))).toEqual(mismatch);
+    // none of them spent the record's key: the chain as it was signed verifies afterwards
+    expect(seen.size).toBe(0);
+    expect(verifyChainOffline(w.input(w.chain()), w.cfg({ seen })).reason).toBe("OK");
+  });
+
+  it("aChainRecordedWithNoProofBesideAStampThatCommitsToNoneIsAnUnprovenRoute", () => {
+    const w = world();
+    const unproven = { ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "pi", suspectInst: "pi-1", handOver: null };
+    expect(verifyChainOffline(w.input(w.chain({ proof: "" }), { proof: null }), w.cfg())).toEqual(unproven);
+    // a proof that does not read is none recorded
+    expect(verifyChainOffline(w.input(w.chain({ proof: "" }), { proof: "junk" }), w.cfg())).toEqual(unproven);
+  });
+
+  it("onlyTheStampWhoseRcvEndsTheRouteIsCompared", () => {
+    const w = world();
+    // the origin's own commitment is to a proof this verifier never sees
+    expect(verifyChainOffline(w.input(w.chain({}, { proof: "anything" })), w.cfg()).reason).toBe("OK");
+    // with the receiver off the route the stamp before the last is the one compared, and the last stamp's is not
+    const route = buildTree([{ salt: randomBytes(16), path: "session/pi" }], 8, "v1");
+    const roots = [{ root: route.root, rootId: route.rootId, notAfter: Infinity }];
+    const proof = route.proofFor("session/pi");
+    const off = { proof, receiverInRoute: false };
+    const committed = w.chain({ proof: "" }, { proof: commitProof(proof) });
+    expect(verifyChainOffline(w.input(committed, off), w.cfg({ roots })).reason).toBe("OK");
+    expect(verifyChainOffline(w.input(w.chain({ proof: commitProof(proof) }), off), w.cfg({ roots })).reason).toBe("PROOF_MISMATCH");
+    // a chain of one stamp, with the receiver off the route, has no stamp that signed for the proof
+    const alone = w.origin({ rcv: RECEIVER, proof: commitProof(proof) });
+    const one = { blocks: null, expectedBind: bindPrompt(PROMPT), recordedTs: { last: RUN_TS, run: new Set([RUN_TS]) } };
+    const seen = new Set<string>();
+    expect(verifyChainOffline(w.input([alone], { ...one, ...off }), w.cfg({ roots, seen })).reason).toBe("PROOF_MISMATCH");
+    expect(seen.size).toBe(0);
+    // the same stamp, its receiver on the route, ends the route itself
+    const call = buildTree([{ salt: randomBytes(16), path: `session/${RECEIVER}` }], 8, "v1");
+    const whole = w.origin({ rcv: RECEIVER, proof: commitProof(call.proofFor(`session/${RECEIVER}`)) });
+    const callRoots = [{ root: call.root, rootId: call.rootId, notAfter: Infinity }];
+    expect(verifyChainOffline(w.input([whole], { ...one, proof: call.proofFor(`session/${RECEIVER}`) }), w.cfg({ roots: callRoots })).reason).toBe("OK");
+  });
+
+  it("check8bComesAfterTheBindingAndBeforeTheBlocks", () => {
+    const w = world();
+    expect(verifyChainOffline(w.input(w.chain(), { proof: null, expectedBind: "zz" }), w.cfg()).reason).toBe("BINDING_MISMATCH");
+    expect(verifyChainOffline(w.input(w.chain(), { proof: null, prompt: "other" }), w.cfg()).reason).toBe("PROMPT_MISMATCH");
+    expect(verifyChainOffline(w.input(w.chain(), { proof: null, blocks: [] }), w.cfg()).reason).toBe("PROOF_MISMATCH");
+    const spent = w.cfg();
+    verifyChainOffline(w.input(w.chain()), spent);
+    expect(verifyChainOffline(w.input(w.chain(), { proof: null }), spent).reason).toBe("PROOF_MISMATCH");
   });
 
   it("theFirstFailureInTheLiveOrderIsReported", () => {
@@ -179,8 +249,10 @@ describe("verifyChainOffline", () => {
     expect(r.reason).toBe("OK");
     expect([...r.handOver!.keys()]).toEqual(["example"]);
     expect(r.handOver!.get("example")).toEqual([{ svc: "session", items: null }, { svc: "pi", items: [{ note: "n1" }] }]);
-    const denied = verifyChainOffline(w.input(w.chain(), { proof: null }), w.cfg({ extensions: extensionSettings(["example"]) }));
-    expect(denied.handOver).toBeNull();
+    const denied = verifyChainOffline(w.input(w.chain({ proof: "" }), { proof: null }), w.cfg({ extensions: extensionSettings(["example"]) }));
+    expect([denied.reason, denied.handOver]).toEqual(["PATH_NOT_ALLOWED", null]);
+    const dropped = verifyChainOffline(w.input(w.chain(), { proof: null }), w.cfg({ extensions: extensionSettings(["example"]) }));
+    expect([dropped.reason, dropped.handOver]).toEqual(["PROOF_MISMATCH", null]);
   });
 
   it("recordedTimesMustAgree", () => {
@@ -260,8 +332,12 @@ describe("verifyChainOffline", () => {
     expect(verifyChainOffline(w.input(w.chain()), w.cfg({ seen })).reason).toBe("OK");
     // a chain whose route is not proven did reach the replay check: its key is spent
     const other = new Set<string>();
-    expect(verifyChainOffline(w.input(w.chain(), { proof: null }), w.cfg({ seen: other })).reason).toBe("PATH_NOT_ALLOWED");
+    expect(verifyChainOffline(w.input(w.chain({ proof: "" }), { proof: null }), w.cfg({ seen: other })).reason).toBe("PATH_NOT_ALLOWED");
     expect(other.size).toBe(1);
+    // one whose recorded proof is not the one its stamp signed for did not
+    const dropped = new Set<string>();
+    expect(verifyChainOffline(w.input(w.chain(), { proof: null }), w.cfg({ seen: dropped })).reason).toBe("PROOF_MISMATCH");
+    expect(dropped.size).toBe(0);
   });
 
   it("theSharedChecksGiveTheLiveVerifiersCodes", () => {
@@ -293,6 +369,13 @@ describe("verifyChainOffline", () => {
       [w.chain(), { blocks: [] }],
       [w.chain(), { blocks: "!" }],
       [w.chain(), { proof: "junk" }],
+      [w.chain(), { proof: null }],
+      [w.chain(), { proof: w.tree.proofFor("session/pi/local:write") }],
+      [w.chain({ proof: "" }), {}],
+      [w.chain({ proof: "" }), { proof: null }],
+      [w.chain({ proof: "" }), { proof: "junk" }],
+      [w.chain({ proof: "" }, { proof: "x" }), { proof: null }],
+      [[o], { receiverInRoute: false }],
       [w.chain(), { receiver: "local:bash" }],
       [w.chain({ rcv: "local:bash" }), { receiver: "local:bash" }],
       [w.chain(), {}],
@@ -302,10 +385,10 @@ describe("verifyChainOffline", () => {
     }
   });
 
-  it("aStampWhoseVersionIsNotFourIsChainMissing", () => {
+  it("aStampWhoseVersionIsNotFiveIsChainMissing", () => {
     const w = world();
     const [o, s] = w.chain() as [Stamp, Stamp];
-    for (const v of [1, 2, 3, 5]) {
+    for (const v of [1, 2, 3, 4, 6]) {
       for (const odd of [[{ ...o, v }, s], [o, { ...s, v }], [{ ...o, v }, { ...s, v }]]) {
         expect(verifyChainOffline(w.input(odd), w.cfg())).toMatchObject({ reason: "CHAIN_MISSING" });
         const { chain, expectedBind, blocks, proof, receiver, receiverInRoute } = w.input(odd);
@@ -391,7 +474,8 @@ describe("verifyChainOffline", () => {
     const other = buildTree([ROUTE].map((path) => ({ salt: randomBytes(16), path })), 8, "v2");
     const roots = [root(STEP_TS - 1), { root: other.root, rootId: other.rootId, notAfter: STEP_TS }];
     expect(verifyChainOffline(w.input(w.chain()), w.cfg({ roots })).reason).toBe("PATH_NOT_ALLOWED");
-    expect(verifyChainOffline(w.input(w.chain(), { proof: other.proofFor(ROUTE) }), w.cfg({ roots })).reason).toBe("OK");
+    const underOther = w.chain({ proof: commitProof(other.proofFor(ROUTE)) });
+    expect(verifyChainOffline(w.input(underOther, { proof: other.proofFor(ROUTE) }), w.cfg({ roots })).reason).toBe("OK");
   });
 
   it("aKeyringWhoseKeysAreNotAMapGivesNoKeyAndNeverThrows", () => {

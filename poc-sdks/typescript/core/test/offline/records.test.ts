@@ -5,16 +5,16 @@
 // verification's recorded call, response and handshake.
 
 import { describe, expect, it } from "vitest";
-import { generateKeyPair, randomBytes, sign, utf8 } from "../../src/crypto/crypto.ts";
-import { signKeyring } from "../../src/policy/keyring.ts";
-import { buildTree } from "../../src/policy/merkle.ts";
+import { generateKeyPair, isKeyText, randomBytes, utf8 } from "../../src/crypto/crypto.ts";
+import { keyringSigningBytes, signKeyring, verifyKeyring, type SignedKeyring } from "../../src/policy/keyring.ts";
+import { buildTree, commitProof } from "../../src/policy/merkle.ts";
 import { rootSigningBytes, signRoot, type SignedRoot } from "../../src/policy/root.ts";
 import { bindResponse, verifyResponse } from "../../src/session/attestation.ts";
 import { signReplyCert } from "../../src/session/reply-cert.ts";
 import { deriveSessionId, newNonce, signSessionReply, type SessionReply, type SessionRequest } from "../../src/session/session.ts";
 import { bindPrompt, bindResult } from "../../src/stamp/binding.ts";
 import { commitBlock, EMPTY_BLOCK } from "../../src/stamp/block.ts";
-import { signStamp, type Stamp } from "../../src/stamp/stamp.ts";
+import { prevOf, signingBytes, signStamp, type Stamp } from "../../src/stamp/stamp.ts";
 import { nonceKey } from "../../src/verify/nonce.ts";
 import { NO_EXTENSIONS, recordExtensionSettings } from "../../src/verify/extensions.ts";
 import { canonicalize, writeToken } from "../../src/encoding/jcs.ts";
@@ -22,6 +22,7 @@ import { encode } from "../../src/encoding/b64url.ts";
 import type { JsonValue } from "../../src/encoding/json.ts";
 import { verifyChainOffline } from "../../src/offline/verify-offline.ts";
 import { callInSession, newRecordSet, recordedSession, type RecordedHandshake } from "../../src/offline/records.ts";
+import { rawSign } from "../helpers/raw-sign.ts";
 
 const ENTRY = "mcp-entry";
 const NOW = 1_767_225_600_000;
@@ -37,7 +38,10 @@ type Windows = { cert: number; clientRoot: number; clientKeyring: number; server
  */
 function handshake(o: {
   form?: "entry-key" | "policy-key"; windows?: Partial<Windows>; status?: "attested" | "unsafe";
-  /** Services the client keyring signs beside session and pi. */
+  /**
+   * Services the client keyring signs beside session and pi. A key that is not a key text is one `signKeyring`
+   * refuses: the keyring is then signed by hand, over the same bytes.
+   */
   services?: Record<string, string>;
   /** The client root's text in place of the tree's, signed as it stands. */
   clientRootText?: string;
@@ -55,10 +59,17 @@ function handshake(o: {
     ? signRoot(clientTree.root, "c1", clientPolicy.privateKey, w.clientRoot)
     : {
         rootId: "c1", root: o.clientRootText, notAfter: w.clientRoot,
-        sig: encode(sign(clientPolicy.privateKey, rootSigningBytes("c1", o.clientRootText, w.clientRoot))),
+        sig: encode(rawSign(clientPolicy.privateKey, rootSigningBytes("c1", o.clientRootText, w.clientRoot, "ed25519"))),
       };
   const clientServices = { session: session.publicKey, pi: pi.publicKey, ...o.services };
-  const clientRing = signKeyring(clientServices, clientPolicy.publicKey, clientPolicy.privateKey, w.clientKeyring);
+  const clientRing: SignedKeyring = Object.values(clientServices).every(isKeyText)
+    ? signKeyring(clientServices, clientPolicy.publicKey, clientPolicy.privateKey, w.clientKeyring)
+    : {
+        policy: clientPolicy.publicKey, services: clientServices, notAfter: w.clientKeyring,
+        sig: encode(rawSign(
+          clientPolicy.privateKey, keyringSigningBytes(clientPolicy.publicKey, clientServices, w.clientKeyring, "ed25519"),
+        )),
+      };
   const request: SessionRequest = {
     clientRoot,
     clientPolicyKey: clientPolicy.publicKey,
@@ -275,11 +286,17 @@ describe("recordedSession: what a recorded handshake opened", () => {
 
 /**
  * A two-stamp call chain in `sess`, its last stamp at `ts`, signed by the handshake's client keys: the origin by
- * session, the hop by `by`, signed with pi's key whoever it names.
+ * session, the hop by `by`, signed with pi's key whoever it names. The hop commits to the proof `checkCall` sends.
  */
 function call(h: ReturnType<typeof handshake>, ts: number, sess = h.reply.sess, by = "pi") {
-  const origin = signStamp({ svc: "session", inst: "pi-1", rid: "rid-1", ts: ts - 1, sess, rcv: by, bind: bindPrompt("p"), ext: "", prev: "" }, h.session.privateKey);
-  const hop = signStamp({ svc: by, inst: "pi-1", rid: "rid-1", ts, sess, rcv: "orders", bind: "call-bind", ext: "", prev: origin.sig }, h.pi.privateKey);
+  const origin = signStamp({ svc: "session", inst: "pi-1", rid: "rid-1", ts: ts - 1, sess, rcv: by, bind: bindPrompt("p"), ext: "", proof: "", prev: "" }, h.session.privateKey);
+  const hop = signStamp(
+    {
+      svc: by, inst: "pi-1", rid: "rid-1", ts, sess, rcv: "orders", bind: "call-bind", ext: "",
+      proof: commitProof(h.clientTree.proofFor("session/pi/orders")), prev: prevOf(origin.sig),
+    },
+    h.pi.privateKey,
+  );
   return [origin, hop];
 }
 
@@ -344,15 +361,78 @@ describe("callConfig: the config a recorded session gives its calls", () => {
     expect(cfg.seen).toBe(given.seen);
   });
 
-  it("callConfigLeavesOutAKeyThatDoesNotParse", () => {
-    const h = handshake({ services: { orders: "not-a-key" } });
+  // "The client policy key signed their text, so a key there that cannot be used can stand in a signed request: it is
+  // kept and verifies nothing, so a stamp under it is BAD_SIGNATURE"
+  it.each([
+    ["in a suite this SDK does not implement", "mldsa44.AAAA"],
+    ["whose bytes are not a key of its suite", "ed25519.AAAA"],
+  ])("callConfigKeepsAKey %s, and it verifies nothing", (_name, key) => {
+    const h = handshake({ services: { orders: key } });
     const s = recordedSession(h.recorded);
-    // the policy key signed the keyring's text, so the session is attested
+    // the request reads, and the policy key signed the keyring's text, so the session is attested
     expect(s.attested).toBe(true);
-    expect(Object.keys(s.callConfig(given)!.keyrings[0]!.keys).sort()).toEqual(["pi", "session"]);
+    expect(s.callConfig(given)!.keyrings).toEqual([{ keys: { ...h.request.clientKeyring, orders: key }, notAfter: Infinity }]);
     // a call by pi verifies, and one under orders's key is BAD_SIGNATURE
     expect(checkCall(h, call(h, NOW), NOW, new Set()).reason).toBe("OK");
     expect(checkCall(h, call(h, NOW, h.reply.sess, "orders"), NOW, new Set()).reason).toBe("BAD_SIGNATURE");
+  });
+
+  it("aKeyHoldingAClientKeysBytesUnderAnotherSuiteVerifiesNothing", () => {
+    // orders's key text is pi's key bytes under a suite this SDK does not implement, and the stamp is pi's own
+    // Ed25519 signature over the signed bytes that name that suite: trying the bytes as an Ed25519 key would verify it
+    const h = handshake();
+    const relabelled = `mldsa44.${h.pi.publicKey.slice("ed25519.".length)}`;
+    const cfg = recordedSession(h.recorded).callConfig(given)!;
+    const ringWith = (orders: string) => [{ keys: { ...h.request.clientKeyring, orders }, notAfter: Infinity }];
+    const [origin, hop] = call(h, NOW, h.reply.sess, "orders") as [Stamp, Stamp];
+    const { sig: _sig, ...fields } = hop;
+    const forged = { ...fields, sig: encode(rawSign(h.pi.privateKey, signingBytes(fields, "mldsa44"))) };
+    const check = (chain: Stamp[], keyrings: ReturnType<typeof ringWith>) => verifyChainOffline(
+      {
+        chain: writeToken(chain), expectedBind: "call-bind", blocks: null,
+        proof: writeToken(h.clientTree.proofFor("session/pi/orders")), receiver: "orders", receiverInRoute: true,
+        rid: "rid-1", recordedTs: { last: NOW }, prompt: "p",
+      },
+      { ...cfg, seen: new Set<string>(), keyrings, nonceKey: nonceKey(["rid-1", "call-1", "req"]) },
+    ).reason;
+    expect(check([origin, forged], ringWith(relabelled))).toBe("BAD_SIGNATURE");
+    expect(check([origin, hop], ringWith(relabelled))).toBe("BAD_SIGNATURE");
+    // under the key text that names ed25519 the hop's stamp is signed, and only its route is not the policy's
+    expect(check([origin, hop], ringWith(h.pi.publicKey))).toBe("PATH_NOT_ALLOWED");
+    expect(check([origin, forged], ringWith(h.pi.publicKey))).toBe("BAD_SIGNATURE");
+  });
+
+  // "A malformed key is another matter: the request that holds one does not read, so the session it opened is not
+  // attested, and a call made in it has no result here, as in any session that is not attested."
+  it.each([
+    ["text that names no suite", "not-a-key"],
+    ["a key as an earlier wire version wrote it", generateKeyPair().publicKey.slice("ed25519.".length)],
+    ["a suite and no bytes", "ed25519."],
+  ])("aRequestHoldingAMalformedKey, %s, DoesNotReadSoItsSessionIsNotAttested", (_name, key) => {
+    const h = handshake({ services: { orders: key } });
+    // the client policy key did sign this keyring, and the reply binds it: only its reading fails
+    const ring = {
+      policy: h.request.clientPolicyKey, services: h.request.clientKeyring, sig: h.request.clientKeyringSig,
+      notAfter: h.request.clientKeyringNotAfter,
+    };
+    expect(ring.services.orders).toBe(key);
+    expect(verifyKeyring(ring, h.clientPolicy.publicKey)).toBe(true);
+    const s = recordedSession(h.recorded);
+    expect(s.attested).toBe(false);
+    expect(s.attestedAt(NOW)).toBe(false);
+    expect(s.callConfig(given)).toBeUndefined();
+    expect(callInSession(s, "OK", NOW)).toBeUndefined();
+    // the server's side is judged on its own, so a response's limit stands
+    expect(s.responseNotAfter).toBe(FAR);
+  });
+
+  it("aRequestWhoseClientPolicyKeyIsMalformedDoesNotReadSoItsSessionIsNotAttested", () => {
+    const h = handshake();
+    expect(recordedSession(h.recorded).callConfig(given)).toBeDefined();
+    const bare = h.request.clientPolicyKey.slice("ed25519.".length);
+    const s = recordedSession({ ...h.recorded, request: token({ ...h.request, clientPolicyKey: bare }) });
+    expect(s.attested).toBe(false);
+    expect(s.callConfig(given)).toBeUndefined();
   });
 
   it("aRootThatDoesNotDecodeProvesNoRoute", () => {
@@ -435,8 +515,8 @@ const RESPONSE_CALL = { rid: "rid-1", callId: "call-1", receiver: "pi" };
 function response(h: ReturnType<typeof handshake>) {
   const body: Record<string, unknown> = { content: [{ type: "text", text: "done" }] };
   const resultHash = bindResult(body);
-  const s0 = signStamp({ svc: ENTRY, inst: "e-1", rid: "rid-1", ts: NOW, sess: h.reply.sess, rcv: "tools", bind: "b0", ext: commitBlock(EMPTY_BLOCK), prev: "" }, h.entry.privateKey);
-  const s1 = signStamp({ svc: "tools", inst: "t-1", rid: "rid-1", ts: NOW, sess: h.reply.sess, rcv: "pi", bind: bindResponse(resultHash, "call-1"), ext: commitBlock(EMPTY_BLOCK), prev: s0.sig }, h.entry.privateKey);
+  const s0 = signStamp({ svc: ENTRY, inst: "e-1", rid: "rid-1", ts: NOW, sess: h.reply.sess, rcv: "tools", bind: "b0", ext: commitBlock(EMPTY_BLOCK), proof: commitProof(h.serverTree.proofFor("mcp-entry/tools")), prev: "" }, h.entry.privateKey);
+  const s1 = signStamp({ svc: "tools", inst: "t-1", rid: "rid-1", ts: NOW, sess: h.reply.sess, rcv: "pi", bind: bindResponse(resultHash, "call-1"), ext: commitBlock(EMPTY_BLOCK), proof: "", prev: prevOf(s0.sig) }, h.entry.privateKey);
   const proof = h.serverTree.proofFor("mcp-entry/tools");
   return { body, att: writeToken({ blocks: [EMPTY_BLOCK, EMPTY_BLOCK], chain: [s0, s1], proof, resultHash } as unknown as JsonValue) };
 }

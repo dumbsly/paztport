@@ -9,8 +9,7 @@ import { createHash, createPrivateKey, createPublicKey, sign as nodeSign, verify
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { verify } from "../src/crypto/crypto.ts";
-import { strictEncodings } from "../src/crypto/ed25519-strict.ts";
+import { strictEncodings, verifyStrict } from "../src/crypto/ed25519-strict.ts";
 import { decode } from "../src/encoding/b64url.ts";
 import { vectorsEd25519Text } from "./vectors-ed25519-export.ts";
 
@@ -91,7 +90,7 @@ describe("ed25519.json", () => {
   });
 
   it.each(vectors.cases)("$name", (c) => {
-    expect(verify(c.publicKey, decode(c.message), decode(c.signature))).toBe(c.valid);
+    expect(verifyStrict(c.publicKey, decode(c.message), decode(c.signature))).toBe(c.valid);
   });
 
   it("theLibraryAloneDisagreesOnlyWhereTheCheckIsNeeded", () => {

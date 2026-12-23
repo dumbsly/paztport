@@ -7,14 +7,14 @@ import { describe, expect, it } from "vitest";
 import { generateKeyPair, randomBytes } from "../../src/crypto/crypto.ts";
 import { influenceBlock, type InfluenceEntry } from "../../src/influence/influence.ts";
 import type { LocalVerdict, Resolved } from "../../src/local/local-decision.ts";
-import { stampLocalStep } from "../../src/local/local-step.ts";
+import { localReceiver, localStepBind, stampLocalStep, type LocalStepFields } from "../../src/local/local-step.ts";
 import { parseLocalRules, rulesHash, type LocalRules } from "../../src/policy/local-rules.ts";
 import { writeToken } from "../../src/encoding/jcs.ts";
 import type { JsonValue } from "../../src/encoding/json.ts";
-import { buildTree, type MerkleProof } from "../../src/policy/merkle.ts";
+import { buildTree, commitProof, type MerkleProof } from "../../src/policy/merkle.ts";
 import { bindPrompt } from "../../src/stamp/binding.ts";
 import { commitBlock, EMPTY_BLOCK, makeBlock, type Block } from "../../src/stamp/block.ts";
-import { signStamp, type Stamp } from "../../src/stamp/stamp.ts";
+import { prevOf, signStamp, type Stamp } from "../../src/stamp/stamp.ts";
 import { verifyRecordedLocalStep, type LocalStepClient, type RecordedLocalStep } from "../../src/offline/local-step.ts";
 
 const RUN_TS = 1_000;
@@ -53,33 +53,43 @@ function world() {
     signStamp(
       {
         svc: "session", inst: "pi-1", rid: "rid-1", ts: RUN_TS, sess: "", rcv: "pi", bind: bindPrompt(PROMPT),
-        ext: commitBlock(ORIGIN_BLOCK), prev: "", ...over,
+        ext: commitBlock(ORIGIN_BLOCK), proof: "", prev: "", ...over,
       },
       session.privateKey,
     );
   /**
-   * A step the gate signed for `d`, its proof the tree's for the tool's route when `routeAllowed`. `block` is the
-   * client hop's block, the session's influence by default, and `blocks` the token recorded in place of the two signed.
+   * A step the gate signed for `d`, its proof the tree's for the tool's route when `routeAllowed`. The step's stamp
+   * commits to `stamped`, that proof by default, and `proof` is the one recorded beside the step, by default the one
+   * stamped. A stamp that commits to a proof for a route recorded as not listed, or to none for one recorded as
+   * listed, is one the gate does not sign: it is signed here by hand. `block` is the client hop's block, the session's
+   * influence by default, and `blocks` the token recorded in place of the two signed.
    */
   type StepOver = {
-    key?: string; ts?: number; proof?: MerkleProof | null; originOver?: Partial<Omit<Stamp, "v" | "sig">>;
-    block?: Block; blocks?: string | null;
+    key?: string; ts?: number; stamped?: MerkleProof | null; proof?: MerkleProof | null;
+    originOver?: Partial<Omit<Stamp, "v" | "sig">>; block?: Block; blocks?: string | null;
   };
   const step = (d: Partial<Decision> = {}, o: StepOver = {}): RecordedLocalStep => {
     const decision: Decision = { tool: "read", callId: "tc-1", input: { path: "notes.md" }, resolved: READ, verdict: "OK", routeAllowed: true, rulesHash: rulesHash(RULES), ...d };
     const first = origin(o.originOver);
     const ts = o.ts ?? STEP_TS;
     const block = o.block ?? influenceBlock(INFLUENCE);
-    const stamp = stampLocalStep(
-      {
-        svc: "pi", inst: "pi-1", rid: "rid-1", ts, prev: first.sig, toolName: decision.tool, callId: decision.callId, input: decision.input,
-        resolved: decision.resolved, verdict: decision.verdict, listed: decision.routeAllowed,
-        rulesHash: decision.rulesHash, block,
-      },
-      o.key ?? pi.privateKey,
-    );
     const listed = decision.routeAllowed ? tree.proofFor(`session/pi/local:${decision.tool}`) : null;
-    const proof = Object.hasOwn(o, "proof") ? o.proof! : listed;
+    const stamped = Object.hasOwn(o, "stamped") ? o.stamped! : listed;
+    const fields: LocalStepFields = {
+      svc: "pi", inst: "pi-1", rid: "rid-1", ts, prev: prevOf(first.sig), toolName: decision.tool, callId: decision.callId,
+      input: decision.input, resolved: decision.resolved, verdict: decision.verdict, listed: decision.routeAllowed,
+      proof: stamped, rulesHash: decision.rulesHash, block,
+    };
+    const stamp = decision.routeAllowed === (stamped !== null)
+      ? stampLocalStep(fields, o.key ?? pi.privateKey)
+      : signStamp(
+        {
+          svc: fields.svc, inst: fields.inst, rid: fields.rid, ts, sess: "", rcv: localReceiver(fields.toolName),
+          bind: localStepBind(fields), ext: commitBlock(block), proof: commitProof(stamped), prev: fields.prev,
+        },
+        o.key ?? pi.privateKey,
+      );
+    const proof = Object.hasOwn(o, "proof") ? o.proof! : stamped;
     const { tool, input } = decision;
     return {
       tool, input, callId: decision.callId, decision: decisionToken(decision), rid: "rid-1", now: ts,
@@ -216,20 +226,46 @@ describe("verifyRecordedLocalStep", () => {
     expect(w.check(w.step({ routeAllowed: false }), w.client({ rootNotAfter: 0 })).reason).toBe("POLICY_EXPIRED");
   });
 
-  // "Then the route verdict and proof the client recorded for the step MUST be what its chain proves (PROOF_MISMATCH)"
-  it("aRouteVerdictOrProofTheChainDoesNotProveIsProofMismatch", () => {
+  // "its check 8b holds the step's stamp to the proof recorded for the step, "" where none is (PROOF_MISMATCH)"
+  it("aRecordedProofThatIsNotTheOneTheStampSignedForIsProofMismatchAndSpendsNoKey", () => {
     const w = world();
-    // listed, but the proof recorded does not prove the route
-    expect(w.check(w.step({}, { proof: null })).reason).toBe("PROOF_MISMATCH");
-    expect(w.check(w.step({}, { proof: w.tree.proofFor("session/pi/local:write") })).reason).toBe("PROOF_MISMATCH");
-    // proven, but recorded as not listed
-    expect(w.check(w.step({ resolved: NOTHING, verdict: "PATH_NOT_ALLOWED", routeAllowed: false }, { proof: w.tree.proofFor("session/pi/local:read") })).reason).toBe(
-      "PROOF_MISMATCH",
-    );
-    // not listed and not proven, but carrying a proof
-    expect(
-      w.check(w.step({ tool: "bash", input: {}, resolved: NOTHING, verdict: "PATH_NOT_ALLOWED", routeAllowed: false }, { proof: w.tree.proofFor("session/pi/local:read") })).reason,
-    ).toBe("PROOF_MISMATCH");
+    const read = w.tree.proofFor("session/pi/local:read");
+    const unlisted = { resolved: NOTHING, verdict: "PATH_NOT_ALLOWED", routeAllowed: false } as const;
+    const records = [
+      // listed, and recorded with no proof or with another route's
+      w.step({}, { proof: null }),
+      w.step({}, { proof: w.tree.proofFor("session/pi/local:write") }),
+      // recorded as not listed, its stamp holding "", yet recorded with a proof: of its own route, and of another's
+      w.step(unlisted, { proof: read }),
+      w.step({ ...unlisted, tool: "bash", input: {} }, { proof: read }),
+      // a stamp that commits to a proof, recorded with none
+      w.step(unlisted, { stamped: read, proof: null }),
+    ];
+    for (const record of records) {
+      const seen = new Set<string>();
+      expect(w.check(record, w.client(), seen)).toEqual({ reason: "PROOF_MISMATCH" });
+      expect(seen.size).toBe(0);
+    }
+    // the step as its gate recorded it verifies afterwards: the refused record spent nothing
+    const seen = new Set<string>();
+    expect(w.check(w.step({}, { proof: null }), w.client(), seen).reason).toBe("PROOF_MISMATCH");
+    expect(w.check(w.step(), w.client(), seen)).toEqual({ reason: "OK", verdict: "OK" });
+  });
+
+  // "Then the route verdict the client recorded for the step MUST be what its chain proves (PROOF_MISMATCH); the
+  // recorded proof needs no second comparison, since check 8b held the stamp to it"
+  it("aRouteVerdictTheChainDoesNotProveIsProofMismatch", () => {
+    const w = world();
+    const read = w.tree.proofFor("session/pi/local:read");
+    const write = w.tree.proofFor("session/pi/local:write");
+    // recorded as listed, with the proof its stamp committed to, which does not prove the route
+    const seen = new Set<string>();
+    expect(w.check(w.step({}, { stamped: write }), w.client(), seen)).toEqual({ reason: "PROOF_MISMATCH" });
+    // the chain reached its nonce check: only the route was not proven
+    expect([...seen]).toEqual(['["rid-1","tc-1","local"]']);
+    // proven, by the proof its stamp committed to, but recorded as not listed
+    const unlisted = { resolved: NOTHING, verdict: "PATH_NOT_ALLOWED", routeAllowed: false } as const;
+    expect(w.check(w.step(unlisted, { stamped: read })).reason).toBe("PROOF_MISMATCH");
   });
 
   // "the rulesHash the step signed MUST be the client's (RULES_MISMATCH)"

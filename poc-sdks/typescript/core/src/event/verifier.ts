@@ -6,7 +6,7 @@ import { readWireBytes } from "../encoding/json.ts";
 import { JSON_LIMITS } from "../encoding/json-rules.ts";
 import { utf8, verify } from "../crypto/crypto.ts";
 import { bool, exactly, int, object, str } from "../internal/fields.ts";
-import { EVENT_ID_TTL_MS, EVENT_WINDOW_MS, eventSigningBytes, type EventEnvelope } from "./envelope.ts";
+import { EVENT_DOMAIN, EVENT_ID_TTL_MS, EVENT_WINDOW_MS, type EventEnvelope } from "./envelope.ts";
 
 /** A rejection event as the responder reads it; `suspectSvc` and `suspectInst` are "" when the result names no one. */
 export type ResponderEvent = { reason: string; suspectSvc: string; suspectInst: string; rid: string; audit: boolean; ts: number; eventId: string };
@@ -79,8 +79,9 @@ function copyKeyrings(keyrings: unknown): ReadonlyMap<string, string>[] {
 /** Decides whether an event body may reach whatever acts on it: a signed envelope from an allowed signer, fresh, and not seen before; every failure is a typed refusal that changes nothing, and nothing here throws on hostile input. */
 export function createEventVerifier(opts: {
   /**
-   * One or more keyrings, service name to public key, copied at construction (a TypeError unless a non-empty array
-   * of objects); a signer's key is looked up by own name in each.
+   * One or more keyrings, service name to public key, a key text, copied at construction (a TypeError unless a
+   * non-empty array of objects); a signer's key is looked up by own name in each. A signer whose only keys cannot be
+   * used is BAD_SIGNATURE, not UNKNOWN_SIGNER.
    */
   keyrings: readonly Readonly<Record<string, string>>[];
   allowedSigners: readonly string[];
@@ -106,8 +107,9 @@ export function createEventVerifier(opts: {
       } catch {
         return { refusal: "BAD_SIGNATURE", signer: envelope.signer };
       }
-      const signed = eventSigningBytes(envelope.payload);
-      if (![...keys].some((key) => verify(key, signed, signature))) {
+      // a key that cannot be used is the signer's key still: it verifies nothing, so the signer is known and refused
+      const payload = utf8(envelope.payload);
+      if (![...keys].some((key) => verify(key, EVENT_DOMAIN, payload, signature))) {
         return { refusal: "BAD_SIGNATURE", signer: envelope.signer };
       }
       let bytes: Uint8Array;

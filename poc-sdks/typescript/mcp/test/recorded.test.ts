@@ -3,8 +3,8 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  INFLUENCE, bindPrompt, buildTree, commitBlock, extensionSettings, generateKeyPair, influenceBlock,
-  makeBlock, nonceKey, randomBytes, recordedCallReason, signStamp, writeBlocks, writeToken,
+  INFLUENCE, bindPrompt, buildTree, commitBlock, commitProof, extensionSettings, generateKeyPair, influenceBlock,
+  makeBlock, nonceKey, prevOf, randomBytes, recordedCallReason, signStamp, writeBlocks, writeToken,
 } from "@paztport/core";
 import type { Block, InfluenceEntry, JsonValue, OfflineConfig, RecordedSession } from "@paztport/core";
 import {
@@ -34,17 +34,22 @@ function world() {
     seen,
     extensions: extensionSettings([INFLUENCE]),
   });
+  /**
+   * A recorded tools/call. The calling hop's stamp holds `committed`, by default the commitment to the proof recorded
+   * with the call.
+   */
   const params = (
     callId = "call-1",
     args: Record<string, unknown> = { title: "t" },
     times = { run: RUN_TS, call: CALL_TS },
     rcv = `mcp:github.${TOOL}`,
     blocks: readonly Block[] = BLOCKS,
+    committed = commitProof(tree.proofFor(ROUTE)),
   ): Record<string, unknown> => {
-    const mk = (svc: string, r: string, ts: number, bind: string, ext: string, prev: string) =>
-      signStamp({ svc, inst: `${svc}-1`, rid: "rid-1", ts, sess: SESS, rcv: r, bind, ext, prev }, harness.privateKey);
-    const s0 = mk("session", "pi", times.run, bindPrompt(PROMPT), commitBlock(blocks[0]!), "");
-    const s1 = mk("pi", rcv, times.call, bindMcpCall(TOOL, callId, args), commitBlock(blocks[1]!), s0.sig);
+    const mk = (svc: string, r: string, ts: number, bind: string, ext: string, proof: string, prev: string) =>
+      signStamp({ svc, inst: `${svc}-1`, rid: "rid-1", ts, sess: SESS, rcv: r, bind, ext, proof, prev }, harness.privateKey);
+    const s0 = mk("session", "pi", times.run, bindPrompt(PROMPT), commitBlock(blocks[0]!), "", "");
+    const s1 = mk("pi", rcv, times.call, bindMcpCall(TOOL, callId, args), commitBlock(blocks[1]!), committed, prevOf(s0.sig));
     return {
       name: TOOL,
       arguments: args,
@@ -111,9 +116,9 @@ describe("verifyRecordedCall", () => {
     expect(verifyRecordedCall(w.params(), { ...w.call, stampedAt: CALL_TS + 1 }, w.cfg()).result.reason).toBe("TIME_MISMATCH");
   });
 
-  it("aStampWhoseVersionIsNotFourIsChainMissing", () => {
+  it("aStampWhoseVersionIsNotFiveIsChainMissing", () => {
     const w = world();
-    for (const v of [1, 2, 3, 5]) {
+    for (const v of [1, 2, 3, 4, 6]) {
       for (const at of [0, 1]) {
         const p = w.params();
         const meta = p._meta as Record<string, string>;
@@ -144,22 +149,49 @@ describe("verifyRecordedCall", () => {
 
   it("aRecordedTokenThatDoesNotReadGetsItsReadersRefusal", () => {
     const w = world();
-    const reason = (edit: (m: Record<string, unknown>) => void) => {
-      const p = w.params();
+    const reason = (edit: (m: Record<string, unknown>) => void, p = w.params()) => {
       edit(p._meta as Record<string, unknown>);
       return verifyRecordedCall(p, w.call, w.cfg()).result.reason;
     };
+    /** The call recorded by a hop whose stamp commits to no proof. */
+    const uncommitted = () => w.params("call-1", { title: "t" }, undefined, undefined, undefined, "");
     const edited = (m: Record<string, unknown>, name: string, edit: (value: any) => unknown) => {
       m[name] = retoken(m[name] as string, edit);
     };
     expect(reason((m) => edited(m, META_CHAIN, (c) => [c[0], { ...c[1], ts: -1 }]))).toBe("CHAIN_MISSING");
     expect(reason((m) => edited(m, META_CHAIN, (c) => [c[0], { ...c[1], extra: 1 }]))).toBe("CHAIN_MISSING");
     expect(reason((m) => edited(m, META_EXTENSIONS, (blocks) => [blocks[0], { ...blocks[1], extra: 1 }]))).toBe("EXTENSION_MISMATCH");
-    expect(reason((m) => edited(m, META_PROOF, (proof) => ({ ...proof, extra: 1 })))).toBe("PATH_NOT_ALLOWED");
+    // a proof that does not read is no proof recorded: not the one the hop's stamp signed for, and beside a stamp
+    // that commits to none, a route that is not proven
+    expect(reason((m) => edited(m, META_PROOF, (proof) => ({ ...proof, extra: 1 })))).toBe("PROOF_MISMATCH");
+    expect(reason((m) => edited(m, META_PROOF, (proof) => ({ ...proof, extra: 1 })), uncommitted())).toBe("PATH_NOT_ALLOWED");
     // a recorded member that is not a token gets the same refusals
     expect(reason((m) => { m[META_CHAIN] = []; })).toBe("CHAIN_MISSING");
     expect(reason((m) => { m[META_EXTENSIONS] = BLOCKS; })).toBe("EXTENSION_MISMATCH");
-    expect(reason((m) => { m[META_PROOF] = {}; })).toBe("PATH_NOT_ALLOWED");
+    expect(reason((m) => { m[META_PROOF] = {}; })).toBe("PROOF_MISMATCH");
+    expect(reason((m) => { m[META_PROOF] = {}; }, uncommitted())).toBe("PATH_NOT_ALLOWED");
+  });
+
+  // verification.md, Offline verification, row 8b: "Runs as it does live, on the proof recorded with the chain. A
+  // chain recorded with no proof is one that received none."
+  it("aCallRecordedWithoutTheProofItsHopSignedForIsProofMismatchAndSpendsNoKey", () => {
+    const w = world();
+    const seen = new Set<string>();
+    const p = w.params();
+    const { [META_PROOF]: _dropped, ...noProof } = p._meta as Record<string, unknown>;
+    expect(verifyRecordedCall({ ...p, _meta: noProof }, w.call, w.cfg(seen)).result).toEqual({
+      ok: false, reason: "PROOF_MISMATCH", suspectSvc: "", suspectInst: "", handOver: null,
+    });
+    expect(seen.size).toBe(0);
+    expect(verifyRecordedCall(p, w.call, w.cfg(seen)).result.reason).toBe("OK");
+    // recorded with none by a hop that committed to none: the route is not proven, and the hop is named
+    const none = w.params("call-1", { title: "t" }, undefined, undefined, undefined, "");
+    const { [META_PROOF]: _none, ...meta } = none._meta as Record<string, unknown>;
+    expect(verifyRecordedCall({ ...none, _meta: meta }, w.call, w.cfg()).result).toEqual({
+      ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "pi", suspectInst: "pi-1", handOver: null,
+    });
+    // and a proof recorded beside that stamp is one it did not sign for
+    expect(verifyRecordedCall(none, w.call, w.cfg()).result.reason).toBe("PROOF_MISMATCH");
   });
 
   it("aCallIsAReplayAnywhereInTheRecordSet", () => {

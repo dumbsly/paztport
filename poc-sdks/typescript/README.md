@@ -44,24 +44,37 @@ if (!checked.result.ok) throw new Error(checked.result.reason);   // a reason co
 
 ## @paztport/core
 
-The protocol, with no transport: base64url, Ed25519 and SHA-256 helpers, canonical JSON, version 4 stamps and
-chains, the blocks that carry extensions' claims, the salted Merkle tree, signed roots and keyrings, reply
+The protocol, with no transport: base64url and SHA-256 helpers, key texts and the one signature suite, `ed25519`,
+canonical JSON, version 5 stamps and chains, the blocks that carry extensions' claims, the salted Merkle tree, signed roots and keyrings, reply
 certificates, policy building, reason codes, the replay cache, prompt binding, sessions, local tool rules and the
 verdict for a local tool call, local steps, the live chain verifier (`verifyChain`), the extension `influence`, and
-`keyFileText`, which trims a key file's text of the JSON whitespace around it and nothing else. For responders,
+`keyFileText`, which trims a key file's text of the JSON whitespace around it and nothing else, with `keyTextOf`,
+which also refuses text that is not a key text, as a key file from an earlier wire version is. For responders,
 `signEvent` signs an event, `createEventVerifier` checks a received body (strictly: the envelope and payload must be
 JCS bytes) and `isAttributable` says whether the responder may act on it. Offline verification of a recorded run
 (`verifyChainOffline`) is here too, and shares its checks with the live verifier; the agents demo's `npm run verify`
 uses it.
 
-It implements protocol version 4, as the [spec](../spec/README.md) defines it, for MCP only, and replays
-[`v4.json`](../spec/README.md#v4json). The TypeScript SDK has no HTTP binding and no delivery key (the Java and Go
+It implements protocol version 5, as the [spec](../spec/README.md) defines it, for MCP only, and replays
+[`v5.json`](../spec/README.md#v5json). The TypeScript SDK has no HTTP binding and no delivery key (the Java and Go
 SDKs have both), and it neither names nor confirms operations over HTTP, nor reads their keys (the Java SDK does all
 three; the Go SDK names operations and reads their keys, but does not confirm them). Its verifier does accept an
 operation in an `rcv`.
 
-- **Version 4 only.** `STAMP_VERSION` is 4, and the live and offline chain verifiers take version 4 stamps only: a
-  chain holding a stamp whose `v` is anything else is malformed, `CHAIN_MISSING`.
+- **Version 5 only.** `STAMP_VERSION` is 5, and the live and offline chain verifiers take version 5 stamps only: a
+  chain holding a stamp whose `v` is anything else, version 4 included, is malformed, `CHAIN_MISSING`.
+- **Keys are key texts.** Every signature key is a string, `<suite>.<base64url>`
+  ([wire.md](../spec/wire.md#suites)): `generateKeyPair` makes `ed25519` keys, `isKeyText` checks the grammar alone,
+  and `isUsablePublicKey` says whether this SDK can verify under a key. `sign(privateKey, domain, body)` and
+  `verify(publicKey, domain, body, signature)` build the signed bytes themselves, the domain prefix, the suite's name
+  and the body (`signedBytes`), so no caller joins a prefix to a message. A reader refuses an object that holds a
+  malformed key text; a key in a suite the SDK does not implement reads, and verifies nothing. Key material from
+  version 4, a key with no suite, is refused: make new keys with the keygen.
+- **A stamp commits to its proof.** `commitProof(proof)` is the commitment a stamp's `proof` holds, `""` for none,
+  and every writer sets it from the proof it sends: `stampToolCall` from the call's route proof, `stampLocalStep`
+  from the step's recorded proof, `McpServerSession.attest` on the entry's stamp, and `""` on an origin and on a
+  response stamp. `prevOf(sig)` is the link a stamp holds to the one before it. The verifiers refuse a proof that is
+  not the one its stamp signed for with `PROOF_MISMATCH` (check 8b), before the peer and the nonce.
 - **Tokens in, tokens out.** The SDK has no JSON library: it reads every Paztport object from bytes with its
   own strict reader, and writes it as its JCS bytes ([wire.md](../spec/wire.md#json)). `writeToken` writes an
   object's token, the base64url of those bytes, and `readToken` reads one; `readWireBytes` reads wire bytes,
@@ -216,7 +229,7 @@ package's exports imports from it, so the core's verifier carries influence's it
   owner?, cid?)` builds a client's own entry, refusing what Java's constructor refuses: a class that is not one of the
   four, an empty `owner`, and a lone surrogate or a noncharacter in any member.
 
-`v4.json`'s member `influence` pins these functions: its replay calls `entryOf`, `labelOf`, `publicWriteRefused`,
+`v5.json`'s member `influence` pins these functions: its replay calls `entryOf`, `labelOf`, `publicWriteRefused`,
 `decideVerifiedCall`, `readRequestInfluence`, `responseEntries` and `recordedCallReason`.
 
 ## @paztport/mcp

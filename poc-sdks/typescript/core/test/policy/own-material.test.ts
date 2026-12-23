@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { generateKeyPair, sign, utf8 } from "../../src/crypto/crypto.ts";
+import { generateKeyPair, utf8 } from "../../src/crypto/crypto.ts";
 import { canonicalize } from "../../src/encoding/jcs.ts";
 import { printFile } from "../../src/encoding/json-file.ts";
 import { MalformedJson } from "../../src/encoding/json-rules.ts";
@@ -19,6 +19,7 @@ import { buildPolicy } from "../../src/policy/policy.ts";
 import { readRootFile } from "../../src/policy/root.ts";
 import { readReplyCertFile, signReplyCert } from "../../src/session/reply-cert.ts";
 import { encode } from "../../src/encoding/b64url.ts";
+import { rawSign } from "../helpers/raw-sign.ts";
 
 /** Valid until 2100-01-01. */
 const FAR = 4_102_444_800_000;
@@ -76,10 +77,10 @@ describe("checkOwnMaterial", () => {
   it("refusesMaterialWithoutNotAfterAsItRefusesAWindowThatIsNotAnInteger", () => {
     const { m, policyPrivateKey } = material();
     // each signed over its other fields alone, so only the missing window refuses it
-    const keyringSig = encode(sign(policyPrivateKey, utf8("paztport-keyring\n" + canonicalize({ policy: m.policyPublicKey, services: m.keyring }))));
+    const keyringSig = encode(rawSign(policyPrivateKey, utf8("paztport-keyring\ned25519\n" + canonicalize({ policy: m.policyPublicKey, services: m.keyring }))));
     const { keyringNotAfter: _k, ...noRingWindow } = { ...m, keyringSig };
     const { notAfter: _r, ...root } = m.signedRoot;
-    const noRootWindow = { ...m, signedRoot: { ...root, sig: encode(sign(policyPrivateKey, utf8(`${root.rootId}|${root.root}`))) } };
+    const noRootWindow = { ...m, signedRoot: { ...root, sig: encode(rawSign(policyPrivateKey, utf8(`${root.rootId}|${root.root}`))) } };
     const notAnInteger = { ...m, keyringNotAfter: 1.5, signedRoot: { ...m.signedRoot, notAfter: 1.5 } };
     expect(checkOwnMaterial(noRingWindow as unknown as OwnMaterial, 1)).toEqual([{ subject: "keyring", kind: "DOES_NOT_VERIFY" }]);
     expect(checkOwnMaterial(noRootWindow as unknown as OwnMaterial, 1)).toEqual([{ subject: "root", kind: "DOES_NOT_VERIFY" }]);

@@ -5,8 +5,9 @@ import { describe, expect, it } from "vitest";
 import { encode } from "../../src/encoding/b64url.ts";
 import { writeWire } from "../../src/encoding/jcs.ts";
 import { generateKeyPair, sign, utf8 } from "../../src/crypto/crypto.ts";
-import { eventSigningBytes, signEvent, type EventEnvelope } from "../../src/event/envelope.ts";
+import { EVENT_DOMAIN, eventSigningBytes, signEvent, type EventEnvelope } from "../../src/event/envelope.ts";
 import { createEventVerifier, type EventOutcome } from "../../src/event/verifier.ts";
+import { rawSign } from "../helpers/raw-sign.ts";
 
 const NOW = 1_000_000;
 const payment = generateKeyPair();
@@ -76,12 +77,55 @@ describe("event verifier", () => {
 
   it("refusesASignatureWithoutTheDomainPrefix", () => {
     const payload = encode(utf8(eventJson(NOW, "a")));
-    const sig = encode(sign(payment.privateKey, utf8(payload)));
+    const sig = encode(rawSign(payment.privateKey, utf8(payload)));
     expect(refusalOf(setup().auth.accept(wire({ signer: "payment", payload, sig })))).toBe("BAD_SIGNATURE");
+    const noPrefix = encode(rawSign(payment.privateKey, utf8(`ed25519\n${payload}`)));
+    expect(refusalOf(setup().auth.accept(wire({ signer: "payment", payload, sig: noPrefix })))).toBe("BAD_SIGNATURE");
   });
 
-  it("signsTheDomainPrefixedPayloadText", () => {
-    expect(new TextDecoder().decode(eventSigningBytes("abc"))).toBe("paztport-event\nabc");
+  it("refusesASignatureWithoutTheSuiteLine", () => {
+    // the bytes an earlier wire version signed: the prefix, then the payload
+    const payload = encode(utf8(eventJson(NOW, "a")));
+    const sig = encode(rawSign(payment.privateKey, utf8(`paztport-event\n${payload}`)));
+    expect(refusalOf(setup().auth.accept(wire({ signer: "payment", payload, sig })))).toBe("BAD_SIGNATURE");
+    const otherSuite = encode(rawSign(payment.privateKey, eventSigningBytes(payload, "mldsa44")));
+    expect(refusalOf(setup().auth.accept(wire({ signer: "payment", payload, sig: otherSuite })))).toBe("BAD_SIGNATURE");
+    const suited = encode(rawSign(payment.privateKey, utf8(`paztport-event\ned25519\n${payload}`)));
+    expect(setup().auth.accept(wire({ signer: "payment", payload, sig: suited }))).toHaveProperty("event");
+  });
+
+  it("signsThePrefixThenTheSuiteThenThePayloadText", () => {
+    expect(new TextDecoder().decode(eventSigningBytes("abc", "ed25519"))).toBe("paztport-event\ned25519\nabc");
+    const env = signEvent("payment", eventJson(NOW, "a"), payment.privateKey);
+    expect(env.sig).toBe(encode(rawSign(payment.privateKey, eventSigningBytes(env.payload, "ed25519"))));
+  });
+
+  it("aSignerWhoseOnlyKeyCannotBeUsedIsBadSignatureNotUnknownSigner", () => {
+    // verification.md, Receiving an event, checks 3 and 4: some keyring has a key for the signer, whether or not the
+    // responder can use it, and a key that cannot be used verifies nothing
+    const body = envelope("payment", payment, eventJson(NOW, "a"));
+    const bare = payment.publicKey.slice("ed25519.".length);
+    for (const key of ["mldsa44.AAAA", "ed25519.AAAA", `mldsa44.${bare}`]) {
+      const only = createEventVerifier({ keyrings: [{ payment: key }], allowedSigners: ["payment"], now: () => NOW });
+      expect(only.accept(body), key).toEqual({ refusal: "BAD_SIGNATURE", signer: "payment" });
+      // beside a key the responder can use, the signer's event is accepted
+      const beside = createEventVerifier({
+        keyrings: [{ payment: key }, { payment: payment.publicKey }], allowedSigners: ["payment"], now: () => NOW,
+      });
+      expect(beside.accept(body), key).toHaveProperty("event");
+    }
+    // a signer with no key in any keyring is the one that is unknown
+    const none = createEventVerifier({ keyrings: [{ search: "mldsa44.AAAA" }], allowedSigners: ["payment"], now: () => NOW });
+    expect(none.accept(body)).toEqual({ refusal: "UNKNOWN_SIGNER", signer: "payment" });
+  });
+
+  it("aSignatureMadeOverAnotherSuitesNameDoesNotVerifyUnderThatSuitesKeyText", () => {
+    // the signer's own key bytes under a suite the responder does not implement: trying them as ed25519 would verify
+    const payload = encode(utf8(eventJson(NOW, "a")));
+    const sig = encode(rawSign(payment.privateKey, eventSigningBytes(payload, "mldsa44")));
+    const relabelled = `mldsa44.${payment.publicKey.slice("ed25519.".length)}`;
+    const auth = createEventVerifier({ keyrings: [{ payment: relabelled }], allowedSigners: ["payment"], now: () => NOW });
+    expect(refusalOf(auth.accept(wire({ signer: "payment", payload, sig })))).toBe("BAD_SIGNATURE");
   });
 
   it("refusesAStaleEventAndAFutureEvent", () => {
@@ -276,7 +320,7 @@ describe("event verifier", () => {
     const { auth } = setup();
     const sign2 = (bytes: Uint8Array) => {
       const payload = encode(bytes);
-      return wire({ signer: "payment", payload, sig: encode(sign(payment.privateKey, eventSigningBytes(payload))) });
+      return wire({ signer: "payment", payload, sig: encode(sign(payment.privateKey, EVENT_DOMAIN, utf8(payload))) });
     };
     const json = utf8(eventJson(NOW, "a"));
     expect(refusalOf(auth.accept(sign2(Uint8Array.from([0xef, 0xbb, 0xbf, ...json]))))).toBe("MALFORMED_EVENT");

@@ -3,8 +3,9 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  INFLUENCE, NONCE_TTL_MS, NonceCache, bindResponse, bindResult, buildTree, commitBlock, extensionSettings, generateKeyPair,
-  influenceBlock, newContentId, randomBytes, readAttestation, signStamp, writeToken,
+  INFLUENCE, NONCE_TTL_MS, NonceCache, bindResponse, bindResult, buildTree, commitBlock, commitProof, encode,
+  extensionSettings, generateKeyPair, influenceBlock, newContentId, prevOf, randomBytes, readAttestation, signStamp,
+  writeToken,
 } from "@paztport/core";
 import type { ContentLabel, JsonValue, VerifierConfig } from "@paztport/core";
 import { META_ATTESTATION, verifyMcpResponse } from "../src/index.ts";
@@ -39,11 +40,13 @@ function world() {
   const response = (): Record<string, unknown> => {
     const body: Record<string, unknown> = { content: [{ type: "text", text: "hello" }] };
     const resultHash = bindResult(body);
-    const mk = (svc: string, rcv: string, bind: string, ext: string, prev: string) =>
-      signStamp({ svc, inst: svc + "-1", rid: "rid-1", ts: NOW, sess: SESS, rcv, bind, ext, prev }, keys.privateKey);
-    const s0 = mk("mcp-entry", "github-tools", "b0", commitBlock(blocks[0]!), "");
-    const s1 = mk("github-tools", "pi", bindResponse(resultHash, "call-1"), commitBlock(blocks[1]!), s0.sig);
-    const attestation = { blocks, chain: [s0, s1], proof: tree.proofFor(ROUTE), resultHash };
+    const mk = (svc: string, rcv: string, bind: string, ext: string, proof: string, prev: string) =>
+      signStamp({ svc, inst: svc + "-1", rid: "rid-1", ts: NOW, sess: SESS, rcv, bind, ext, proof, prev }, keys.privateKey);
+    // the entry's stamp, which hands to the last signer, commits to the proof the attestation carries
+    const proof = tree.proofFor(ROUTE);
+    const s0 = mk("mcp-entry", "github-tools", "b0", commitBlock(blocks[0]!), commitProof(proof), "");
+    const s1 = mk("github-tools", "pi", bindResponse(resultHash, "call-1"), commitBlock(blocks[1]!), "", prevOf(s0.sig));
+    const attestation = { blocks, chain: [s0, s1], proof, resultHash };
     return { ...body, _meta: { [META_ATTESTATION]: writeToken(attestation as unknown as JsonValue) } };
   };
   return { keys, tree, cfg, labels, response };
@@ -110,6 +113,23 @@ describe("verifyMcpResponse", () => {
     }
     expect(verifyMcpResponse({ _meta: "x" }, CALL, w.cfg()).reason).toBe("CHAIN_MISSING");
   });
+  // verification.md, A response, on the client: the stamp before the last commits to the attestation's proof
+  it("anAttestationWhoseProofIsNotTheOneTheEntrySignedForIsProofMismatchAndSpendsNoKey", () => {
+    const w = world();
+    const cfg = w.cfg();
+    const resp = w.response();
+    const token = (resp._meta as Record<string, string>)[META_ATTESTATION]!;
+    const withProof = (proof: unknown) =>
+      ({ ...resp, _meta: { [META_ATTESTATION]: retoken(token, (att) => ({ ...att, proof })) } });
+    const mismatch = { ok: false, reason: "PROOF_MISMATCH", suspectSvc: "", suspectInst: "", handOver: null };
+    expect(verifyMcpResponse(withProof(w.tree.proofFor("mcp-entry/other")), CALL, cfg)).toEqual(mismatch);
+    // a proof whose salt is 15 bytes reads, as step 1 of the proof checks is all a reader makes: it is another proof
+    const shortSalt = { ...w.tree.proofFor(ROUTE), leafSalt: encode(randomBytes(15)) };
+    expect(verifyMcpResponse(withProof(shortSalt), CALL, cfg)).toEqual(mismatch);
+    expect(cfg.nonces.size).toBe(0);
+    // the response as the server sent it is not a replay afterwards
+    expect(verifyMcpResponse(resp, CALL, cfg).reason).toBe("OK");
+  });
   it("nothingIsHandedOverOnFailure", () => {
     const w = world();
     const r = verifyMcpResponse(w.response(), CALL, w.cfg({ sess: "other" }));
@@ -142,9 +162,9 @@ describe("verifyMcpResponse", () => {
     expect(verifyMcpResponse(w.response(), { ...CALL, callId: "a\nb" }, w.cfg()).reason).toBe("CHAIN_MISSING");
     expect(verifyMcpResponse(w.response(), { ...CALL, rid: 1 as unknown as string, callId: "c" }, w.cfg()).reason).toBe("CHAIN_MISSING");
   });
-  it("aStampWhoseVersionIsNotFourIsChainMissing", () => {
+  it("aStampWhoseVersionIsNotFiveIsChainMissing", () => {
     const w = world();
-    for (const v of [1, 2, 3, 5]) {
+    for (const v of [1, 2, 3, 4, 6]) {
       for (const at of [0, 1]) {
         const resp = w.response();
         const meta = resp._meta as Record<string, string>;

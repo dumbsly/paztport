@@ -9,6 +9,7 @@ import {
   buildPolicy,
   buildSessionReply,
   commitBlock,
+  commitProof,
   EMPTY_BLOCK,
   extensionSettings,
   generateKeyPair,
@@ -20,6 +21,7 @@ import {
   NO_EXTENSIONS,
   NonceCache,
   NONCE_TTL_MS,
+  prevOf,
   readBlocks,
   readChain,
   readProof,
@@ -229,18 +231,18 @@ const RESULT: CallToolResult = { content: [{ type: "text", text: "hello" }] };
 
 /**
  * `RESULT` attested by the session's server hops as McpServerSession attests one, but committing to `blocks`, so a
- * test can send blocks no SDK server writes.
+ * test can send blocks no SDK server writes. The entry's stamp commits to the route proof the attestation carries.
  */
 function attestedWith(s: ReturnType<typeof attestedSession>, callId: string, args: Record<string, unknown>, blocks: readonly [Block, Block]) {
   const resultHash = bindResult(RESULT);
   const base = { rid: RID, ts: Date.now(), inst: "mock-github-1", sess: s.reply.sess };
   const keys = s.policy.signingKeys;
   const s0 = signStamp(
-    { ...base, svc: "mcp-entry", rcv: "github-tools", bind: bindMcpCall("list_issues", callId, args), ext: commitBlock(blocks[0]), prev: "" },
+    { ...base, svc: "mcp-entry", rcv: "github-tools", bind: bindMcpCall("list_issues", callId, args), ext: commitBlock(blocks[0]), proof: commitProof(s.policy.routeProof), prev: "" },
     keys["mcp-entry"]!,
   );
   const s1 = signStamp(
-    { ...base, svc: "github-tools", rcv: "pi", bind: bindResponse(resultHash, callId), ext: commitBlock(blocks[1]), prev: s0.sig },
+    { ...base, svc: "github-tools", rcv: "pi", bind: bindResponse(resultHash, callId), ext: commitBlock(blocks[1]), proof: "", prev: prevOf(s0.sig) },
     keys["github-tools"]!,
   );
   const attestation = { blocks, chain: [s0, s1], proof: s.policy.routeProof, resultHash };
@@ -491,7 +493,7 @@ describe("stampToolCall", () => {
     expect(Object.keys(params._meta)).toEqual([META_CHAIN, META_PROOF, META_EXTENSIONS, META_CALL_ID]);
     const [origin, hop] = readChain(params._meta[META_CHAIN]!);
     expect(origin!.svc).toBe("session");
-    expect(hop).toMatchObject({ svc: "pi", rid: RID, sess: s.reply.sess, prev: origin!.sig, ext: commitBlock(influenceBlock(entries)) });
+    expect(hop).toMatchObject({ svc: "pi", rid: RID, sess: s.reply.sess, prev: prevOf(origin!.sig), ext: commitBlock(influenceBlock(entries)) });
     expect(readProof(params._meta[META_PROOF]!)).toEqual(toolCallProof(s.client.proofs, CLIENT_HOPS, "github", "list_issues"));
     const blocks = readBlocks(params._meta[META_EXTENSIONS]!);
     expect(blocks.map((b) => ({ items: { ...b.items }, requires: b.requires }))).toEqual([
@@ -550,7 +552,34 @@ describe("stampToolCall", () => {
     const chain = readChain(_meta[META_CHAIN]!);
     expect(origin).toEqual(before);
     expect(chain[0]).toEqual(origin);
-    expect(chain[1]).toMatchObject({ v: 4, svc: "pi", rcv: "mcp:github.create_pull_request", prev: origin.sig });
+    expect(chain[1]).toMatchObject({ v: 5, svc: "pi", rcv: "mcp:github.create_pull_request", prev: prevOf(origin.sig) });
+  });
+  // wire.md, The proof commitment: an MCP call's stamp commits to the proof sent with it, and a run's origin stamp,
+  // minted with no proof, holds ""
+  it("theHopCommitsToTheProofItSendsAndTheOriginToNone", () => {
+    const s = attestedSession();
+    const params = stampedParams(s, "list_issues", { owner: "o" }, "call-1");
+    const [origin, hop] = readChain(params._meta[META_CHAIN]!);
+    const sent = readProof(params._meta[META_PROOF]!);
+    expect(hop!.proof).toBe(commitProof(sent));
+    expect(hop!.proof).not.toBe("");
+    expect(origin!.proof).toBe("");
+    // another tool's call commits to that tool's proof
+    const other = stampedParams(s, "create_pull_request", { title: "t" }, "call-2");
+    const otherHop = readChain(other._meta[META_CHAIN]!)[1]!;
+    expect(otherHop.proof).toBe(commitProof(readProof(other._meta[META_PROOF]!)));
+    expect(otherHop.proof).not.toBe(hop!.proof);
+  });
+  it("aCallWhoseProofWasDroppedOrSwappedOnTheWayIsProofMismatchAtTheServer", () => {
+    const s = attestedSession();
+    const params = stampedParams(s, "list_issues", { owner: "o" }, "call-1");
+    const { [META_PROOF]: _dropped, ...noProof } = params._meta;
+    expect(s.server.checkCall({ ...params, _meta: noProof })).toMatchObject({ reason: "PROOF_MISMATCH", caller: "" });
+    const other = toolCallProof(s.client.proofs, CLIENT_HOPS, "github", "create_pull_request")!;
+    const swapped = { ...params, _meta: { ...params._meta, [META_PROOF]: writeToken(other) } };
+    expect(s.server.checkCall(swapped).reason).toBe("PROOF_MISMATCH");
+    // neither spent the call's nonce key: the call as it was sent verifies afterwards
+    expect(s.server.checkCall(params).reason).toBe("OK");
   });
   describe("refusesANameThatIsNotARouteNode", () => {
     const s = attestedSession();
@@ -748,10 +777,16 @@ describe("readToolResult", () => {
     }
   });
   it("offlineOnlyReasonIsNotAServerVerdict", () => {
-    for (const reason of ["TIME_MISMATCH", "PROMPT_MISMATCH", "OUTSIDE_SESSION", "PROOF_MISMATCH", "RULES_MISMATCH", "VERDICT_MISMATCH"]) {
+    for (const reason of ["TIME_MISMATCH", "PROMPT_MISMATCH", "OUTSIDE_SESSION", "RULES_MISMATCH", "VERDICT_MISMATCH"]) {
       const r = readToolResult({ ...RESULT, _meta: { "paztport/verdict": writeToken({ reason }) } }, UNSAFE);
       expect(r).toEqual({ kind: "refused", verdict: "UNKNOWN", influence: { kind: "none" } });
     }
+  });
+  it("proofMismatchIsAServerVerdict", () => {
+    // verification.md, A verdict, on the client: PROOF_MISMATCH is among the codes a client keeps, as a live
+    // verifier gives it at check 8b
+    const r = readToolResult({ ...RESULT, isError: true, _meta: { "paztport/verdict": writeToken({ reason: "PROOF_MISMATCH" }) } }, UNSAFE);
+    expect(r).toEqual({ kind: "refused", verdict: "PROOF_MISMATCH", influence: { kind: "none" } });
   });
   it("auditVerdictIsReadAsAnOrdinaryResult", () => {
     const raw = { ...RESULT, _meta: { "paztport/verdict": writeToken({ reason: "INFLUENCE_DENIED", audit: true }) } };

@@ -7,10 +7,10 @@ import { bindResult } from "../../src/stamp/binding.ts";
 import { commitBlock, EMPTY_BLOCK, makeBlock, type Block } from "../../src/stamp/block.ts";
 import { encode } from "../../src/encoding/b64url.ts";
 import { generateKeyPair, randomBytes, sha256, utf8 } from "../../src/crypto/crypto.ts";
-import { buildTree } from "../../src/policy/merkle.ts";
+import { buildTree, commitProof, type MerkleProof } from "../../src/policy/merkle.ts";
 import { NonceCache } from "../../src/verify/nonce.ts";
 import { canonicalize, writeToken } from "../../src/encoding/jcs.ts";
-import { signStamp } from "../../src/stamp/stamp.ts";
+import { prevOf, signStamp } from "../../src/stamp/stamp.ts";
 import type { JsonValue } from "../../src/encoding/json.ts";
 import { extensionSettings, recordExtensionSettings } from "../../src/verify/extensions.ts";
 import { NONCE_TTL_MS, type VerifierConfig } from "../../src/verify/verify-chain.ts";
@@ -45,18 +45,24 @@ function world() {
     extensions: extensionSettings(["example"]),
     ...over,
   });
-  /** A response as the server signs it, its stamps naming github-tools and then the calling client. */
+  /**
+   * A response as the server signs it, its stamps naming github-tools and then the calling client. The entry's stamp,
+   * which hands to the last signer, commits to `o.entry`, the attestation's proof unless given, and the response
+   * stamp holds `o.last`, "" unless given.
+   */
   const response = (
     blocks: readonly Block[] = BLOCKS,
     callId = "call-1",
+    o: { proof?: MerkleProof; entry?: string; last?: string } = {},
   ): { body: Record<string, unknown>; att: Att } => {
     const body: Record<string, unknown> = { content: [{ type: "text", text: "hello" }] };
     const resultHash = bindResult(body);
-    const mk = (svc: string, rcv: string, bind: string, ext: string, prev: string) =>
-      signStamp({ svc, inst: svc + "-1", rid: "rid-1", ts: NOW, sess: SESS, rcv, bind, ext, prev }, keys.privateKey);
-    const s0 = mk("mcp-entry", "github-tools", "b0", commitBlock(blocks[0]!), "");
-    const s1 = mk("github-tools", "pi", bindResponse(resultHash, callId), commitBlock(blocks[1]!), s0.sig);
-    const att = { blocks: [...blocks], chain: [s0, s1], proof: tree.proofFor(ROUTE), resultHash };
+    const proof = o.proof ?? tree.proofFor(ROUTE);
+    const mk = (svc: string, rcv: string, bind: string, ext: string, committed: string, prev: string) =>
+      signStamp({ svc, inst: svc + "-1", rid: "rid-1", ts: NOW, sess: SESS, rcv, bind, ext, proof: committed, prev }, keys.privateKey);
+    const s0 = mk("mcp-entry", "github-tools", "b0", commitBlock(blocks[0]!), o.entry ?? commitProof(proof), "");
+    const s1 = mk("github-tools", "pi", bindResponse(resultHash, callId), commitBlock(blocks[1]!), o.last ?? "", prevOf(s0.sig));
+    const att = { blocks: [...blocks], chain: [s0, s1], proof, resultHash };
     return { body, att: JSON.parse(JSON.stringify(att)) as Att };
   };
   return { keys, tree, cfg, response };
@@ -197,9 +203,9 @@ describe("verifyResponse", () => {
     const call = { ...CALL, receiver: 1 as unknown as string };
     expect(verifyResponse(tok(att), body, call, w.cfg()).reason).toBe("CHAIN_MISSING");
   });
-  it("aStampWhoseVersionIsNotFourIsChainMissing", () => {
+  it("aStampWhoseVersionIsNotFiveIsChainMissing", () => {
     const w = world();
-    for (const v of [1, 2, 3, 5]) {
+    for (const v of [1, 2, 3, 4, 6]) {
       for (const at of [0, 1]) {
         const { body, att } = w.response();
         att.chain[at]!.v = v;
@@ -223,10 +229,80 @@ describe("verifyResponse", () => {
     expect(verifyResponse(tok(att), body, CALL, w.cfg()).ok).toBe(true);
   });
   it("aProofThatDoesNotReadIsChainMissing", () => {
+    // a proof that fails step 1 of the proof checks is not taken as no proof: the attestation does not read
     const w = world();
     const { body, att } = w.response();
-    const bad = { ...att.proof, dirs: "X" };
-    expect(verifyResponse(tok({ ...att, proof: bad }), body, CALL, w.cfg()).reason).toBe("CHAIN_MISSING");
+    const good = att.proof as MerkleProof;
+    const unread = [
+      { ...good, dirs: "X" }, { ...good, dirs: good.dirs.slice(1) }, { ...good, extra: 1 }, { ...good, siblings: [1] },
+      { dirs: good.dirs, leafSalt: good.leafSalt, siblings: good.siblings }, null, "proof",
+    ];
+    for (const bad of unread) {
+      const r = verifyResponse(tok({ ...att, proof: bad }), body, CALL, w.cfg());
+      expect(r.reason, JSON.stringify(bad)).toBe("CHAIN_MISSING");
+      expect(() => readAttestation(tok({ ...att, proof: bad })), JSON.stringify(bad)).toThrow();
+    }
+    // nor does it read beside an entry stamp that commits to no proof
+    const none = w.response(BLOCKS, "call-1", { entry: "" });
+    expect(verifyResponse(tok({ ...none.att, proof: { ...good, dirs: "X" } }), none.body, CALL, w.cfg()).reason).toBe("CHAIN_MISSING");
+  });
+  it("aProofWithASaltOfFifteenBytesReadsAndProvesNothing", () => {
+    // wire.md, Proof object: "A proof that passes step 1 reads; steps 2 to 5 decide only whether it proves."
+    const w = world();
+    const good = w.tree.proofFor(ROUTE);
+    const shortSalt = { ...good, leafSalt: encode(randomBytes(15)) };
+    const shortSibling = { ...good, siblings: [encode(randomBytes(31)), ...good.siblings.slice(1)] };
+    for (const proof of [shortSalt, shortSibling]) {
+      // the entry's stamp commits to it: the attestation reads, and its route is not proven
+      const committed = w.response(BLOCKS, "call-1", { proof });
+      expect(readAttestation(tok(committed.att)).proof).toEqual(proof);
+      expect(verifyResponse(tok(committed.att), committed.body, CALL, w.cfg())).toEqual({
+        ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "", suspectInst: "", handOver: null,
+      });
+      // the entry's stamp commits to the proof the server sent: this one is not it
+      const { body, att } = w.response();
+      expect(verifyResponse(tok({ ...att, proof }), body, CALL, w.cfg()).reason).toBe("PROOF_MISMATCH");
+    }
+  });
+  // verification.md, A response, on the client: "check 8b reads the stamp before the last: that stamp, the entry
+  // service's in a server of two hops, commits to the attestation's proof, and the response stamp's own proof is
+  // not compared"
+  it("aProofThatIsNotTheOneTheEntrysStampSignedForIsProofMismatchAndSpendsNoKey", () => {
+    const w = world();
+    const { body, att } = w.response();
+    const cfg = w.cfg();
+    const mismatch = { ok: false, reason: "PROOF_MISMATCH", suspectSvc: "", suspectInst: "", handOver: null };
+    // another route's proof from the server's own tree, and the route's proof under another rootId
+    expect(verifyResponse(tok({ ...att, proof: w.tree.proofFor("mcp-entry/other") }), body, CALL, cfg)).toEqual(mismatch);
+    expect(verifyResponse(tok({ ...att, proof: { ...att.proof, rootId: "v2" } }), body, CALL, cfg)).toEqual(mismatch);
+    expect(cfg.nonces.size).toBe(0);
+    // the response as the server sent it is not a replay afterwards
+    expect(verifyResponse(tok(att), body, CALL, cfg).reason).toBe("OK");
+    expect(verifyResponse(tok(att), body, CALL, cfg).reason).toBe("REPLAY");
+  });
+  it("anEntryStampThatCommitsToNoProofIsProofMismatch", () => {
+    const w = world();
+    const { body, att } = w.response(BLOCKS, "call-1", { entry: "" });
+    expect(verifyResponse(tok(att), body, CALL, w.cfg()).reason).toBe("PROOF_MISMATCH");
+    // the commitment on the response stamp does not stand in for it
+    const onLast = w.response(BLOCKS, "call-1", { entry: "", last: commitProof(w.tree.proofFor(ROUTE)) });
+    expect(verifyResponse(tok(onLast.att), onLast.body, CALL, w.cfg()).reason).toBe("PROOF_MISMATCH");
+  });
+  it("theResponseStampsOwnProofIsNotCompared", () => {
+    const w = world();
+    for (const last of ["anything", commitProof(w.tree.proofFor(ROUTE)), commitProof(w.tree.proofFor("mcp-entry/other"))]) {
+      const { body, att } = w.response(BLOCKS, "call-1", { last });
+      expect(verifyResponse(tok(att), body, CALL, w.cfg()).reason, last).toBe("OK");
+    }
+  });
+  it("aResponsesUnprovenRouteNamesNoOne", () => {
+    // the last signer of a response signed for no proof, so its unproven route is not its own
+    const w = world();
+    const other = w.tree.proofFor("mcp-entry/other");
+    const { body, att } = w.response(BLOCKS, "call-1", { proof: other });
+    expect(verifyResponse(tok(att), body, CALL, w.cfg())).toEqual({
+      ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "", suspectInst: "", handOver: null,
+    });
   });
   it("aStampThatDoesNotReadIsChainMissingBeforeRidMismatch", () => {
     const w = world();

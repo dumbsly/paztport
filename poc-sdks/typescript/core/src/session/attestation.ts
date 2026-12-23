@@ -34,8 +34,9 @@ export function bindResponse(resultHash: string, callId: string): string {
 
 /**
  * The attestation's object by its schema (spec wire.md, Carrying a chain, MCP): exactly `blocks`, `chain`, `proof` and
- * `resultHash`, `blocks` an array of blocks. A count of blocks other than the chain's, or a block that does not match
- * its stamp, reads: check 9a refuses it.
+ * `resultHash`, `blocks` an array of blocks and `proof` a proof that passes step 1 of the proof checks. A count of
+ * blocks other than the chain's, or a block that does not match its stamp, reads: check 9a refuses it. So does a proof
+ * that is not the one the entry's stamp committed to: check 8b refuses it.
  */
 function attestationOf(o: JsonObject): ResponseAttestation {
   exactly(o, ["blocks", "chain", "proof", "resultHash"]);
@@ -58,7 +59,8 @@ export function readAttestation(token: string): ResponseAttestation {
 /**
  * Verifies a response received live, given its attestation's token (spec verification.md, The MCP server and client,
  * A response, on the client): its last stamp naming `call.receiver`, the client that made the call. The route is the
- * server's own, so the receiver is off it. Never throws: an attestation that does not read is CHAIN_MISSING, and the
+ * server's own, so the receiver is off it, and check 8b holds the stamp before the last, the entry's, to the
+ * attestation's proof; the response stamp's own `proof` is not compared. Never throws: an attestation that does not read is CHAIN_MISSING, and the
  * hand-over of the attestation's blocks comes with OK only, as `verifyChain` gives it.
  */
 export function verifyResponse(

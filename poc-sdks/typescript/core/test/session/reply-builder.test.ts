@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { generateKeyPair } from "../../src/crypto/crypto.ts";
+import { generateKeyPair, randomBytes } from "../../src/crypto/crypto.ts";
+import { decode, encode } from "../../src/encoding/b64url.ts";
 import { writeToken } from "../../src/encoding/jcs.ts";
 import { signKeyring } from "../../src/policy/keyring.ts";
 import { buildPolicy } from "../../src/policy/policy.ts";
@@ -72,6 +73,40 @@ describe("buildSessionReply", () => {
     }
     expect(buildSessionReply(w.source, attested[0], { ...some, pinnedClientKeys: [w.clientKey] }, NOW).status).toBe("attested");
     expect(buildSessionReply(w.source, unsafe[0], { ...some, pinnedClientKeys: [w.clientKey] }, NOW).status).toBe("unsafe");
+  });
+  // sessions.md, The session id, A root signature of the wrong length: the id exists for a signature of any length, so
+  // such a root is one whose signature does not verify, and the session is unsafe
+  it("aClientRootSignatureOfTheWrongLengthOpensAnUnsafeSession", () => {
+    const w = world();
+    const rules = { pinnedClientKeys: [w.clientKey], disabledWhenUnsafe: ["w"], extensions: [] };
+    const good = w.req();
+    const sigs = [encode(decode(good.clientRoot!.sig).subarray(0, 63)), encode(randomBytes(65)), encode(randomBytes(1)), ""];
+    for (const sig of sigs) {
+      const req = { ...good, clientRoot: { ...good.clientRoot!, sig } };
+      const reply = buildSessionReply(w.source, req, rules, NOW);
+      expect(reply.status, sig).toBe("unsafe");
+      expect(reply.disabled, sig).toEqual(["w"]);
+      // the reply is sound, and its session id is the one the client derives from the request it sent
+      expect(checkSessionReply(writeToken(reply), req, w.source.policyPublicKey, "mcp-entry", NOW), sig).toBe("UNSAFE");
+    }
+  });
+  // sessions.md, The request: a server "MUST also open none when the nonce is not 16 bytes or the client root's sig is
+  // not canonical base64url"
+  it("refusesARequestThatOpensNoSession", () => {
+    const w = world();
+    const rules = { pinnedClientKeys: [w.clientKey], disabledWhenUnsafe: [], extensions: [] };
+    const good = w.req();
+    const none = [
+      { ...good, nonce: encode(randomBytes(15)) },
+      { ...good, nonce: encode(randomBytes(17)) },
+      { ...good, nonce: "not base64url!" },
+      { ...good, clientRoot: null, nonce: encode(randomBytes(15)) },
+      { ...good, clientRoot: { ...good.clientRoot!, sig: `${good.clientRoot!.sig}=` } },
+      { ...good, clientRoot: { ...good.clientRoot!, sig: "!!" } },
+    ];
+    for (const req of none) {
+      expect(() => buildSessionReply(w.source, req, rules, NOW), JSON.stringify([req.nonce, req.clientRoot?.sig])).toThrow("the request opens no session");
+    }
   });
   it("drawsAFreshServerNonceEachTime", () => {
     const w = world();

@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { decode, encode } from "../encoding/b64url.ts";
-import { concat, sign, utf8, verify } from "../crypto/crypto.ts";
+import { isKeyText, sign, signedBytes, verify } from "../crypto/crypto.ts";
 import { writeWire } from "../encoding/jcs.ts";
 import { readFile, type JsonValue } from "../encoding/json.ts";
-import { exactly, int, object, str } from "../internal/fields.ts";
+import { exactly, int, keyText, object, str } from "../internal/fields.ts";
 
 /** The policy key's statement that `key` is service `svc`'s reply key until `notAfter` (ms since the epoch, inclusive). */
 export type ReplyCert = { policy: string; svc: string; key: string; notAfter: number; sig: string };
@@ -14,15 +14,33 @@ function validNotAfter(n: unknown): n is number {
   return Number.isSafeInteger(n) && (n as number) >= 0;
 }
 
-/** The bytes a certificate signature covers: domain prefix + JCS of key, notAfter, policy and svc; throws on a notAfter outside [0, 2^53 − 1]. */
-export function replyCertSigningBytes(policy: string, svc: string, key: string, notAfter: number): Uint8Array {
+/** The reply certificate's domain prefix (spec wire.md, Encodings). */
+const REPLY_CERT_DOMAIN = "paztport-reply-cert\n";
+
+/** The JCS of key, notAfter, policy and svc, which a certificate signature covers after the prefix and the suite; throws on a notAfter outside [0, 2^53 − 1]. */
+function replyCertBody(policy: string, svc: string, key: string, notAfter: number): Uint8Array {
   if (!validNotAfter(notAfter)) throw new TypeError("notAfter must be an integer in [0, 2^53 - 1]");
-  return concat(utf8("paztport-reply-cert\n"), writeWire({ key, notAfter, policy, svc }));
+  return writeWire({ key, notAfter, policy, svc });
 }
 
-/** Signs a reply certificate; the caller must have checked `key` is `svc`'s key in its current keyring signed by this policy key. */
+/**
+ * The bytes a certificate signature covers under a policy key of `suite`, the suite `policy` names: the domain
+ * prefix, the suite's name and a line feed, then the JCS of key, notAfter, policy and svc. Throws on a notAfter
+ * outside [0, 2^53 − 1].
+ */
+export function replyCertSigningBytes(policy: string, svc: string, key: string, notAfter: number, suite: string): Uint8Array {
+  return signedBytes(REPLY_CERT_DOMAIN, suite, replyCertBody(policy, svc, key, notAfter));
+}
+
+/**
+ * Signs a reply certificate; the caller must have checked `key` is `svc`'s key in its current keyring signed by this
+ * policy key. Throws on a policy key or a `key` that is not a key text, which no reader takes.
+ */
 export function signReplyCert(policyPublicKey: string, svc: string, key: string, notAfter: number, policyPrivateKey: string): ReplyCert {
-  const sig = encode(sign(policyPrivateKey, replyCertSigningBytes(policyPublicKey, svc, key, notAfter)));
+  if (!isKeyText(policyPublicKey) || !isKeyText(key)) {
+    throw new Error("a reply certificate holds key texts only: a key here names no signature suite");
+  }
+  const sig = encode(sign(policyPrivateKey, REPLY_CERT_DOMAIN, replyCertBody(policyPublicKey, svc, key, notAfter)));
   return { policy: policyPublicKey, svc, key, notAfter, sig };
 }
 
@@ -48,24 +66,24 @@ export function readReplyCertFile(bytes: Uint8Array): ReplyCert {
 }
 
 /**
- * The certificate's schema: exactly `key`, `notAfter`, `policy`, `sig` and `svc`. A session reply's own reader applies
- * it to the certificate it carries.
+ * The certificate's schema: exactly `key`, `notAfter`, `policy`, `sig` and `svc`, with `key` and `policy` each a key
+ * text. A session reply's own reader applies it to the certificate it carries.
  */
 export function replyCertOf(value: JsonValue): ReplyCert {
   const o = object(value);
   exactly(o, ["key", "notAfter", "policy", "sig", "svc"]);
-  const policy = str(o, "policy");
-  return { policy, svc: str(o, "svc"), key: str(o, "key"), notAfter: int(o, "notAfter"), sig: str(o, "sig") };
+  const policy = keyText(o, "policy");
+  return { policy, svc: str(o, "svc"), key: keyText(o, "key"), notAfter: int(o, "notAfter"), sig: str(o, "sig") };
 }
 
-/** True only when the certificate is well formed, names `policyKey` and its signature verifies under it; never throws, and ignores time. */
+/** True only when the certificate is well formed, names `policyKey` and its signature verifies under it, by that key's suite; false for every certificate under a key that cannot be used. Never throws, and ignores time. */
 export function verifyReplyCert(cert: ReplyCert, policyKey: string): boolean {
   try {
     return (
       isReplyCert(cert) &&
       typeof policyKey === "string" &&
       cert.policy === policyKey &&
-      verify(policyKey, replyCertSigningBytes(cert.policy, cert.svc, cert.key, cert.notAfter), decode(cert.sig))
+      verify(policyKey, REPLY_CERT_DOMAIN, replyCertBody(cert.policy, cert.svc, cert.key, cert.notAfter), decode(cert.sig))
     );
   } catch {
     return false;

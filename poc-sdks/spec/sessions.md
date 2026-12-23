@@ -26,7 +26,7 @@ the server ignores the params' `_meta`, and the client the result's. A server MU
 member, or whose `request` is missing, not a string or does not read, with JSON-RPC error `-32602` (Invalid params),
 and open no session. A client MUST take a result with any other member, or whose `reply` is missing or not a string,
 as `MALFORMED_REPLY`, as it takes a reply that does not read ([its check](#the-clients-check-of-the-reply)).
-`v4.json` pins the server's reading in `sessionParams`, and the client's in `sessionResult` (MCP profile).
+`v5.json` pins the server's reading in `sessionParams`, and the client's in `sessionResult` (MCP profile).
 
 ### The request
 
@@ -64,9 +64,12 @@ if any, in place: the TypeScript server fails before it replaces it.
 A `clientKeyringSig` that is a string but does not verify is no malformed request: the session is unsafe live, and
 offline it is not attested.
 
-`v4.json` pins the reading of a request in `sessionRequest`: a well-formed request, and one whose `clientKeyringSig`
+`v5.json` pins the reading of a request in `sessionRequest`: a well-formed request, and one whose `clientKeyringSig`
 is missing, `null`, empty or a number, one with no `clientKeyringNotAfter`, one whose client root has no
-`notAfter` and one whose signed keyring names a service that is not a route node, each malformed.
+`notAfter` and one whose signed keyring names a service that is not a route node, each malformed; a malformed
+`clientPolicyKey` and a malformed `clientKeyring` value, each malformed, and each of them in a suite no implementation
+builds, which reads; a nonce of 15 bytes and a client root `sig` that is not canonical base64url, which read and open
+no session (`NO_SESSION`); and a client root signature of 63 bytes, which reads and opens one.
 
 ### The reply
 
@@ -209,7 +212,7 @@ continue, as above. `EXTENSION_REQUIRED` does not lead to the replacement: the r
 would only give the client an unsafe session with a server known not to act on the extension, in which it makes
 no call.
 
-`v4.json` pins the check in `sessionReply`, each case a reply checked at `now` against `pin` and `serverEntry`, with the
+`v5.json` pins the check in `sessionReply`, each case a reply checked at `now` against `pin` and `serverEntry`, with the
 extensions the client `requires`: the entry-key form attested and unsafe, the policy-key form attested, a check at the
 certificate's `notAfter` and one 1 ms after it, and forms that fail: a certificate for another service, for a key other
 than the keyring's entry key, or signed by another policy key; a reply signed by another service; a keyring altered
@@ -316,7 +319,8 @@ sess = b64url( H( 0x02 ‖ flags ‖ H(clientRootSig) ‖ H(serverRootSig) ‖
 Each nonce MUST decode to exactly 16 bytes, and each root's `sig` that is present MUST be canonical base64url, or
 there is no session id. A root's `sig` may decode to any number of bytes: the id takes its hash, so every part has
 a fixed length whatever suite the root's key is in. `flags` says which roots are present, so input without a root
-can't be read as input with one. `v4.json` pins the layout in `deriveSessionId`.
+can't be read as input with one. `v5.json` pins the layout in `deriveSessionId`, a client root signature and a server
+root signature of 63 bytes among its cases.
 It does not cover `clientKeyringSig` or `clientKeyringNotAfter`: it binds the keyring itself, and the server
 checks the signature, over that window, before it attests.
 
@@ -359,10 +363,11 @@ unsafe, refusing the tools in its unsafe list and running the rest as for any un
 attested earlier are still verified against the client's material, and their calls are refused `POLICY_EXPIRED`
 once that expires ([verification.md](verification.md#the-live-order)).
 
-`v4.json` pins this in `sessionStatus`, each case a request, the server's own root and keyring, its policy key, the
+`v5.json` pins this in `sessionStatus`, each case a request, the server's own root and keyring, its policy key, the
 client keys it pinned and `now`: attested; an unpinned client key; the client's root and keyring each at its
 `notAfter`, expired, and expired with its window moved past `now`; the server's root and keyring at their
-`notAfter`; and each expired.
+`notAfter`; each expired; a client root signature of 63 bytes; and a pinned client policy key in a suite no
+implementation builds, whose bytes are the key that signed the root and the keyring. The last two are unsafe.
 
 ## Unsafe sessions
 

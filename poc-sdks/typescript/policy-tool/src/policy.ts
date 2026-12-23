@@ -52,7 +52,9 @@ function renewedKeyring(keyringPath: string, notAfter: number, privateKey: strin
   try {
     ring = readKeyringFile(readFileSync(keyringPath));
   } catch {
-    return refuse(`${keyringPath} is missing or not a keyring`);
+    return refuse(
+      `${keyringPath} is missing or not a keyring; one written for an earlier wire version holds keys that name no signature suite, so make new keys`,
+    );
   }
   // read whole, so the signature is checked over its notAfter
   return checked(keyringPath, () => renewKeyring(ring, notAfter, privateKey));
@@ -152,7 +154,13 @@ function main(): void {
   if (clientChain !== undefined && renew) fail();
   if (clientChain !== undefined) checked("--client-chain", () => clientChain.forEach((n) => requireValidNode(n)));
   const built = renew ? undefined : readRoutes(paths!, clientChain);
-  const privateKey = readKey(keyFile);
+  let privateKey: string;
+  try {
+    privateKey = readKey(keyFile);
+  } catch (e) {
+    // a missing file's own message names it; the tool's says what is wrong with one that is there
+    return refuse((e as Error).message);
+  }
   // Everything is checked before anything is written, so a refusal leaves no partial output.
   const ring = renewedKeyring(keyringPath, policyNotAfter, privateKey);
   const cert = certSvc === undefined ? undefined : checked(keyringPath, () => issueReplyCert(ring, certSvc, certNotAfter, privateKey));

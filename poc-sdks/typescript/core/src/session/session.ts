@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { decode, encode } from "../encoding/b64url.ts";
-import { concat, randomBytes, sha256, sign, utf8, verify } from "../crypto/crypto.ts";
+import { concat, randomBytes, sha256, sign, signedBytes, verify } from "../crypto/crypto.ts";
 import { writeWire } from "../encoding/jcs.ts";
 import { readToken, type JsonValue } from "../encoding/json.ts";
-import { array, exactly, int, object, str, stringMap } from "../internal/fields.ts";
+import { array, exactly, int, keyText, keyTextMap, object, str } from "../internal/fields.ts";
 import { requireRouteNodes } from "../internal/keyring-names.ts";
 import { verifyKeyring, type SignedKeyring } from "../policy/keyring.ts";
 import { replyCertOf, verifyReplyCert, type ReplyCert } from "./reply-cert.ts";
@@ -50,8 +50,8 @@ export type SessionReply = {
 /**
  * Reads a reply from its token: MalformedJson for bytes that are not exactly the canonical bytes of one value, and an
  * Error naming the member for a reply other than exactly its members: `serverRoot` null or a root with exactly its
- * own members, string `serverPolicyKey`, `nonce`, `sess` and `sig`, a `serverKeyring` of strings under route-node
- * names, `status` "attested" or "unsafe", a `disabled` array of strings, an `extensions` array of extension names, sorted, none twice, and, each only when present, a string
+ * own members, string `nonce`, `sess` and `sig`, a `serverPolicyKey` that is a key text, a `serverKeyring` of key
+ * texts under route-node names, `status` "attested" or "unsafe", a `disabled` array of strings, an `extensions` array of extension names, sorted, none twice, and, each only when present, a string
  * `serverKeyringSig`, which needs `serverKeyringNotAfter` beside it, an integer `serverKeyringNotAfter`, and a
  * `serverReplyCert` with exactly a certificate's members. A member whose value is null is present. Checks no signature.
  */
@@ -75,11 +75,11 @@ export function readSessionReply(token: string): SessionReply {
   extensions.forEach((e, i) => {
     if (i > 0 && !(extensions[i - 1]! < e)) throw new Error("member extensions is not sorted, or names one twice");
   });
-  const serverKeyring = stringMap(o, "serverKeyring");
+  const serverKeyring = keyTextMap(o, "serverKeyring");
   requireRouteNodes(serverKeyring, "serverKeyring");
   const reply: SessionReply = {
     serverRoot: o.serverRoot === null ? null : rootOf(o.serverRoot!),
-    serverPolicyKey: str(o, "serverPolicyKey"),
+    serverPolicyKey: keyText(o, "serverPolicyKey"),
     serverKeyring,
     nonce: str(o, "nonce"),
     sess: str(o, "sess"),
@@ -103,17 +103,43 @@ export function newNonce(): string {
 
 export type ClientKeys = { clientPolicyKey: string; clientKeyring: Record<string, string> };
 
-function fixed(value: string, length: number, what: string): Uint8Array {
+const NONCE_BYTES = 16;
+
+/** The 16 bytes a nonce decodes to; throws on any other length, and on text that is not canonical base64url. */
+function nonceBytes(value: string, what: string): Uint8Array {
   const bytes = decode(value);
-  if (bytes.length !== length) {
-    throw new Error(`${what} must be ${length} bytes`);
+  if (bytes.length !== NONCE_BYTES) {
+    throw new Error(`${what} must be ${NONCE_BYTES} bytes`);
   }
   return bytes;
 }
 
+/** The hash of a root's signature, decoded, or no bytes for no root; throws on a `sig` that is not canonical base64url. */
+function rootSigHash(sig: string | null): Uint8Array {
+  return sig === null ? new Uint8Array(0) : sha256(decode(sig));
+}
+
 /**
- * Binds both roots, both nonces and the client's policy key and keyring; throws on bad lengths, and on a policy key or
- * keyring the protocol writer refuses (a string holding a lone surrogate or a noncharacter).
+ * Whether a request that reads opens a session (spec sessions.md, The request): its nonce decodes to 16 bytes and
+ * its client root's `sig`, when it has a root, is canonical base64url, so a session id exists. The length of that
+ * `sig` is not looked at: one of the wrong length for its key's suite does not verify, and the session is unsafe.
+ * Never throws.
+ */
+export function opensSession(req: SessionRequest): boolean {
+  try {
+    nonceBytes(req.nonce, "nonce");
+    rootSigHash(req.clientRoot?.sig ?? null);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The session id (spec sessions.md, The session id): binds the hash of each root's signature, both nonces and the
+ * client's policy key and keyring. A root signature may decode to any number of bytes. Throws on a nonce that is not
+ * 16 bytes, a root signature that is not canonical base64url, and a policy key or keyring the protocol writer refuses
+ * (a string holding a lone surrogate or a noncharacter).
  */
 export function deriveSessionId(
   clientRootSig: string | null,
@@ -130,10 +156,10 @@ export function deriveSessionId(
     sha256(
       concat(
         new Uint8Array([0x02, flags]),
-        clientRootSig === null ? new Uint8Array(0) : fixed(clientRootSig, 64, "clientRootSig"),
-        serverRootSig === null ? new Uint8Array(0) : fixed(serverRootSig, 64, "serverRootSig"),
-        fixed(clientNonce, 16, "clientNonce"),
-        fixed(serverNonce, 16, "serverNonce"),
+        rootSigHash(clientRootSig),
+        rootSigHash(serverRootSig),
+        nonceBytes(clientNonce, "clientNonce"),
+        nonceBytes(serverNonce, "serverNonce"),
         keysHash,
       ),
     ),
@@ -169,7 +195,7 @@ function windowCurrent(msg: object, field: string, at: number): boolean {
 
 /**
  * "attested" only when both roots verify against their sides' policy keys, the client's policy key is one the server
- * pinned, the client's keyring is signed by it, and at `now` (ms) the client's root and keyring and the server's own
+ * pinned, compared as text, the client's keyring is signed by it, and at `now` (ms) the client's root and keyring and the server's own
  * root and keyring (`serverKeyringNotAfter`) are all current. No pins means every session is unsafe.
  *
  * Each signature is checked over its object's window (a root over its own `notAfter`, the keyring over
@@ -199,9 +225,22 @@ export function sessionStatus(
     : "unsafe";
 }
 
-/** The bytes a session reply signature covers: domain prefix + JCS of the reply without "sig". */
-function replySigningBytes(body: Omit<SessionReply, "sig">): Uint8Array {
-  return concat(utf8("paztport-session-reply\n"), writeWire(body as JsonValue));
+/** The session reply's domain prefix (spec wire.md, Encodings). */
+const SESSION_REPLY_DOMAIN = "paztport-session-reply\n";
+
+/** The JCS of the reply without "sig", which its signature covers after the prefix and the suite. */
+function replyBody(body: Omit<SessionReply, "sig">): Uint8Array {
+  return writeWire(body as JsonValue);
+}
+
+/**
+ * The bytes a session reply signature covers under a key of `suite`, the entry service's in the entry-key form and
+ * the server policy key's in the policy-key form: the domain prefix, the suite's name and a line feed, then the JCS
+ * of the reply without "sig". A `sig` among `reply`'s members is left out.
+ */
+export function sessionReplySigningBytes(reply: Omit<SessionReply, "sig">, suite: string): Uint8Array {
+  const { sig: _stray, ...body } = reply as Omit<SessionReply, "sig"> & { sig?: unknown };
+  return signedBytes(SESSION_REPLY_DOMAIN, suite, replyBody(body));
 }
 
 /**
@@ -211,7 +250,7 @@ function replySigningBytes(body: Omit<SessionReply, "sig">): Uint8Array {
  */
 export function signSessionReply(reply: Omit<SessionReply, "sig">, signingPrivateKey: string): SessionReply {
   const { sig: _stray, ...body } = reply as Omit<SessionReply, "sig"> & { sig?: unknown };
-  return { ...body, sig: encode(sign(signingPrivateKey, replySigningBytes(body))) };
+  return { ...body, sig: encode(sign(signingPrivateKey, SESSION_REPLY_DOMAIN, replyBody(body))) };
 }
 
 /**
@@ -256,7 +295,7 @@ export function serverSignaturesVerify(reply: SessionReply, pin: string, serverE
     const { sig, ...body } = reply;
     return (
       signer !== undefined &&
-      verify(signer, replySigningBytes(body), decode(sig)) &&
+      verify(signer, SESSION_REPLY_DOMAIN, replyBody(body), decode(sig)) &&
       (reply.serverRoot === null || verifyRoot(reply.serverRoot, pin))
     );
   } catch {
@@ -319,7 +358,8 @@ export function verifySessionReply(
  * against their sides' policy keys. The reply binds the client root's signature
  * but not its contents, so the client root is checked here too, and so is the keyring's signature.
  * There is no client pin offline: the server's signed "attested" reply, whose
- * session id binds the client's policy key and keyring, is its statement that it pinned them. `at` is the time
+ * session id binds the client's policy key and keyring, is its statement that it pinned them. A request that opens
+ * no session (`opensSession`) is never attested: no session id exists for it. `at` is the time
  * of the record judged, since the handshake record carries no signed time: the caller passes a time the client signed
  * (a call's last stamp `ts`). The session is attested only for records no later than its certificate's `notAfter`
  * (entry-key form) and the `notAfter` of each root and keyring, on both sides, each read only after its own

@@ -8,8 +8,8 @@ import { signStamp, type Stamp } from "./stamp.ts";
 /**
  * A run's origin stamp for one server session, signed as the service `svc` (the client's origin name, which its policy
  * routes and its receivers' allowed origins must carry too): bound to the user prompt (`bind`), dated by the run's
- * start, naming the hop it hands to (`rcv`), committing to `block`, the origin's own claims, and with no previous
- * stamp. Throws if `svc` or `rcv` is not a route node (see `requireStampableNames`), since such a stamp could never
+ * start, naming the hop it hands to (`rcv`), committing to `block`, the origin's own claims, with no previous
+ * stamp, and with no proof: a run's origin is minted before any call, so its `proof` is "". Throws if `svc` or `rcv` is not a route node (see `requireStampableNames`), since such a stamp could never
  * verify, or if a field holds a lone surrogate or a noncharacter.
  */
 export function mintOrigin(
@@ -20,7 +20,7 @@ export function mintOrigin(
   return signStamp(
     {
       svc: fields.svc, inst: fields.inst, rid: fields.rid, ts: fields.ts, sess: fields.sess, rcv: fields.rcv,
-      bind: fields.bind, ext: commitBlock(fields.block), prev: "",
+      bind: fields.bind, ext: commitBlock(fields.block), proof: "", prev: "",
     },
     sessionKey,
   );

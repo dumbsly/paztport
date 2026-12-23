@@ -9,16 +9,16 @@ import { encode } from "../../src/encoding/b64url.ts";
 import { writeToken } from "../../src/encoding/jcs.ts";
 import { bindPrompt } from "../../src/stamp/binding.ts";
 import { generateKeyPair, randomBytes } from "../../src/crypto/crypto.ts";
-import { buildTree } from "../../src/policy/merkle.ts";
+import { buildTree, commitProof } from "../../src/policy/merkle.ts";
 import { NonceCache } from "../../src/verify/nonce.ts";
 import { commitBlock, EMPTY_BLOCK, makeBlock } from "../../src/stamp/block.ts";
 import { mintOrigin } from "../../src/stamp/origin.ts";
-import { signStamp } from "../../src/stamp/stamp.ts";
+import { prevOf, signStamp } from "../../src/stamp/stamp.ts";
 import { NO_EXTENSIONS } from "../../src/verify/extensions.ts";
 import { NONCE_TTL_MS, verifyChain } from "../../src/verify/verify-chain.ts";
 
-/** An Ed25519 PKCS#8 private key whose 32-byte seed is `b` repeated. */
-const key = (b: number) => encode(Uint8Array.from([...Buffer.from("302e020100300506032b657004220420", "hex"), ...new Array<number>(32).fill(b)]));
+/** An Ed25519 PKCS#8 private key, as key text, whose 32-byte seed is `b` repeated. */
+const key = (b: number) => "ed25519." + encode(Uint8Array.from([...Buffer.from("302e020100300506032b657004220420", "hex"), ...new Array<number>(32).fill(b)]));
 
 const SESSION_KEY = key(1);
 const RID = "cmlkLWZpeGVk";
@@ -30,7 +30,7 @@ describe("mintOrigin", () => {
   it("matchesTheRunStatesStamp", () => {
     expect(bindPrompt("Fix the README typo")).toBe(BIND);
     expect(mintOrigin(F, SESSION_KEY)).toEqual({
-      v: 4,
+      v: 5,
       svc: "session",
       inst: "pi-1",
       rid: RID,
@@ -39,8 +39,11 @@ describe("mintOrigin", () => {
       rcv: "pi",
       bind: BIND,
       ext: "",
+      proof: "",
       prev: "",
-      sig: "_RAnSM7Abwv23Ii8JtV_9pWCrcyFV8hqfS3rj2ag1IadhQTWss8unE4b5e86NGrtQiSLHs2tUMypsqB-_eBcBQ",
+      // node:crypto's Ed25519 signature, by the seed of 32 bytes 0x01, over the bytes of
+      // paztport-stamp\ned25519\n then the JCS of the eleven members above
+      sig: "C-P3OcZQOC6g68IK-u5hh20e0-1-GtEizSAJvlz0sylQpcIcj3MWR_XelfTi3iaRuVw95ibCp6TQSUwwgnLVBw",
     });
   });
 
@@ -64,12 +67,19 @@ describe("mintOrigin", () => {
     const receiver = "mcp:github.t";
     const tree = buildTree([`session/pi/${receiver}`].map((path) => ({ salt: randomBytes(16), path })), 8, "v1");
     const origin = mintOrigin(F, session.privateKey);
-    expect(origin).toMatchObject({ v: 4, rcv: "pi" });
-    const hop = signStamp({ svc: "pi", inst: "pi-1", rid: RID, ts: 1000, sess: SESS, rcv: receiver, bind: "b1", ext: "", prev: origin.sig }, pi.privateKey);
+    expect(origin).toMatchObject({ v: 5, rcv: "pi", proof: "", prev: "" });
+    const proof = tree.proofFor(`session/pi/${receiver}`);
+    const hop = signStamp(
+      {
+        svc: "pi", inst: "pi-1", rid: RID, ts: 1000, sess: SESS, rcv: receiver, bind: "b1", ext: "",
+        proof: commitProof(proof), prev: prevOf(origin.sig),
+      },
+      pi.privateKey,
+    );
     const r = verifyChain(
       {
         chain: writeToken([origin, hop]), expectedBind: "b1", blocks: null,
-        proof: writeToken(tree.proofFor(`session/pi/${receiver}`)), receiver, receiverInRoute: true,
+        proof: writeToken(proof), receiver, receiverInRoute: true,
       },
       {
         keyrings: [{ keys: { session: session.publicKey, pi: pi.publicKey }, notAfter: 4_102_444_800_000 }],

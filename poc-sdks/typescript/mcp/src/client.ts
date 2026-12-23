@@ -6,9 +6,11 @@ import {
   callsAfter,
   checkSessionReply,
   commitBlock,
+  commitProof,
   decode,
   INFLUENCE,
   NO_REQUIREMENT,
+  prevOf,
   readSessionReply,
   replacementRequest,
   requireStampableNames,
@@ -220,6 +222,7 @@ export type ToolCallStamp = {
   block: Block;
   /** What the session requires of this server, `SessionOutcome.requires`: `block.requires` must hold each name. */
   requires: readonly string[];
+  /** The proof of the call's route, sent with the call: the calling hop's stamp commits to it. */
   proof: MerkleProof;
   /** The server the call goes to: the call's stamp names `mcp:<serverId>.<tool>` as its receiver. */
   serverId: string;
@@ -227,7 +230,8 @@ export type ToolCallStamp = {
 
 /**
  * The `_meta` for an attested tools/call: the tokens of the chain (the origin and a stamp by the calling hop over the
- * call's receiver, binding and block), of the route proof and of the blocks, `[originBlock, block]`, and the call id.
+ * call's receiver, binding and block, committing to the route proof), of the route proof and of the blocks,
+ * `[originBlock, block]`, and the call id.
  * The blocks travel also when both are empty, so this SDK sends one form. Throws if a stamp cannot be signed or a
  * token written, if `svc` or the receiver (`mcp:<server>.<tool>`) is not a route node, if `originBlock` is not the
  * block the origin's `ext` commits to, or if `block.requires` lacks a name the session `requires`.
@@ -253,7 +257,8 @@ export function stampToolCall(call: { name: string; args: unknown; callId: strin
       rcv,
       bind: bindMcpCall(call.name, call.callId, call.args),
       ext: commitBlock(s.block),
-      prev: s.origin.sig,
+      proof: commitProof(s.proof),
+      prev: prevOf(s.origin.sig),
     },
     s.privateKey,
   );

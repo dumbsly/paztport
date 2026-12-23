@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { decode } from "../encoding/b64url.ts";
-import { isEd25519PublicKey } from "../crypto/crypto.ts";
 import { readToken, type JsonValue } from "../encoding/json.ts";
 import { serverPolicyNotAfter } from "../session/reply-check.ts";
 import { readSessionRequest } from "../session/request.ts";
@@ -41,8 +40,9 @@ export type RecordedSession = {
    * Offline verification, a recorded call): the client keyring and root of the recorded request, each with no window
    * of its own, since the session's limits judge them (`callInSession`), the reply's session id, and the members of
    * `given` as given; `given.seen` is held, not copied, so the call's own key is added to the record set's. A key in
-   * the keyring that does not parse is left out, so a stamp under it is BAD_SIGNATURE, and a root that does not decode
-   * is pinned as no bytes, so it proves no route. Undefined for a session not attested at all.
+   * the keyring that cannot be used is kept and verifies nothing, so a stamp under it is BAD_SIGNATURE, and a root
+   * that does not decode is pinned as no bytes, so it proves no route. Undefined for a session not attested at all,
+   * as one is whose request holds a malformed key: that request does not read.
    */
   callConfig: (
     given: Pick<OfflineConfig, "allowedOrigins" | "seen" | "extensions" | "runMaxAgeMs" | "callMaxAgeMs">,
@@ -100,10 +100,10 @@ export function recordedSession(h: RecordedHandshake): RecordedSession {
     // an attested session has read both messages and has a client root; checking them again narrows the types
     if (!attested || request === undefined || read === undefined || request.clientRoot === null) return undefined;
     const root = request.clientRoot;
-    // the policy key signed the keyring's text, so a key that is not one can stand in it: it verifies nothing
-    const keys = Object.fromEntries(Object.entries(request.clientKeyring).filter(([, key]) => isEd25519PublicKey(key)));
+    // the policy key signed the keyring's text, so a key this SDK cannot use can stand in it: it is kept, and verifies
+    // nothing
     return {
-      keyrings: [{ keys, notAfter: Infinity }],
+      keyrings: [{ keys: request.clientKeyring, notAfter: Infinity }],
       roots: [{ root: readOr(() => decode(root.root)) ?? new Uint8Array(0), rootId: root.rootId, notAfter: Infinity }],
       allowedOrigins: given.allowedOrigins,
       sess: read.sess,

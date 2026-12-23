@@ -5,8 +5,18 @@ import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { decode, encode } from "../../src/encoding/b64url.ts";
-import { generateKeyPair, isEd25519PublicKey, keyPairMatches, sha256, sign, utf8, verify } from "../../src/crypto/crypto.ts";
-import { SMALL_ORDER_Y } from "../../src/crypto/ed25519-strict.ts";
+import {
+  concat, ED25519, generateKeyPair, isKeyText, isUsablePublicKey, keyPairMatches, sha256, sign, signedBytes, suiteOf, utf8,
+  verify,
+} from "../../src/crypto/crypto.ts";
+import { SMALL_ORDER_Y, verifyStrict } from "../../src/crypto/ed25519-strict.ts";
+
+const DOMAIN = "paztport-test\n";
+const M = utf8("m");
+/** The bytes after the suite name and the dot. */
+const bytesOf = (keyText: string): Buffer => Buffer.from(decode(keyText.slice(keyText.indexOf(".") + 1)));
+/** Key text in the suite `ed25519` over `bytes`. */
+const ed = (bytes: Uint8Array): string => `${ED25519}.${encode(bytes)}`;
 
 describe("crypto", () => {
   it("sha256OfAbc", () => {
@@ -14,23 +24,50 @@ describe("crypto", () => {
       "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
     );
   });
+  it("generatedKeysAreKeyTextInTheSuiteEd25519", () => {
+    const kp = generateKeyPair();
+    expect(kp.publicKey.startsWith("ed25519.MCowBQYDK2VwAyEA")).toBe(true);
+    expect(kp.privateKey.startsWith("ed25519.MC4CAQAwBQYDK2VwBCIEI")).toBe(true);
+    expect(bytesOf(kp.publicKey).length).toBe(44);
+    expect(bytesOf(kp.privateKey).length).toBe(48);
+    expect([suiteOf(kp.publicKey), suiteOf(kp.privateKey)]).toEqual([ED25519, ED25519]);
+    expect(isUsablePublicKey(kp.publicKey)).toBe(true);
+  });
   it("signVerifyRoundTrip", () => {
     const kp = generateKeyPair();
-    const sig = sign(kp.privateKey, utf8("m"));
-    expect(verify(kp.publicKey, utf8("m"), sig)).toBe(true);
-    expect(verify(kp.publicKey, utf8("n"), sig)).toBe(false);
+    const sig = sign(kp.privateKey, DOMAIN, M);
+    expect(verify(kp.publicKey, DOMAIN, M, sig)).toBe(true);
+    expect(verify(kp.publicKey, DOMAIN, utf8("n"), sig)).toBe(false);
+    expect(verify(kp.publicKey, "paztport-other\n", M, sig)).toBe(false);
+  });
+  it("signedBytesAreTheDomainTheSuiteALineFeedAndTheBody", () => {
+    expect(Buffer.from(signedBytes("paztport-stamp\n", "ed25519", utf8("{}"))).toString("utf8")).toBe("paztport-stamp\ned25519\n{}");
+    expect(Buffer.from(signedBytes("d\n", "a-b", new Uint8Array([0, 255]))).toString("hex")).toBe("640a612d620a00ff");
+  });
+  it("aSignatureIsOverTheSignedBytesAndNothingElse", () => {
+    const kp = generateKeyPair();
+    const sig = sign(kp.privateKey, DOMAIN, M);
+    const spki = kp.publicKey.slice("ed25519.".length);
+    expect(verifyStrict(spki, signedBytes(DOMAIN, ED25519, M), sig)).toBe(true);
+    // version 4's bytes, the prefix then the body with no suite line
+    expect(verifyStrict(spki, concat(utf8(DOMAIN), M), sig)).toBe(false);
   });
   it("verifyFalseOnWrongKey", () => {
     const a = generateKeyPair();
     const b = generateKeyPair();
-    expect(verify(b.publicKey, utf8("m"), sign(a.privateKey, utf8("m")))).toBe(false);
+    expect(verify(b.publicKey, DOMAIN, M, sign(a.privateKey, DOMAIN, M))).toBe(false);
   });
-  it("verifyFalseOnGarbageKey", () => {
-    expect(verify("not-a-key", utf8("m"), new Uint8Array(64))).toBe(false);
+  it("verifyIsFalseNeverThrowsForAKeyItCannotUse", () => {
+    const kp = generateKeyPair();
+    const sig = sign(kp.privateKey, DOMAIN, M);
+    const bare = kp.publicKey.slice("ed25519.".length);
+    for (const key of ["not-a-key", "", bare, `mldsa44.${bare}`, `ed25519-mldsa44.${bare}`, "ed25519.AAAA", 7, null, undefined]) {
+      expect(verify(key as string, DOMAIN, M, sig), String(key)).toBe(false);
+    }
   });
   it("verifyIsFalseForAnEmptySignature", () => {
     const pair = generateKeyPair();
-    expect(verify(pair.publicKey, utf8("m"), new Uint8Array())).toBe(false);
+    expect(verify(pair.publicKey, DOMAIN, M, new Uint8Array())).toBe(false);
   });
   it("strictEncodingsConstantsAreTheVectors", () => {
     const vectors = JSON.parse(readFileSync(new URL("../../../../spec/vectors/ed25519.json", import.meta.url), "utf8"));
@@ -38,7 +75,22 @@ describe("crypto", () => {
   });
   it("ed25519IsDeterministic", () => {
     const kp = generateKeyPair();
-    expect(sign(kp.privateKey, utf8("m"))).toEqual(sign(kp.privateKey, utf8("m")));
+    expect(sign(kp.privateKey, DOMAIN, M)).toEqual(sign(kp.privateKey, DOMAIN, M));
+  });
+  it("signRefusesAKeyItCannotUseAndNeverQuotesIt", () => {
+    const kp = generateKeyPair();
+    const bare = kp.privateKey.slice("ed25519.".length);
+    const short = ed(bytesOf(kp.privateKey).subarray(0, 47));
+    for (const key of [bare, "not/a/key", `mldsa44.${bare}`, short, kp.publicKey, "ed25519.AAAA"]) {
+      let message = "";
+      try {
+        sign(key, DOMAIN, M);
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message, key).not.toBe("");
+      for (const needle of ["MC4CAQAw", "MCow", bare, key]) expect(message.includes(needle), key).toBe(false);
+    }
   });
   it("keyPairMatchesOnlyItsOwnPair", () => {
     const a = generateKeyPair();
@@ -51,29 +103,60 @@ describe("crypto", () => {
     expect(keyPairMatches("not-a-key", a.publicKey)).toBe(false);
     expect(keyPairMatches(a.privateKey, "not-a-key")).toBe(false);
     expect(keyPairMatches(a.publicKey, a.publicKey)).toBe(false);
+    // the same bytes under another suite name are another key
+    expect(keyPairMatches(a.privateKey, `mldsa44.${a.publicKey.slice("ed25519.".length)}`)).toBe(false);
   });
-  it("isEd25519PublicKeyAcceptsOnlyAnEd25519Spki", () => {
-    const spki = (key: KeyObject): string => encode(key.export({ format: "der", type: "spki" }));
-    const x25519 = spki(generateKeyPairSync("x25519").publicKey);
-    const p256 = spki(generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey);
-    expect(isEd25519PublicKey(generateKeyPair().publicKey)).toBe(true);
-    expect(isEd25519PublicKey(x25519)).toBe(false);
-    expect(isEd25519PublicKey(p256)).toBe(false);
-    expect(isEd25519PublicKey(42)).toBe(false);
-    expect(isEd25519PublicKey(undefined)).toBe(false);
-    expect(isEd25519PublicKey("")).toBe(false);
-    expect(isEd25519PublicKey("not base64url!")).toBe(false);
+  it("isKeyTextIsTheGrammarAlone", () => {
+    const name32 = "a".repeat(32);
+    for (const text of [generateKeyPair().publicKey, "mldsa44.AAAA", "ed25519-mldsa44.AAAA", `${name32}.AAAA`, "ed25519.AA", "0.AA", "a-0-b.AA"]) {
+      expect(isKeyText(text), text).toBe(true);
+    }
+    const bare = generateKeyPair().publicKey.slice("ed25519.".length);
+    for (const text of [
+      bare, "", ".AAAA", "ed25519.", "Ed25519.AAAA", "ed25519..AAAA", "ed25519.AAAA.AAAA", "ed25519 .AAAA", "-ed.AAAA",
+      "ed--x.AAAA", "ed25519-.AAAA", `${name32}a.AAAA`, "ed25519.AB", "ed25519.AA==", "ed25519.A", "ed25519.AA\n", "ed_25519.AA",
+      7, null, undefined, {},
+    ]) {
+      expect(isKeyText(text), String(text)).toBe(false);
+    }
   });
-  it("isEd25519PublicKeyRefusesOtherBytesThatHoldAnEd25519Key", () => {
+  it("suiteOfNamesTheSuiteAndThrowsOnMalformedTextWithoutQuotingIt", () => {
+    expect(suiteOf("ed25519-mldsa44.AAAA")).toBe("ed25519-mldsa44");
+    let message = "";
+    try {
+      suiteOf("MCowBQYDK2VwAyEA");
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).not.toBe("");
+    expect(message.includes("MCow")).toBe(false);
+  });
+  it("isUsablePublicKeyAcceptsOnlyAnEd25519SpkiInTheSuiteEd25519", () => {
+    const spki = (key: KeyObject): Uint8Array => key.export({ format: "der", type: "spki" });
+    const x25519 = ed(spki(generateKeyPairSync("x25519").publicKey));
+    const p256 = ed(spki(generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey));
+    const own = generateKeyPair().publicKey;
+    expect(isUsablePublicKey(own)).toBe(true);
+    expect(isUsablePublicKey(own.slice("ed25519.".length))).toBe(false);
+    expect(isUsablePublicKey(`mldsa44.${own.slice("ed25519.".length)}`)).toBe(false);
+    expect(isUsablePublicKey(x25519)).toBe(false);
+    expect(isUsablePublicKey(p256)).toBe(false);
+    expect(isUsablePublicKey(42)).toBe(false);
+    expect(isUsablePublicKey(undefined)).toBe(false);
+    expect(isUsablePublicKey("")).toBe(false);
+    expect(isUsablePublicKey("not base64url!")).toBe(false);
+  });
+  it("isUsablePublicKeyRefusesOtherBytesThatHoldAnEd25519Key", () => {
     // node:crypto decodes all three to the same Ed25519 key, but none is the 44-byte SPKI the signature rule accepts
-    const spki = Buffer.from(decode(generateKeyPair().publicKey));
+    const spki = bytesOf(generateKeyPair().publicKey);
     const longForm = Buffer.concat([Buffer.from([0x30, 0x81, 0x2a]), spki.subarray(2)]);
     const trailingByte = Buffer.concat([spki, Buffer.from([0])]);
     const unusedBit = Buffer.from(spki);
     unusedBit[11] = 0x01;
     for (const key of [longForm, trailingByte, unusedBit]) {
-      expect(isEd25519PublicKey(encode(key))).toBe(false);
-      expect(verify(encode(key), utf8("m"), new Uint8Array(64))).toBe(false);
+      expect(isKeyText(ed(key))).toBe(true);
+      expect(isUsablePublicKey(ed(key))).toBe(false);
+      expect(verify(ed(key), DOMAIN, M, new Uint8Array(64))).toBe(false);
     }
   });
 });

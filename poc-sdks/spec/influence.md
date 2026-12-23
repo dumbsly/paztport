@@ -89,7 +89,7 @@ given, live and offline, only for an item on a request's block. The code names n
 the sender may be a hop that passed along a block it could not have read; the service logs the signer of the offending
 block for its operator.
 
-`v4.json` pins the reading of an item as an entry in `influence.entries`: the three required members, with a `cid`,
+`v5.json` pins the reading of an item as an entry in `influence.entries`: the three required members, with a `cid`,
 an `owner` or both, and an empty `cid`, which read; and a string, an array, `null`, another member, an unknown
 `cls`, no `h`, a number as `src`, `h` or `cid`, an empty and a `null` `owner`, and a label, which do not. It pins the
 offline reading in `influence.recordedCall`: a record set whose calls hold an item that does not read, within their
@@ -132,7 +132,7 @@ for the opposite mistake, a write-guarding service deployed without the extensio
 `influence` of it is refused at [check 9c](verification.md#the-live-order), before the handler runs, rather than
 served by a service that would not apply the rule.
 
-`v4.json` pins the rule, with the owner-aware rule after it, in `influence.request`: what an attested MCP server
+`v5.json` pins the rule, with the owner-aware rule after it, in `influence.request`: what an attested MCP server
 that acts on `influence` decides from the items handed on and the classes it served ([Over MCP](#over-mcp)). Its
 cases are a chain whose every stamp names `influence`; a pass-along block, which refuses a public write whatever the
 entries say and leaves a read alone; an origin block that does not name `influence` before a caller's block whose
@@ -153,7 +153,7 @@ A server that acts on `influence` labels the content of each result it attests. 
 - `owner`, when present, MUST be non-empty, and the server MUST take it from its own records of whose data it
   served, never from the content.
 
-`v4.json` pins the reading of an item as a label in `influence.labels`: a `cid` and a `cls`, with an `owner`, and an
+`v5.json` pins the reading of an item as a label in `influence.labels`: a `cid` and a `cls`, with an `owner`, and an
 empty `cid`, which read; and another member, an unknown `cls`, an empty `owner`, no `cid`, a number as `cid`, and an
 entry, which do not.
 
@@ -192,7 +192,7 @@ Over MCP the response chain's stamps are all the server's, so a response that ve
 of its attestation names `influence`, and holds an item that is not a label unless every `influence` item in any of
 them is a label. Either way it adds one `local-untrusted` entry.
 
-`v4.json` pins what a response adds over MCP in `influence.response`, each case the core check's result and the
+`v5.json` pins what a response adds over MCP in `influence.response`, each case the core check's result and the
 items under `influence` of each block of the response chain, with `src` `server:github` and `h` the result hash: a
 response that verifies with one label, with `[]` and then two labels, and with every block naming `influence` and
 no label, which adds nothing; and, adding one `local-untrusted` entry each, one with a label and an item that is not
@@ -248,7 +248,7 @@ is a verdict, which follows the mode: an audit-mode server runs the call and not
 is answered `OK` or `INFLUENCE_DENIED`, never another code: an item handed on that does not read denies the write,
 though a service that acts on `influence` refuses such a request before its handler runs ([Entries](#entries)).
 
-`v4.json` pins the rule's truth table in `influence.rule`: the two conditions above, not the every-stamp rule. In the
+`v5.json` pins the rule's truth table in `influence.rule`: the two conditions above, not the every-stamp rule. In the
 agents demo, neither entries nor destinations have owners, so the rule reduces to "untrusted content plus any private
 data refuses a public write".
 

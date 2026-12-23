@@ -1055,14 +1055,14 @@
       "kind": "keyring",
       "value": {
         "notAfter": 1798761600000,
-        "policy": "MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c",
+        "policy": "ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c",
         "services": {
-          "pi": "MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8",
-          "session": "MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY"
+          "pi": "ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8",
+          "session": "ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY"
         },
-        "sig": "EqqU4_Zh5JChj0MJ1lK-hWV4J1tSqMaR_QNsXmn4fuV5FcIA6QY0iVkqeAIcC6hdNhhi3aaMSGlBCwgieOQjBw"
+        "sig": "SLWy-1XezMAx0jsRjBBFXOtpcirsdZ5lVfStbnTOI6Yg80OKRLkHwXl-z7M28WEoAV9AvS1Lk-FbhxFCI6lRDg"
       },
-      "file": "{\n  \"notAfter\": 1798761600000,\n  \"policy\": \"MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c\",\n  \"services\": {\n    \"pi\": \"MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8\",\n    \"session\": \"MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY\"\n  },\n  \"sig\": \"EqqU4_Zh5JChj0MJ1lK-hWV4J1tSqMaR_QNsXmn4fuV5FcIA6QY0iVkqeAIcC6hdNhhi3aaMSGlBCwgieOQjBw\"\n}\n"
+      "file": "{\n  \"notAfter\": 1798761600000,\n  \"policy\": \"ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c\",\n  \"services\": {\n    \"pi\": \"ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8\",\n    \"session\": \"ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY\"\n  },\n  \"sig\": \"SLWy-1XezMAx0jsRjBBFXOtpcirsdZ5lVfStbnTOI6Yg80OKRLkHwXl-z7M28WEoAV9AvS1Lk-FbhxFCI6lRDg\"\n}\n"
     },
     {
       "name": "a signed root",
@@ -1071,21 +1071,21 @@
         "notAfter": 1798761600000,
         "root": "SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4",
         "rootId": "v128498df6662",
-        "sig": "4nmqeKZXzaUkClKZ8SzVCIXSb9KiGiZuQSkCwuPnYUIVBdrH09SIFn1qbbqssuFeb99HqcNxvBOAdkQI5uiyDQ"
+        "sig": "yx2wJUgkv7TR993cOIdpDy4LOQzUwSOi-gTrg7XOeGp0WZfH80oY-zL-wWxx8LMXsnxTTqW0Xv-8DyHHMnD_BA"
       },
-      "file": "{\n  \"notAfter\": 1798761600000,\n  \"root\": \"SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4\",\n  \"rootId\": \"v128498df6662\",\n  \"sig\": \"4nmqeKZXzaUkClKZ8SzVCIXSb9KiGiZuQSkCwuPnYUIVBdrH09SIFn1qbbqssuFeb99HqcNxvBOAdkQI5uiyDQ\"\n}\n"
+      "file": "{\n  \"notAfter\": 1798761600000,\n  \"root\": \"SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4\",\n  \"rootId\": \"v128498df6662\",\n  \"sig\": \"yx2wJUgkv7TR993cOIdpDy4LOQzUwSOi-gTrg7XOeGp0WZfH80oY-zL-wWxx8LMXsnxTTqW0Xv-8DyHHMnD_BA\"\n}\n"
     },
     {
       "name": "a reply certificate",
       "kind": "replyCert",
       "value": {
-        "key": "MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw",
+        "key": "ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw",
         "notAfter": 1798761600000,
-        "policy": "MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
-        "sig": "Di-W3XltVTD0v5qr14K2ctA6aMBFAWnbAimC3RxiD3_jGijp5TTJ76TgikwuOgvy9H_lFbNj-r_lbPo63gSVAA",
+        "policy": "ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
+        "sig": "rKVowrb0c8VNTq6zfMbzuq8YVYxyWX-WqT35_HBjmVbzpcr4K0o3-pq18Hgte9UQjDqLu-TfesjfZpeWhzpYBg",
         "svc": "mcp-entry"
       },
-      "file": "{\n  \"key\": \"MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw\",\n  \"notAfter\": 1798761600000,\n  \"policy\": \"MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I\",\n  \"sig\": \"Di-W3XltVTD0v5qr14K2ctA6aMBFAWnbAimC3RxiD3_jGijp5TTJ76TgikwuOgvy9H_lFbNj-r_lbPo63gSVAA\",\n  \"svc\": \"mcp-entry\"\n}\n"
+      "file": "{\n  \"key\": \"ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw\",\n  \"notAfter\": 1798761600000,\n  \"policy\": \"ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I\",\n  \"sig\": \"rKVowrb0c8VNTq6zfMbzuq8YVYxyWX-WqT35_HBjmVbzpcr4K0o3-pq18Hgte9UQjDqLu-TfesjfZpeWhzpYBg\",\n  \"svc\": \"mcp-entry\"\n}\n"
     },
     {
       "name": "a proof bundle with two routes",

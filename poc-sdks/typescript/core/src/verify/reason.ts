@@ -18,11 +18,11 @@ export type ReasonCode =
   /** Check 2: the origin's service is not an allowed origin (offline, also: not the expected instance). 403. */
   | "BAD_ORIGIN"
   /**
-   * Check 3: a stamp's service has no key in a current keyring, or its signature fails (offline, also: it is not by
-   * the expected signer). 403.
+   * Check 3: a stamp's service has no key in a current keyring, or its signature verifies under none of its keys, a
+   * wrong key or one that cannot be used (offline, also: it is not by the expected signer). 403.
    */
   | "BAD_SIGNATURE"
-  /** Check 3: a stamp's `prev` is not the previous stamp's `sig`, or not empty at the origin. 403. */
+  /** Check 3: a stamp's `prev` is not the hash of the `sig` of the stamp before it, or not empty at the origin. 403. */
   | "BROKEN_LINK"
   /**
    * Check 7: the last stamp is outside the call window, or the origin outside the run's lifetime (offline, outside the
@@ -40,7 +40,14 @@ export type ReasonCode =
    */
   | "BINDING_MISMATCH"
   /**
-   * Check 11: the nonce key was seen before, or the nonce cache forgets keys sooner than twice the call window. 403.
+   * Check 8b: the proof is not the one its stamp signed for. The `proof` of the stamp whose `rcv` ends the route is
+   * not the commitment of the proof received, or is not "" when none was. 403. Offline, also a recorded local step
+   * whose recorded route verdict disagrees with what its chain proves.
+   */
+  | "PROOF_MISMATCH"
+  /**
+   * Check 11: the nonce key was seen before, or the nonce cache forgets keys sooner than the run's lifetime and the
+   * call window together. 403.
    */
   | "REPLAY"
   /**
@@ -91,8 +98,6 @@ export type ReasonCode =
    * last stamp's `ts` is past one of the session's limits.
    */
   | "OUTSIDE_SESSION"
-  /** Offline only: a recorded local step whose recorded route verdict or proof disagrees with what its chain proves. */
-  | "PROOF_MISMATCH"
   /** Offline only: a recorded local step whose signed `rulesHash` is not the client's. */
   | "RULES_MISMATCH"
   /** Offline only: a recorded local step whose decision, re-derived from its signed rules, is not the one it signed. */
@@ -114,7 +119,6 @@ export type OfflineReasonCode =
   | "TIME_MISMATCH"
   | "PROMPT_MISMATCH"
   | "OUTSIDE_SESSION"
-  | "PROOF_MISMATCH"
   | "RULES_MISMATCH"
   | "VERDICT_MISMATCH";
 
@@ -123,8 +127,10 @@ export type OfflineReasonCode =
  * peer, the suspect is that authenticated sender, at every check, OK included: `suspectSvc` is its service and
  * `suspectInst` its address. Without one, `suspectSvc` names the last service that provably sent the request,
  * proven by its key, and `suspectInst` the instance that service reported in its own stamp; they are set only
- * for `OK`, and every rejection leaves them empty, because the name would be unsigned, the genuine stamp would
- * belong to another request, or, for `PATH_NOT_ALLOWED`, no stamp covers the proof. A stamp binds its receiver, so a chain
+ * for `OK` and for a call's `PATH_NOT_ALLOWED`, which is reached only with the proof, or the absence of one, that
+ * the last stamp committed to. Every other rejection leaves them empty, because the name would be unsigned, the
+ * genuine stamp would belong to another request, the proof is not the one its stamp signed for (`PROOF_MISMATCH`),
+ * or the route is a response's, whose last signer did not commit to its proof. A stamp binds its receiver, so a chain
  * forwarded unchanged to another receiver is BINDING_MISMATCH, and names no one without a peer. POLICY_EXPIRED
  * names no one even with a peer: it is the verifier's own policy running out, not the sender's doing.
  */

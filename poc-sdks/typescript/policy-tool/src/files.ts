@@ -3,13 +3,22 @@
 
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { keyFileText, printFile, type JsonValue, type SignedKeyring } from "@paztport/core";
+import { keyTextOf, printFile, type JsonValue, type SignedKeyring } from "@paztport/core";
 
 const DAY_MS = 86_400_000;
 
-/** Reads a base64url PKCS#8 key file, trimming the surrounding JSON whitespace and nothing else. */
+/**
+ * Reads a key file: one key text, trimming the surrounding JSON whitespace and nothing else. Throws for a file that
+ * holds anything else, as one written for an earlier wire version does; the message names the file and says to make
+ * new keys, and never quotes what the file holds.
+ */
 export function readKey(path: string): string {
-  return keyFileText(readFileSync(path, "utf8"));
+  const text = readFileSync(path, "utf8");
+  try {
+    return keyTextOf(text);
+  } catch (e) {
+    throw new Error(`${path}: ${(e as Error).message}`);
+  }
 }
 
 /** Writes a keyring over `path` in place, in the file format. */

@@ -4,8 +4,8 @@
 import { isWellFormed } from "../crypto/crypto.ts";
 import { bindPrompt } from "../stamp/binding.ts";
 import {
-  checkBinding, checkBlocks, checkRoute, checkStamps, currentAt, handOverOf, readBlocksToken, readOrUndefined, reject,
-  type Signers,
+  checkBinding, checkBlocks, checkProof, checkRoute, checkStamps, currentAt, handOverOf, readBlocksToken, readOrUndefined,
+  reject, type Signers,
 } from "../internal/chain-checks.ts";
 import {
   CALL_MAX_AGE_MS, RUN_MAX_AGE_MS, type ChainVerification, type VerifierConfig, type VerifyInput,
@@ -70,11 +70,12 @@ export type OfflineResult = ChainVerification;
  *    recorded times (TIME_MISMATCH); then the last stamp is within the run's lifetime of the origin, and the origin
  *    not more than the call window after it, each limit its configured one or its live default (EXPIRED); then the
  *    origin binds the run's recorded prompt (PROMPT_MISMATCH);
+ * 8b. as live, on the proof recorded with the chain: a chain recorded with no proof is one that received none;
  * 9. checks 9a and 9b run, 9b only with an allowed list of the verifier's own; 9c is live only;
  * 10. there is no peer;
  * 11. its nonce key has not been spent anywhere in the record set (REPLAY), which a live cache that forgets after its
  *     window cannot show.
- * Checks 1 to 6, 8, 9a, 9b and 12 are the live verifier's own code. Never throws for anything in its input, the
+ * Checks 1 to 6, 8, 8b, 9a, 9b and 12 are the live verifier's own code, and so is who a result names. Never throws for anything in its input, the
  * tokens included. Its config is the caller's own, and `cfg.extensions` comes only from `extensionSettings` or
  * `recordExtensionSettings`.
  */
@@ -116,6 +117,12 @@ export function verifyChainOffline(input: OfflineInput, cfg: OfflineConfig): Off
     return reject(bound);
   }
 
+  // 8b. The proof recorded is the one its stamp signed for, before the record's key is spent.
+  const matched = checkProof(stamps, input.receiverInRoute, readOrUndefined(input.proof));
+  if (typeof matched === "string") {
+    return reject(matched);
+  }
+
   // 9a-9b. The blocks; 9c is live only.
   const blocks = checkBlocks(stamps, readBlocksToken(input.blocks), cfg.extensions, false);
   if (typeof blocks === "string") {
@@ -129,7 +136,7 @@ export function verifyChainOffline(input: OfflineInput, cfg: OfflineConfig): Off
   cfg.seen.add(cfg.nonceKey);
 
   // 12. Route proven against a root that counts for the record.
-  const routed = checkRoute(stamps, input.receiverInRoute, readOrUndefined(input.proof), roots);
+  const routed = checkRoute(stamps, input.receiverInRoute, matched.proof, roots);
   return { ...routed, handOver: routed.ok ? handOverOf(stamps, blocks, cfg.extensions) : null };
 }
 

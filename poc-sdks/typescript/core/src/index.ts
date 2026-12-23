@@ -2,21 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 export * from "./encoding/b64url.ts";
-export { keyFileText } from "./encoding/key-file.ts";
+export { keyFileText, keyTextOf } from "./encoding/key-file.ts";
 export * from "./crypto/crypto.ts";
 export { canonicalize, writeToken, writeWire } from "./encoding/jcs.ts";
 export * from "./encoding/json.ts";
 export { JSON_LIMITS, MalformedJson, isProtocolText, type JsonStep } from "./encoding/json-rules.ts";
 export * from "./encoding/json-file.ts";
 export {
-  buildTree, encodeProof, leafHash, nodeHash, provesPath, readProof, SALT_BYTES, verifyProof, type MerkleProof,
+  buildTree, commitProof, encodeProof, leafHash, nodeHash, provesPath, readProof, SALT_BYTES, verifyProof, type MerkleProof,
 } from "./policy/merkle.ts";
 export {
   readRoot, readRootFile, rootSigningBytes, signRenewedRoot, signRoot, verifyRoot, type SignedRoot,
 } from "./policy/root.ts";
 export * from "./policy/policy.ts";
 export * from "./verify/reason.ts";
-export { readChain, signStamp, signingBytes, STAMP_VERSION, type Stamp } from "./stamp/stamp.ts";
+export { prevOf, readChain, signStamp, signingBytes, STAMP_VERSION, type Stamp } from "./stamp/stamp.ts";
 export * from "./stamp/binding.ts";
 export * from "./stamp/block.ts";
 export * from "./verify/nonce.ts";
@@ -41,7 +41,8 @@ export {
 } from "./session/reply-cert.ts";
 export * from "./policy/validity.ts";
 export {
-  deriveSessionId, isAttestedSession, newNonce, readSessionReply, sessionStatus, signSessionReply, verifySessionReply,
+  deriveSessionId, isAttestedSession, newNonce, opensSession, readSessionReply, sessionReplySigningBytes, sessionStatus,
+  signSessionReply, verifySessionReply,
   type ClientKeys, type SessionReply, type SessionRequest,
 } from "./session/session.ts";
 export * from "./session/request.ts";

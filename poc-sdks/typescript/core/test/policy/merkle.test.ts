@@ -1,6 +1,7 @@
 // Copyright 2026 The Paztport Authors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { concat, randomBytes, utf8 } from "../../src/crypto/crypto.ts";
 import { decode, encode } from "../../src/encoding/b64url.ts";
@@ -8,7 +9,7 @@ import { canonicalize, writeToken } from "../../src/encoding/jcs.ts";
 import type { JsonValue } from "../../src/encoding/json.ts";
 import { MalformedJson } from "../../src/encoding/json-rules.ts";
 import {
-  buildTree, encodeProof, leafHash, nodeHash, provesPath, readProof, verifyProof,
+  buildTree, commitProof, encodeProof, leafHash, nodeHash, parseProof, provesPath, readProof, verifyProof,
 } from "../../src/policy/merkle.ts";
 
 const paths = ["a/b", "a/c", "a/d"];
@@ -140,21 +141,88 @@ describe("merkle", () => {
     expect(() => readProof(writeToken({ ...proof, dirs: proof.dirs.toLowerCase() }))).toThrow();
     expect(readProof(writeToken(proof))).toEqual(proof);
   });
-  it("aProofsLengthsAreCheckedWhenItIsRead", () => {
-    // the checks Java's MerkleProof.parse makes, in its order, so both SDKs refuse the same proofs
+  it("aProofIsReadByStepOneOfTheProofChecks", () => {
+    // wire.md, Proof object, step 1: exactly the four members, leafSalt, dirs and rootId strings, siblings an array
+    // of strings, dirs matching ^[LR]*$ with one character per sibling
     const proof = buildTree(leaves(), 8, "v1").proofFor("a/b");
     const read = (p: unknown) => () => readProof(writeToken(p as JsonValue));
     expect(read({ ...proof, dirs: proof.dirs.slice(1) })).toThrow("member dirs is not one L or R per sibling");
     expect(read({ ...proof, siblings: proof.siblings.slice(1) })).toThrow("member dirs is not one L or R per sibling");
-    const shortSalt = encode(randomBytes(8));
-    expect(read({ ...proof, leafSalt: shortSalt })).toThrow("member leafSalt is not 16 bytes of base64url");
-    expect(read({ ...proof, leafSalt: proof.leafSalt + "A" })).toThrow("member leafSalt");
-    for (const n of [31, 33]) {
-      const siblings = [encode(randomBytes(n)), ...proof.siblings.slice(1)];
-      expect(read({ ...proof, siblings })).toThrow("member siblings holds a value that is not 32 bytes of base64url");
+    expect(read({ ...proof, dirs: `${proof.dirs}\n` })).toThrow("member dirs is not one L or R per sibling");
+    expect(read({ ...proof, siblings: [1, ...proof.siblings.slice(1)] })).toThrow("member siblings holds a value that is not a string");
+    expect(read({ ...proof, siblings: [null, ...proof.siblings.slice(1)] })).toThrow("member siblings holds a value that is not a string");
+    expect(read({ ...proof, leafSalt: 1 })).toThrow("member leafSalt is not a string");
+    expect(read({ ...proof, rootId: null })).toThrow("member rootId is not a string");
+    expect(read({ ...proof, dirs: 8 })).toThrow("member dirs is not a string");
+    for (const member of ["dirs", "leafSalt", "rootId", "siblings"] as const) {
+      const { [member]: _gone, ...rest } = proof;
+      expect(read(rest), member).toThrow(`no member ${member}`);
     }
-    expect(read({ ...proof, siblings: ["!!", ...proof.siblings.slice(1)] })).toThrow("member siblings");
+    expect(read({ ...proof, extra: "" })).toThrow("a member the object does not define");
+    expect(read([proof])).toThrow("not an object");
     expect(read(proof)()).toEqual(proof);
+    // a proof of no levels passes step 1
+    const none = { dirs: "", leafSalt: "", rootId: "", siblings: [] };
+    expect(read(none)()).toEqual(none);
+    expect(parseProof(none)).toEqual(none);
+  });
+  it("aProofWhoseSaltOrSiblingIsOfAnotherLengthReadsAndProvesNothing", () => {
+    // wire.md, Proof object: "A proof that passes step 1 reads; steps 2 to 5 decide only whether it proves." The
+    // lengths of the salt and the siblings are step 3's.
+    const t = buildTree(leaves(), 8, "v1");
+    const proof = t.proofFor("a/b");
+    const odd = [
+      { ...proof, leafSalt: encode(randomBytes(8)) },
+      { ...proof, leafSalt: encode(randomBytes(15)) },
+      { ...proof, leafSalt: encode(randomBytes(17)) },
+      { ...proof, leafSalt: proof.leafSalt + "A" },
+      { ...proof, leafSalt: "" },
+      ...[31, 33, 0].map((n) => ({ ...proof, siblings: [encode(randomBytes(n)), ...proof.siblings.slice(1)] })),
+      { ...proof, siblings: ["!!", ...proof.siblings.slice(1)] },
+    ];
+    for (const p of odd) {
+      const shown = JSON.stringify(p);
+      expect(readProof(writeToken(p)), shown).toEqual(p);
+      expect(parseProof(p), shown).toEqual(p);
+      expect(verifyProof(p, "a/b", t.root), shown).toBe(false);
+      expect(provesPath(p, "a/b", t.root, "v1"), shown).toBe(false);
+      // it is a proof like any other to a stamp that commits to it
+      expect(commitProof(p), shown).not.toBe(commitProof(proof));
+    }
+  });
+  it("commitProofIsTheHashOfTheProofsCanonicalBytes", () => {
+    // wire.md, The proof commitment: "" when the signer sends no proof, otherwise b64url(H(utf8(JCS(proof object))))
+    const t = buildTree(leaves(), 8, "v1");
+    const proof = t.proofFor("a/b");
+    const hashed = (text: string) => createHash("sha256").update(Buffer.from(text, "utf8")).digest("base64url");
+    const jcs =
+      `{"dirs":"${proof.dirs}","leafSalt":"${proof.leafSalt}","rootId":"v1",` +
+      `"siblings":[${proof.siblings.map((s) => `"${s}"`).join(",")}]}`;
+    expect(commitProof(proof)).toBe(hashed(jcs));
+    expect(decode(commitProof(proof))).toHaveLength(32);
+    // those are the bytes the proof travels as
+    expect(commitProof(proof)).toBe(encode(createHash("sha256").update(decode(encodeProof(proof))).digest()));
+    expect(commitProof(null)).toBe("");
+    // the object's own member order does not matter, and a proof read from its token commits as the one written
+    const { siblings, rootId, leafSalt, dirs } = proof;
+    expect(commitProof({ siblings, rootId, leafSalt, dirs })).toBe(commitProof(proof));
+    expect(commitProof(readProof(encodeProof(proof)))).toBe(commitProof(proof));
+  });
+  it("commitProofTellsAnyTwoProofsApart", () => {
+    const t = buildTree(leaves(), 8, "v1");
+    const proof = t.proofFor("a/b");
+    const others = [
+      t.proofFor("a/c"),
+      { ...proof, rootId: "v2" },
+      { ...proof, leafSalt: encode(randomBytes(16)) },
+      { ...proof, dirs: proof.dirs.replace(/^./, (d) => (d === "L" ? "R" : "L")) },
+      { ...proof, siblings: [...proof.siblings.slice(1), proof.siblings[0]!] },
+      { dirs: "", leafSalt: "", rootId: "", siblings: [] },
+    ];
+    const commitments = new Set([commitProof(proof), ...others.map(commitProof)]);
+    expect(commitments.size).toBe(others.length + 1);
+    // the empty proof object is not the absence of a proof
+    expect(commitments.has("")).toBe(false);
   });
   it("provesPathChecksTheRootId", () => {
     const t = buildTree(leaves(), 8, "v1");

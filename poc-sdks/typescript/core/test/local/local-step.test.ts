@@ -9,17 +9,28 @@ import { encode } from "../../src/encoding/b64url.ts";
 import { influenceBlock, type InfluenceEntry } from "../../src/influence/influence.ts";
 import type { JsonValue } from "../../src/encoding/json.ts";
 import { writeToken } from "../../src/encoding/jcs.ts";
+import { buildTree, commitProof, type MerkleProof } from "../../src/policy/merkle.ts";
 import { commitBlock, EMPTY_BLOCK } from "../../src/stamp/block.ts";
+import { prevOf } from "../../src/stamp/stamp.ts";
 import {
   LOCAL_RECEIVER_PREFIX, localReceiver, localStepBind, readLocalDecision, stampLocalStep, type LocalDecision,
 } from "../../src/local/local-step.ts";
 
-/** An Ed25519 PKCS#8 private key whose 32-byte seed is `b` repeated. */
-const key = (b: number) => encode(Uint8Array.from([...Buffer.from("302e020100300506032b657004220420", "hex"), ...new Array<number>(32).fill(b)]));
+/** An Ed25519 PKCS#8 private key, as key text, whose 32-byte seed is `b` repeated. */
+const key = (b: number) => "ed25519." + encode(Uint8Array.from([...Buffer.from("302e020100300506032b657004220420", "hex"), ...new Array<number>(32).fill(b)]));
 
 const PI_KEY = key(2);
 const RID = "cmlkLWZpeGVk";
-const PREV = "4rqynmcDWi9lms_fN-r3djwt2OdO1h4PXpiJmxWOTQY50BktFK_avhJOGrehu5NrsgyteXaYQ1DSz6qVSAvaDA";
+/** The signature of the run's origin stamp, the one origin.test.ts pins. */
+const ORIGIN_SIG = "C-P3OcZQOC6g68IK-u5hh20e0-1-GtEizSAJvlz0sylQpcIcj3MWR_XelfTi3iaRuVw95ibCp6TQSUwwgnLVBw";
+/** The `prev` of the stamp after it, worked out by hand: b64url(SHA-256("paztport-prev\n" ‖ the signature's bytes)). */
+const PREV = "grXAJyS3vTmLsgDF8RqNC6P8r-sxmUQF7QiXDwjfOcE";
+/** A proof of one level: its salt 16 bytes of 0x07 and its sibling 32 bytes of 0x09. A stamp commits to it unchecked. */
+const PROOF: MerkleProof = {
+  dirs: "L", leafSalt: "BwcHBwcHBwcHBwcHBwcHBw", rootId: "v1", siblings: ["CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk"],
+};
+/** The commitment to PROOF, worked out by hand from its JCS bytes. */
+const PROOF_COMMITMENT = "vCIwgKuF3veOuRBl0hYMU7yrrlijSZQhlWQrUbp1WSQ";
 const HASH = "O4PSeU3uuGqyHLvGzHPsdxd4NO6wjDdX-J0A5UYU_7A";
 const INFLUENCE: InfluenceEntry[] = [
   { cls: "private", src: "server:github", h: "h1" },
@@ -29,7 +40,14 @@ const INFLUENCE: InfluenceEntry[] = [
 const EXT = "S-hunPYP5kE58pbHpkSu53moA9sED-DvQMGQwCWCwBg";
 const step = { svc: "pi", inst: "pi-1", rid: RID, ts: 2000, prev: PREV, block: influenceBlock(INFLUENCE) };
 
+// Each pinned signature below is node:crypto's Ed25519 signature, by the seed of 32 bytes 0x02, over the bytes of
+// paztport-stamp\ned25519\n then the JCS of the stamp's eleven members other than sig.
 describe("stampLocalStep", () => {
+  it("thePinnedPrevAndProofAreTheOnesTheSpecGives", () => {
+    expect(prevOf(ORIGIN_SIG)).toBe(PREV);
+    expect(commitProof(PROOF)).toBe(PROOF_COMMITMENT);
+  });
+
   it("allowedReadMatchesTheGatesStamp", () => {
     const stamp = stampLocalStep(
       {
@@ -40,12 +58,13 @@ describe("stampLocalStep", () => {
         resolved: { paths: [{ need: "read", at: "website/README.md" }], programs: [], parse: "ok", readOnly: true },
         verdict: "OK",
         listed: true,
+        proof: PROOF,
         rulesHash: HASH,
       },
       PI_KEY,
     );
     expect(stamp).toEqual({
-      v: 4,
+      v: 5,
       svc: "pi",
       inst: "pi-1",
       rid: RID,
@@ -54,8 +73,9 @@ describe("stampLocalStep", () => {
       rcv: "local:read",
       bind: "jwh996pnIOX6duRgrsapCa2qnpdwrMiYVmW5VFxeEl4",
       ext: EXT,
+      proof: PROOF_COMMITMENT,
       prev: PREV,
-      sig: "-TxGpA2rwiKcSAxrwXLBleeF7FX7mae4XE0xFmjagHLn-qXZp_7QDpRg-wsDF8KWLHGaFdluyJ4pdX9fURVDBg",
+      sig: "1GMHobCOpMfstQTDASKogy89dVhs2oG5JpVHw8S9kWiCj6pKJJ0NnpGar_t_l82KSYWRJWxlmHB4wRpePIS5BA",
     });
   });
 
@@ -69,13 +89,15 @@ describe("stampLocalStep", () => {
         resolved: { paths: [{ need: "write", at: "website/x.md" }], programs: [], parse: "ok", readOnly: false },
         verdict: "INFLUENCE_DENIED",
         listed: true,
+        proof: PROOF,
         rulesHash: HASH,
       },
       PI_KEY,
     );
     expect(stamp.bind).toBe("AX64BK_1LR20VO6HXvhYKFeMGOxsdByR0Huo3FbQdHU");
     expect(stamp.rcv).toBe("local:write");
-    expect(stamp.sig).toBe("XUnCblL8X1zd4AvUZUJ3vcO7SWwvg8EL2uG7Eq_L-YZuQiNlTH836yEQCxFD_wVzC8UHICdWd95stzsjw0yuBQ");
+    expect(stamp.proof).toBe(PROOF_COMMITMENT);
+    expect(stamp.sig).toBe("MiVkVh9fd0Bm9BKrq9mqYVJufPqiMtH9nsFDX4ZMavPFYDwR1fJE7Ak82JoJ-nmaAr3jVBl-KshzcGCdOUuZCw");
   });
 
   it("unlistedWithNoRulesMatchesTheGatesStamp", () => {
@@ -88,13 +110,61 @@ describe("stampLocalStep", () => {
         resolved: { paths: [], programs: [], parse: "ok", readOnly: false },
         verdict: "SCOPE_DENIED",
         listed: false,
+        proof: null,
         rulesHash: null,
       },
       PI_KEY,
     );
     expect(stamp.bind).toBe("LF1MWJUcFAoGc5VzK3WV2TH8YL9XlOOo6MHe_mbN-8o");
     expect(stamp.rcv).toBe("local:ls");
-    expect(stamp.sig).toBe("bWUyZAU9fo7ls9HhE1iB72tINBtu7c-CqFqhiJn0lEtpFq7iSfi024wF2XySOk9qi5C9knKHuFgp5U-TvHzaAQ");
+    expect(stamp.proof).toBe("");
+    expect(stamp.sig).toBe("VHGafYoeV3WK2Tr4r4e-g67IrC6ran4XCiLqQyAmS_omgDJYsXhlVLcTnkFTu86tZQQhMy4FYJr9GdNieCpoAA");
+  });
+});
+
+describe("stampLocalStep's proof", () => {
+  const fields = {
+    ...step,
+    toolName: "read",
+    callId: "call-1",
+    input: { path: "notes.md" },
+    resolved: { paths: [], programs: [], parse: "ok" as const, readOnly: true },
+    verdict: "OK" as const,
+    rulesHash: HASH,
+  };
+  // wire.md, The proof commitment: a local step's stamp commits when its route is listed, and holds "" when it is not
+  it("aListedStepsStampCommitsToTheProofRecordedForIt", () => {
+    expect(stampLocalStep({ ...fields, listed: true, proof: PROOF }, PI_KEY).proof).toBe(PROOF_COMMITMENT);
+    const tree = buildTree([{ salt: new Uint8Array(16), path: "session/pi/local:read" }], 8, "v1");
+    const proof = tree.proofFor("session/pi/local:read");
+    const stamp = stampLocalStep({ ...fields, listed: true, proof }, PI_KEY);
+    expect(stamp.proof).toBe(commitProof(proof));
+    expect(stamp.proof).not.toBe(PROOF_COMMITMENT);
+  });
+  it("anUnlistedStepsStampHoldsNoCommitment", () => {
+    const refusal = { ...fields, verdict: "PATH_NOT_ALLOWED" as const, listed: false, proof: null };
+    expect(stampLocalStep(refusal, PI_KEY).proof).toBe("");
+  });
+  it("aProofForAnUnlistedRouteOrNoneForAListedOneIsRefusedAndNothingIsSigned", () => {
+    const message = "a local step has a proof exactly when its route is listed";
+    expect(() => stampLocalStep({ ...fields, listed: true, proof: null }, PI_KEY)).toThrow(message);
+    expect(() => stampLocalStep({ ...fields, listed: false, proof: PROOF }, PI_KEY)).toThrow(message);
+    // the refusal comes before the key is used
+    expect(() => stampLocalStep({ ...fields, listed: true, proof: null }, "not a key")).toThrow(message);
+    expect(() => stampLocalStep({ ...fields, listed: false, proof: PROOF }, "not a key")).toThrow(message);
+  });
+  it("theProofIsNotPartOfTheBinding", () => {
+    // the decision binds whether the route is listed; the stamp's own proof member holds the commitment
+    const listed = { ...fields, listed: true, proof: PROOF };
+    const other: MerkleProof = { ...PROOF, rootId: "v2" };
+    const a = stampLocalStep(listed, PI_KEY);
+    const b = stampLocalStep({ ...listed, proof: other }, PI_KEY);
+    expect(a.bind).toBe(b.bind);
+    expect(a.proof).not.toBe(b.proof);
+    expect(a.sig).not.toBe(b.sig);
+  });
+  it("theStampsPrevIsTheOneItIsGiven", () => {
+    expect(stampLocalStep({ ...fields, listed: true, proof: PROOF }, PI_KEY).prev).toBe(PREV);
   });
 });
 
@@ -107,6 +177,7 @@ describe("stampLocalStep's block", () => {
     resolved: { paths: [], programs: [], parse: "ok" as const, readOnly: true },
     verdict: "OK" as const,
     listed: true,
+    proof: PROOF,
     rulesHash: HASH,
   };
   it("theStampCommitsToTheBlockItIsGiven", () => {
@@ -133,6 +204,7 @@ describe("localStepBind", () => {
       resolved: { paths: [{ need: "read" as const, at: "website/README.md" }], programs: [], parse: "ok" as const, readOnly: true },
       verdict: "OK" as const,
       listed: true,
+      proof: PROOF,
       rulesHash: HASH,
     };
     expect(localStepBind(fields)).toBe("jwh996pnIOX6duRgrsapCa2qnpdwrMiYVmW5VFxeEl4");

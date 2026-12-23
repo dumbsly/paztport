@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
-  checkBinding, checkBlocks, checkRoute, checkStamps, currentAt, handOverOf, readBlocksToken, readOrUndefined, reject,
+  checkBinding, checkBlocks, checkProof, checkRoute, checkStamps, currentAt, handOverOf, readBlocksToken, readOrUndefined,
+  reject,
 } from "../internal/chain-checks.ts";
 import type { JsonValue } from "../encoding/json.ts";
 import type { ExtensionSettings, HandOver } from "./extensions.ts";
@@ -43,7 +44,7 @@ export type VerifyInput = {
   expectedBind: string;
   /** The blocks' token, one block per stamp in chain order; null when none was received: every block empty. */
   blocks: string | null;
-  /** The route proof's token; null when none was received. */
+  /** The route proof's token; null when none was received. One that does not read counts as none (check 8b). */
   proof: string | null;
   /** Who received the chain: the last stamp's rcv must name it. */
   receiver: string;
@@ -54,8 +55,8 @@ export type VerifyInput = {
 };
 
 /**
- * A keyring the verifier pins: service name to public key, verified against its policy key, and its `notAfter` (ms,
- * inclusive). It is used only while current; offline, `Infinity` is no window, for a record kind that judges the
+ * A keyring the verifier pins: service name to public key, a key text, verified against its policy key, and its
+ * `notAfter` (ms, inclusive). A key that cannot be used is its service's key still, and verifies nothing. It is used only while current; offline, `Infinity` is no window, for a record kind that judges the
  * keyring's window itself.
  */
 export type PinnedKeyring = { keys: Readonly<Record<string, string>>; notAfter: number };
@@ -154,6 +155,12 @@ function check(input: VerifyRead, cfg: VerifierConfig): ChainVerification {
     return reject(bound);
   }
 
+  // 8b. The proof received is the one its stamp signed for, before the blocks, the peer and the nonce.
+  const matched = checkProof(stamps, input.receiverInRoute, input.proof);
+  if (typeof matched === "string") {
+    return reject(matched);
+  }
+
   // 9a-9c. The blocks.
   const blocks = checkBlocks(stamps, input.blocks, cfg.extensions, true);
   if (typeof blocks === "string") {
@@ -172,7 +179,7 @@ function check(input: VerifyRead, cfg: VerifierConfig): ChainVerification {
   }
 
   // 12. Route proven against a current root, ending at the receiver only when it is on the route.
-  const routed = checkRoute(stamps, input.receiverInRoute, input.proof, roots);
+  const routed = checkRoute(stamps, input.receiverInRoute, matched.proof, roots);
   return { ...routed, handOver: routed.ok ? handOverOf(stamps, blocks, cfg.extensions) : null };
 }
 
@@ -192,6 +199,9 @@ function check(input: VerifyRead, cfg: VerifierConfig): ChainVerification {
  * 6. every stamp is in the session (SESSION_UNKNOWN);
  * 7. the last stamp is within the call window of now, and the origin within the run's lifetime (EXPIRED);
  * 8. the last stamp binds `expectedBind` (BINDING_MISMATCH);
+ * 8b. the stamp whose rcv ends the route, the last when `receiverInRoute` and otherwise the one before it, holds the
+ *    commitment of the proof received, or "" when none was or it does not read; a chain with no such stamp fails
+ *    (PROOF_MISMATCH), so a request whose proof was dropped or altered on the way spends no nonce key;
  * 9a. the blocks' token reads as blocks, one per stamp, each matching its stamp's ext; no token is one empty block per
  *    stamp (EXTENSION_MISMATCH);
  * 9b. with an allowed list, every name in any block's items or requires is in it (EXTENSION_NOT_ALLOWED);
@@ -202,8 +212,9 @@ function check(input: VerifyRead, cfg: VerifierConfig): ChainVerification {
  * 11. its nonce key is new to the cache, which remembers keys for at least the run's lifetime and the call window
  *    together (REPLAY);
  * 12. the route, the first service then each rcv (the last only when `receiverInRoute`), is proven by the
- *     proof its token holds against a current root with the proof's rootId (PATH_NOT_ALLOWED).
- * With a peer, every result of checks 1 to 12 names it as the suspect; without one, only OK names the last stamp. On
+ *     proof received against a current root with the proof's rootId (PATH_NOT_ALLOWED).
+ * With a peer, every result of checks 1 to 12 names it as the suspect; without one, only OK and a call's
+ * PATH_NOT_ALLOWED name the last stamp, and a response's PATH_NOT_ALLOWED names no one. On
  * OK the result holds the hand-over: for each name the service acts on, one entry per stamp in
  * chain order, the stamp's svc and the items its block holds under the name, or null when it does not name it.
  * Never throws for anything in its input, the tokens and the peer included. Its config is the caller's own, and

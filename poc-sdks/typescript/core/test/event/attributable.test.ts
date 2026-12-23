@@ -18,7 +18,7 @@ const event = (over: Partial<ResponderEvent> = {}): ResponderEvent => ({
 
 const ALLOWED = [
   "CHAIN_MISSING", "BAD_ORIGIN", "BAD_SIGNATURE", "BROKEN_LINK", "EXPIRED", "RID_MISMATCH", "BINDING_MISMATCH",
-  "REPLAY", "PATH_NOT_ALLOWED", "SESSION_UNKNOWN", "CLIENT_PATH_NOT_ALLOWED", "EXTENSION_MISMATCH", "PEER_MISMATCH",
+  "PROOF_MISMATCH", "REPLAY", "PATH_NOT_ALLOWED", "SESSION_UNKNOWN", "CLIENT_PATH_NOT_ALLOWED", "EXTENSION_MISMATCH", "PEER_MISMATCH",
 ];
 const EXCLUDED = [
   "OK", "INFLUENCE_DENIED", "UNSAFE_SESSION", "POLICY_EXPIRED", "SCOPE_DENIED", "UNCHECKABLE", "TIME_MISMATCH",
@@ -41,6 +41,14 @@ describe("isAttributable", () => {
   it("an event naming no service or no instance is not attributable", () => {
     expect(isAttributable(event({ suspectSvc: "" }))).toBe(false);
     expect(isAttributable(event({ suspectInst: "" }))).toBe(false);
+  });
+
+  it("PROOF_MISMATCH is attributable with a peer's name, and not without one", () => {
+    // verification.md, Attribution: without a peer it names no one, since whoever carried the request could have
+    // dropped or altered the proof; with a peer the result names that peer
+    expect(isAttributable(event({ reason: "PROOF_MISMATCH", suspectSvc: "search", suspectInst: "10.0.0.9" }))).toBe(true);
+    expect(isAttributable(event({ reason: "PROOF_MISMATCH", suspectSvc: "", suspectInst: "" }))).toBe(false);
+    expect(isAttributable(event({ reason: "PROOF_MISMATCH", audit: true }))).toBe(false);
   });
 
   it("the reason is matched exactly", () => {

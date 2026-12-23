@@ -46,9 +46,9 @@ describe("event vectors", () => {
     expect(canonicalize(c.event)).toBe(c.eventJson);
     const env = signEvent(c.signer, c.eventJson, v.keys[c.signer].priv);
     expect(env.payload).toBe(c.payload);
-    expect(encode(eventSigningBytes(env.payload))).toBe(c.signingBytes);
+    expect(encode(eventSigningBytes(env.payload, "ed25519"))).toBe(c.signingBytes);
     expect(env.sig).toBe(c.sig);
-    expect(encode(utf8("paztport-event\n" + env.payload))).toBe(c.signingBytes);
+    expect(encode(utf8("paztport-event\ned25519\n" + env.payload))).toBe(c.signingBytes);
   });
 
   it.each(v.verify as VerifyCase[])("verify: $name", (c) => {

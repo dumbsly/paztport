@@ -1,7 +1,7 @@
 // Copyright 2026 The Paztport Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import { isEd25519PublicKey } from "../crypto/crypto.ts";
+import { isUsablePublicKey } from "../crypto/crypto.ts";
 import { signReplyCert, verifyReplyCert } from "../session/reply-cert.ts";
 import type { ReplyCert } from "../session/reply-cert.ts";
 import { signKeyring, verifyKeyring } from "./keyring.ts";
@@ -54,12 +54,12 @@ export function renewKeyring(ring: SignedKeyring, notAfter: number, policyPrivat
 
 /**
  * The root signed again until `notAfter`, with the same `root` and `rootId` so existing proof bundles stay valid. It must verify, expired or
- * not, under `policyPublicKey`, the base64url key of the policy key that will sign the renewal (a keyring's `policy`, once
+ * not, under `policyPublicKey`, the key text of the policy key that will sign the renewal (a keyring's `policy`, once
  * renewKeyring has accepted it), and `policyPrivateKey` must be that key's private half: otherwise the renewed root would not verify under the
  * key it was checked against. Renewing vouches that every route in the tree is still allowed; a narrowed policy is a new tree, never a renewal.
  */
 export function renewRoot(root: SignedRoot, policyPublicKey: string, notAfter: number, policyPrivateKey: string): SignedRoot {
-  if (!isEd25519PublicKey(policyPublicKey)) throw new Error("root cannot be checked: the policy key is not an Ed25519 public key");
+  if (!isUsablePublicKey(policyPublicKey)) throw new Error("root cannot be checked: the policy key is not a public key this tool can use");
   const refusal = "root is not signed by this policy key";
   if (!verifyRoot(root, policyPublicKey)) throw new Error(refusal);
   if (!isNotAfter(notAfter)) throw new TypeError(NOT_AFTER);

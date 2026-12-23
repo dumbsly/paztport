@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Pinned bytes for cross-implementation conformance: the session id, the prompt and response bindings, the block
-// commitment and the Merkle primitives, from v4.json. Change only with a protocol change.
+// commitment and the Merkle primitives, from v5.json. Change only with a protocol change.
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -11,7 +11,7 @@ import {
   nodeHash, readProof, sha256, utf8, verifyProof,
 } from "../src/index.ts";
 
-const v = JSON.parse(readFileSync(new URL("../../../spec/vectors/v4.json", import.meta.url), "utf8"));
+const v = JSON.parse(readFileSync(new URL("../../../spec/vectors/v5.json", import.meta.url), "utf8"));
 
 /** n consecutive bytes starting at `start`, base64url. */
 const seq = (start: number, n: number) => encode(Uint8Array.from({ length: n }, (_, i) => start + i));
@@ -30,6 +30,13 @@ describe("known-answer vectors: the shared primitives", () => {
     const clientSig = c.clientRootSig === null ? null : input(c.clientRootSig);
     const serverSig = c.serverRootSig === null ? null : input(c.serverRootSig);
     expect(deriveSessionId(clientSig, serverSig, input("clientNonce"), input("serverNonce"), v.deriveSessionId.keys)).toBe(c.expected);
+  });
+
+  // The id takes the hash of each root signature, so a signature of any length has one.
+  it("deriveSessionId has a case whose root signature is not 64 bytes", () => {
+    const lengths = (v.deriveSessionId.cases as any[]).flatMap((c) => [c.clientRootSig, c.serverRootSig]).filter((n) => n !== null).map((n) => fixed[n]!.length);
+    expect(lengths).toContain(63);
+    expect(lengths).toContain(64);
   });
 
   it("bindPrompt", () => {

@@ -3,12 +3,16 @@
 
 import { describe, expect, it } from "vitest";
 import { generateKeyPair, utf8 } from "../../src/crypto/crypto.ts";
+import { encode } from "../../src/encoding/b64url.ts";
+import { canonicalize } from "../../src/encoding/jcs.ts";
+import type { JsonValue } from "../../src/encoding/json.ts";
 import { printFile } from "../../src/encoding/json-file.ts";
 import { MalformedJson } from "../../src/encoding/json-rules.ts";
 import {
   readReplyCertFile, signReplyCert, replyCertSigningBytes, verifyReplyCert,
 } from "../../src/session/reply-cert.ts";
 import * as core from "../../src/index.ts";
+import { rawSign } from "../helpers/raw-sign.ts";
 
 const POLICY = generateKeyPair();
 const OTHER = generateKeyPair();
@@ -17,15 +21,69 @@ const NOT_AFTER = 1_798_761_600_000;
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
 
 const issued = () => signReplyCert(POLICY.publicKey, "mcp-entry", ENTRY.publicKey, NOT_AFTER, POLICY.privateKey);
+/** The bytes of a key text, without its suite's name. */
+const bare = (keyText: string) => keyText.slice(keyText.indexOf(".") + 1);
+/** Texts that are not key text by the grammar (wire.md, Suites). */
+const MALFORMED_KEYS = ["", bare(ENTRY.publicKey), "ed25519.", ".AAAA", "Ed25519.AAAA", `${"a".repeat(33)}.AAAA`, "ed25519.A", "ed25519.AAAA.AAAA"];
+/** Key texts that are well formed and that this SDK cannot use. */
+const UNUSABLE_KEYS = ["mldsa44.AAAA", "ed25519.AAAA", `mldsa44.${bare(POLICY.publicKey)}`];
 
 describe("reply certificate", () => {
-  it("signs the four fields under a domain prefix", () => {
-    expect(Buffer.from(replyCertSigningBytes("P", "s", "K", NOT_AFTER)).toString("utf8")).toBe(
-      'paztport-reply-cert\n{"key":"K","notAfter":1798761600000,"policy":"P","svc":"s"}',
+  it("signs the four fields under a domain prefix and the suite's name", () => {
+    expect(Buffer.from(replyCertSigningBytes("P", "s", "K", NOT_AFTER, "ed25519")).toString("utf8")).toBe(
+      'paztport-reply-cert\ned25519\n{"key":"K","notAfter":1798761600000,"policy":"P","svc":"s"}',
     );
-    expect(Buffer.from(replyCertSigningBytes("P", "s", "K", MAX_SAFE)).toString("utf8")).toBe(
-      'paztport-reply-cert\n{"key":"K","notAfter":9007199254740991,"policy":"P","svc":"s"}',
+    expect(Buffer.from(replyCertSigningBytes("P", "s", "K", MAX_SAFE, "ed25519")).toString("utf8")).toBe(
+      'paztport-reply-cert\ned25519\n{"key":"K","notAfter":9007199254740991,"policy":"P","svc":"s"}',
     );
+    expect(Buffer.from(replyCertSigningBytes("P", "s", "K", 0, "mldsa44")).toString("utf8")).toBe(
+      'paztport-reply-cert\nmldsa44\n{"key":"K","notAfter":0,"policy":"P","svc":"s"}',
+    );
+  });
+
+  it("the signature is the policy key's over those bytes, and no other bytes verify", () => {
+    const c = issued();
+    const over = (bytes: Uint8Array) => ({ ...c, sig: encode(rawSign(POLICY.privateKey, bytes)) });
+    expect(over(replyCertSigningBytes(c.policy, c.svc, c.key, c.notAfter, "ed25519")).sig).toBe(c.sig);
+    // the bytes of an earlier wire version, with no suite line, and the bytes under another suite's name
+    const body = canonicalize({ key: c.key, notAfter: c.notAfter, policy: c.policy, svc: c.svc });
+    expect(verifyReplyCert(over(utf8(`paztport-reply-cert\n${body}`)), POLICY.publicKey)).toBe(false);
+    expect(verifyReplyCert(over(replyCertSigningBytes(c.policy, c.svc, c.key, c.notAfter, "mldsa44")), POLICY.publicKey)).toBe(false);
+  });
+
+  it("issuing refuses a policy key or a key that is not a key text, without quoting it", () => {
+    for (const key of MALFORMED_KEYS) {
+      expect(() => signReplyCert(POLICY.publicKey, "mcp-entry", key, NOT_AFTER, POLICY.privateKey), key)
+        .toThrow(new Error("a reply certificate holds key texts only: a key here names no signature suite"));
+      expect(() => signReplyCert(key, "mcp-entry", ENTRY.publicKey, NOT_AFTER, POLICY.privateKey), key)
+        .toThrow(new Error("a reply certificate holds key texts only: a key here names no signature suite"));
+    }
+  });
+
+  it("issuing signs for a key it cannot use: one of another suite, or whose bytes are not a key", () => {
+    for (const key of UNUSABLE_KEYS) {
+      const c = signReplyCert(POLICY.publicKey, "mcp-entry", key, NOT_AFTER, POLICY.privateKey);
+      expect(c.key, key).toBe(key);
+      expect(verifyReplyCert(c, POLICY.publicKey), key).toBe(true);
+    }
+  });
+
+  it("no certificate verifies under a policy key that cannot be used", () => {
+    const c = issued();
+    const relabelled = `mldsa44.${bare(POLICY.publicKey)}`;
+    // the policy key's own Ed25519 signature over the bytes that name the other suite: trying the bytes as an
+    // Ed25519 key would verify it
+    const forged = {
+      ...c, policy: relabelled,
+      sig: encode(rawSign(POLICY.privateKey, replyCertSigningBytes(relabelled, c.svc, c.key, c.notAfter, "mldsa44"))),
+    };
+    expect(verifyReplyCert(forged, relabelled)).toBe(false);
+    for (const key of [...UNUSABLE_KEYS, ...MALFORMED_KEYS]) {
+      expect(verifyReplyCert({ ...c, policy: key }, key), key).toBe(false);
+      expect(verifyReplyCert(c, key), key).toBe(false);
+    }
+    // key texts are compared as text: the same bytes with no suite are not the pinned key
+    expect(verifyReplyCert({ ...c, policy: bare(POLICY.publicKey) }, POLICY.publicKey)).toBe(false);
   });
 
   it("is exported from the core", () => {
@@ -87,7 +145,7 @@ describe("reply certificate", () => {
   it("issuing refuses an out-of-range notAfter", () => {
     for (const bad of [-1, MAX_SAFE + 1, 1.5, Number.NaN]) {
       expect(() => signReplyCert(POLICY.publicKey, "mcp-entry", ENTRY.publicKey, bad, POLICY.privateKey)).toThrow();
-      expect(() => replyCertSigningBytes("P", "s", "K", bad)).toThrow();
+      expect(() => replyCertSigningBytes("P", "s", "K", bad, "ed25519")).toThrow();
     }
   });
 });
@@ -129,6 +187,29 @@ describe("readReplyCertFile", () => {
     for (const name of ["key", "notAfter", "policy", "sig", "svc"]) {
       const { [name as keyof typeof c]: _gone, ...rest } = c;
       expect(malformed(() => readReplyCertFile(utf8(printFile(rest)))).message, name).toBe(`no member ${name}`);
+    }
+  });
+
+  it("a certificate whose key or policy is a malformed key text does not read, and the refusal names the member alone", () => {
+    const c = issued();
+    const read = (v: object) => malformed(() => readReplyCertFile(utf8(printFile(v as JsonValue)))).message;
+    for (const key of MALFORMED_KEYS) {
+      expect(read({ ...c, key }), key).toBe("member key is not a key text");
+      expect(read({ ...c, policy: key }), key).toBe("member policy is not a key text");
+    }
+    expect(read({ ...c, key: 1 })).toBe("member key is not a string");
+    expect(read({ ...c, policy: null })).toBe("member policy is not a string");
+  });
+
+  it("a certificate for a key the reader cannot use, or under one, reads", () => {
+    for (const key of UNUSABLE_KEYS) {
+      const c = signReplyCert(POLICY.publicKey, "mcp-entry", key, NOT_AFTER, POLICY.privateKey);
+      const read = readReplyCertFile(utf8(printFile(c)));
+      expect(read, key).toEqual(c);
+      expect(verifyReplyCert(read, POLICY.publicKey), key).toBe(true);
+      const under = { ...issued(), policy: key };
+      expect(readReplyCertFile(utf8(printFile(under))), key).toEqual(under);
+      expect(verifyReplyCert(under, key), key).toBe(false);
     }
   });
 

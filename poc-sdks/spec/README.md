@@ -48,8 +48,8 @@ Design choices:
   another fails check 4, `BINDING_MISMATCH` ([wire.md](wire.md#operations)). An operation's table entry may declare a
   key, the path segment or query parameter that names the item a call acts on; a caller then calls it once per
   request tree for each item, not once.
-- **One version.** A verifier, live or offline, takes only stamps whose `v` is 4. A chain holding any other `v`
-  is `CHAIN_MISSING`.
+- **One version.** A verifier, live or offline, takes only stamps whose `v` is 5. A chain holding any other `v`,
+  an earlier version's included, is `CHAIN_MISSING`.
 - **One byte form.** Every Paztport object travels as its JCS bytes, or as their base64url, its token, and is
   read strictly from those bytes by the implementation's own reader, never by a transport's JSON parser
   ([wire.md](wire.md#json)). So every implementation accepts and refuses the same bytes, and one signed object has
@@ -69,7 +69,7 @@ Design choices:
 
 ## Conformance
 
-The spec describes version 4, which `v4.json` records, and `http-v4.json` over HTTP; every SDK speaks it. The
+The spec describes version 5, which `v5.json` records, and `http-v4.json` over HTTP; every SDK speaks it. The
 TypeScript SDK speaks it over MCP. Java speaks it in `paztport-core`, and over HTTP in `paztport-http`. The Go SDK
 speaks it in its protocol packages (`keys`, `policy`, `stamp`, `influence`, `verify`, `session`, `offline`, `event` and
 `reason`), and over HTTP in `paztporthttp` and its two packages, `wire` and `boundary`. Neither Java nor Go implements
@@ -80,7 +80,7 @@ answers.
 
 | File | Covers | Replayed by |
 |---|---|---|
-| [`v4.json`](#v4json) | Version 4: stamps and blocks, the live and offline verifiers and sessions, the [MCP profile](#the-mcp-profile), and the extension `influence` in its member `influence` | Written and replayed by TypeScript (`@paztport/core` for the session id, the prompt and response bindings, the block commitment and the Merkle tree, and `@paztport/mcp` for the rest). Replayed by Java (`paztport-core`) and by Go (`poc-sdks/go`, its protocol packages) for every section but the MCP profile's, `influence.response` and the `influence.request` cases whose `served` is not empty. |
+| [`v5.json`](#v5json) | Version 5: key texts, stamps and blocks, the live and offline verifiers and sessions, the [MCP profile](#the-mcp-profile), and the extension `influence` in its member `influence` | Written and replayed by TypeScript (`@paztport/core` for the session id, the prompt and response bindings, the block commitment and the Merkle tree, and `@paztport/mcp` for the rest). Replayed by Java (`paztport-core`) and by Go (`poc-sdks/go`, its protocol packages) for every section but the MCP profile's, `influence.response` and the `influence.request` cases whose `served` is not empty. |
 | [`http-v4.json`](#http-v4json) | Version 4 over HTTP | Written and replayed by Java (`paztport-http`), every section, and replayed by Go (`poc-sdks/go`), every section: `paztporthttp` and its two packages, and `policy` for `operations` but its `receive` cases, and `influence` for `boundaryInfluence`. The TypeScript SDK does not speak HTTP and does not replay it. |
 | [`events.json`](#eventsjson) | Responder events | Written and replayed by Java (`paztport-core`), and replayed by TypeScript (`@paztport/core`) and Go (`poc-sdks/go`). |
 | [`intent.json`](#intentjson) | The extension `intent`: reading an item, and checks P1 and P2 ([intent.md](intent.md#the-receivers-part)) | Written and replayed by Java (`paztport-core`), and replayed by Go (`poc-sdks/go`). The TypeScript SDK does not implement `intent` and does not replay it. |
@@ -89,10 +89,10 @@ answers.
 
 | Part | Java SDK | TypeScript SDK | Go SDK |
 |---|---|---|---|
-| v4: stamps and blocks, the live and offline verifiers and sessions | core | yes | protocol packages |
-| v4 over MCP ([the MCP profile](#the-mcp-profile)) | no | yes | no |
+| v5: key texts, stamps and blocks, the live and offline verifiers and sessions | core | yes | protocol packages |
+| v5 over MCP ([the MCP profile](#the-mcp-profile)) | no | yes | no |
 | Local steps ([the MCP profile](#the-mcp-profile)) | no | yes | no |
-| The extension `influence` in v4 (`v4.json`'s `influence`) | core | yes | `influence`, `offline` |
+| The extension `influence` in v5 (`v5.json`'s `influence`) | core | yes | `influence`, `offline` |
 | v4 over HTTP | yes | no | yes |
 | Operations over HTTP: reading tables, naming operations and their keys | yes | no | yes |
 | Operations over HTTP: confirming them from the receiver's routing | yes | no | no |
@@ -101,9 +101,9 @@ answers.
 | Reading and writing JSON (`json.json`) | yes | yes | yes |
 | The signature rule (`ed25519.json`) | yes | yes | yes |
 
-A new implementation of version 4 MUST pass `ed25519.json`; `json.json` less `jcs` and the `toolsCall`, `result` and
+A new implementation of version 5 MUST pass `ed25519.json`; `json.json` less `jcs` and the `toolsCall`, `result` and
 `localTool` cases of `bindings` if it does not implement [the MCP profile](#the-mcp-profile), and less the `http` cases
-of `bindings` if it does not speak HTTP; and `v4.json` less its member `influence` and, if it does not implement the MCP
+of `bindings` if it does not speak HTTP; and `v5.json` less its member `influence` and, if it does not implement the MCP
 profile, less that profile's sections: `recordedLocalStep`, `responseAttestation`, `sessionParams`, `sessionResult`,
 `bindMcpCall` and `bindResult`. Outside `influence`, only `recordedLocalStep` needs an extension's rules: the other
 sections that hold blocks use made-up extensions, `example` among them, and name `influence` only as an opaque name, so
@@ -126,7 +126,7 @@ handed under that name ([influence.md](influence.md#entries)), and its answers h
 `publicWrite`, `trustedRecord` and influence entries. They are all of `callerInfluence` and `trustedRecord`, every
 `influenceItems` and `partnerTrustedRecord` case but one each, every case of the other partner kinds and of `egress`
 but two, and every case of `requests`, `servedUnverified`, `attestation` and `refusals` but nine. `responses` names
-`influence` only as an opaque name, in its blocks and in the verifier's `actsOn`, as `v4.json`'s `verify` does, so an
+`influence` only as an opaque name, in its blocks and in the verifier's `actsOn`, as `v5.json`'s `verify` does, so an
 implementation with no extension's rules passes it, since the core never reads an item.
 So an implementation that does not act on `influence` is held today to `resultHash`, `requestBinding`, `headerNames`,
 `responses`, `operations`, whose `receive` cases act on nothing, `rules`' `peerCertificates` and `unsafeEndpoints`,
@@ -140,9 +140,15 @@ that acts on no extension", three of `requests`, four of `servedUnverified`, one
 `refusals`, which hold the core's receiver rules at a service that acts on nothing. An implementation that acts on
 `influence` MUST pass the extension's cases too.
 
-`v4.json` is self-contained: every case carries its inputs, and keys and policies are named and defined in the file. Its
+`v5.json` is self-contained: every case carries its inputs, and keys and policies are named and defined in the file. Its
 `about` field says how its keys, leaf salts and padding are derived, and how each policy's `rootId` and each handshake
-nonce are, so the file can be rebuilt byte for byte; a verify case runs the live verifier `uses` times against one nonce
+nonce are, so the file can be rebuilt byte for byte. Every key in `keys` is a [key text](wire.md#suites) in the suite
+`ed25519`. `otherKeys` holds, by name, key texts that are not the file's keys: three that hold a vector key's own bytes
+under `mldsa44`, a suite no implementation builds, one in `ed25519` whose bytes are one short of a key, and one
+malformed, a key with no suite. A case that names a key takes it from `keys`, as its `pub`, or from `otherKeys`. Where
+an `otherKeys` text holds a vector key's bytes, the case's signature is that key's Ed25519 signature over the signed
+bytes that name the other suite, so an implementation that tried the bytes as an Ed25519 key would verify it, and fail
+the case. A verify case runs the live verifier `uses` times against one nonce
 cache, and the last result is the one expected. An offline case runs the offline verifier once, with no peer, clock or
 nonce TTL: `recordedTs.last` is the recorded time of the last stamp, and `seen` is the set of nonce keys already spent
 in the record set. A verify or offline case may pin several keyrings and roots: `keyrings`, in place of `keyring`, is a
@@ -154,6 +160,17 @@ naming one policy are its root and a renewal of it. A verify case's members each
 each, the earlier of the two). An offline member with no `notAfter` has no window. A `keyring`, `root` or `replyCert`
 case's `signingBytes` is null when its `file` does not read: a reader refuses it, it never verifies, and its signature
 is never consulted. `current`, when present, gives whether it is valid at each `at`.
+
+Every stamp of a chain holds `proof`. The stamp whose `rcv` ends the case's route commits to the proof the case
+receives, unless the case's name says otherwise, and an earlier stamp's `proof` is never compared: the mesh chains'
+first stamp holds `""`, and one case gives it other text. A `verify` or `offline` case receives the proof of
+`proofRoute` in `policy`, none when it is null, unless it has `proofToken`, the token received in its place, beside its
+readable value `proof`. A `verify` case may have `proofRoutes` beside `proofRoute`: use `i` receives the proof of
+`proofRoutes[i]`, and `proofRoute` is the last of them. Where a `verify`, `offline`, `responseAttestation` or
+`recordedLocalStep` case has `keySpent`, it says whether the case's nonce key is spent after its last use: held by the
+nonce cache of a `verify` or `responseAttestation` case, whose key is the JCS of `[call.rid, call.callId, "resp"]`, or
+among the record set's spent keys of an `offline` or `recordedLocalStep` case, whose key is the JCS of
+`[step.rid, step.callId, "local"]`. No case refused at check 8b spends its key.
 
 A case carries an object it says was received as a token, beside the object's readable value, and a replay reads only
 the token. Each `verify` and `offline` case, each call of a `recordedCall` case and each `recordedLocalStep` case's
@@ -190,7 +207,8 @@ the spec's objects and times, never from any implementation's record format:
   `serverKeyringNotAfter`), read from the reply's windows once the signatures covering them verify, whether or not
   the session is attested, and `null` otherwise.
   A recorded `request` may hold material a reader refuses as malformed (no `clientKeyringSig`, no
-  `clientKeyringNotAfter`, or a client root without `notAfter`): the session it opened is never attested.
+  `clientKeyringNotAfter`, a client root without `notAfter`, or a malformed key text): the session it opened is never
+  attested.
 - A **`recordedCall`** case is one record set: `handshakes` in the `recordedHandshake` shape, then `calls`, checked in
   order against one set of spent nonce keys that starts empty. Each call names the handshake whose session it was made
   in by its index, `handshake`, and carries an offline case's chain inputs (`chain`, `expectedBind`, its blocks,
@@ -204,8 +222,10 @@ the spec's objects and times, never from any implementation's record format:
   `proofRoute` and its blocks), the `client` it is checked against (`keyring` by name, the root of `policy`, in which
   `proofRoute` names the step's proof, the root's and keyring's windows `rootNotAfter` and `keyringNotAfter`, and
   `rules`), the `signers` (`svcs`, the origin service then the client hop, and their one `inst`), its `run`
-  (`prompt` and start times `ts`), and `seen`, the nonce keys already spent. `expected` is the `reason`, the
-  `verdict` the step signed when the record verifies (null when it does not).
+  (`prompt` and start times `ts`), and `seen`, the nonce keys already spent. The step's `proofRoute` is the route
+  whose proof the record carries, null for none; its stamp's `proof` is what the stamp signed for, and a case's name
+  says where the two differ. `expected` is the `reason`, the `verdict` the step signed when the record
+  verifies (null when it does not).
 - A **`responseAttestation`** case ([MCP profile](#the-mcp-profile)) is a response as a client receives it: the
   `attestationToken` of the `paztport/attestation` value (its readable value is `attestation`), the `result` it
   answers, the `call` (`rid`, `callId`, `receiver`), and the `server` the stamps are checked against (`keyring`
@@ -221,20 +241,35 @@ the spec's objects and times, never from any implementation's record format:
   `MALFORMED_REPLY` otherwise. Its `OK` cases carry the reply of the `sessionReply` case "entry-key form attested",
   whose check that section pins.
 
-### v4.json
+<a id="v4json"></a>
 
-`v4.json` records version 4. It is written by TypeScript's exporter,
-`poc-sdks/typescript/mcp/test/vectors-v4-export.ts`, and TypeScript's replay checks that the committed file is byte for
+### v5.json
+
+`v5.json` records version 5. It is written by TypeScript's exporter,
+`poc-sdks/typescript/mcp/test/vectors-v5-export.ts`, and TypeScript's replay checks that the committed file is byte for
 byte what the exporter writes. The seed strings its `about` names still say `v3`: version 3's vectors used them, and
-keeping them keeps every key and policy unchanged. To regenerate the file:
+keeping them keeps every key's bytes and every policy unchanged. Each new answer is written by hand in the exporter,
+from the spec, and the exporter fails where the library gives another. To regenerate the file:
 
 ```bash
-cd poc-sdks/typescript && node mcp/test/vectors-v4-export.ts --write
+cd poc-sdks/typescript && node mcp/test/vectors-v5-export.ts --write
 ```
+
+- `keys`, `otherKeys` and `keyText`: the file's keys, as key texts in the suite `ed25519`; key texts that are not its
+  keys, which cases name beside them; and which texts are key texts ([wire.md](wire.md#suites)): for each `text`,
+  `wellFormed`, and for one that is, its `suite` and whether an implementation of `ed25519` can use it as a public key,
+  `usable`. Well formed and usable: a vector key. Well formed and not usable: a suite no implementation builds, a suite
+  name of two parts, of 32 characters and of one, `ed25519` over 43 bytes, over 45, over an SPKI under the X25519
+  identifier and over a private key's bytes. Malformed: a key with no suite, the empty string, no suite name, no
+  bytes, no dot, a capital, two dots together, a second dot, a space after or before the suite name, a hyphen at
+  either end of it or two together, an underscore, a suite name of 33 characters, and bytes with non-zero unused
+  bits, with padding, of a length base64url never has, and with a line feed after them.
+- `prev`: the link a stamp holds to the one before it ([wire.md](wire.md#chains)), for two of the file's signatures
+  and for one of 2,484 bytes.
 
 - `blocks`: `read`, tokens read as a request's blocks, and `commit`, a block's JCS text and its stamp's `ext`
   ([wire.md](wire.md#blocks) lists the cases).
-- `signingBytes` and `signatures`: version 4 signed bytes and signatures.
+- `signingBytes` and `signatures`: a stamp's signed bytes under the suite each case names, and signatures.
 - `keyring` and `root`: the signed keyring and the signed root (the signed bytes and signature, at its `notAfter`
   and 1 ms after, the largest `notAfter`, a renewed root, a tampered service key and a tampered `notAfter`, a
   `notAfter` added to a signature made without one, a `notAfter` that is not an integer, a `notAfter` of 2^53, one
@@ -242,21 +277,42 @@ cd poc-sdks/typescript && node mcp/test/vectors-v4-export.ts --write
   and the other way round, a keyring naming a service that is not a route node, which a reader refuses, and a keyring
   and a root with no `notAfter`, each signed over its other fields alone, which a reader refuses and which are never
   valid; the root-as-keyring and keyring-as-root cases do not pin the domain prefixes, since their signed bodies
-  differ and would fail without them: each case's literal signed bytes do).
+  differ and would fail without them: each case's literal signed bytes do; a signature over the bytes with no suite
+  line, as an earlier wire version signed them, and a keyring and a root under a pin in a suite no implementation
+  builds, none of which verifies; and a keyring with a service key in such a suite and one whose `ed25519` bytes are
+  not a key, which read and verify, and one with a malformed service key, which a reader refuses). A case's
+  `policyKey` names the pin it is checked under, in `keys` or `otherKeys`.
 - `replyCert`: reply certificates (the signed bytes and signature, a tampered `notAfter`, one signed by and one
-  naming another policy key, one with an extra field and the largest `notAfter`).
+  naming another policy key, one with an extra field and the largest `notAfter`; one for a key in a suite no
+  implementation builds, which verifies, one whose `key` and one whose `policy` is malformed, which a reader refuses,
+  and one under a pin in such a suite, which does not verify).
 - `verify`: live verify cases: each kind of receiver; operations named in `rcv` (a route through them, a chain naming
   another operation, a receiver naming none, an inner `rcv` naming another service's operation, an empty operation, an
   inner operation holding a `/`, a `#` or a `|`, each `BINDING_MISMATCH`, and a proof for another operation's route);
-  malformed `rcv` fields; a stamp whose `v` is 3 and one with `infl` in place of `ext`; a bad signature found before a
-  bad receiver; the peer and attribution, an unproven route with no peer, with no proof at all and with a peer among
-  them; replay; a nonce cache 1 ms short of the run's lifetime and the call window together, with and without a peer,
+  malformed `rcv` fields; a stamp whose `v` is 3, one whose `v` is 4, one with `infl` in place of `ext`, one with no
+  `proof` and one whose `proof` is not a string; a bad signature found before a
+  bad receiver; the peer and attribution, an unproven route with no peer, which names the last signer, with no proof
+  at all and with a peer among them; the suites: a signer whose only key is in a suite the verifier does not
+  implement, or is `ed25519` bytes that are not a key, each `BAD_SIGNATURE`, a keyring holding such keys for other
+  services, a signer with one unusable and one good key across two keyrings, a stamp signed over the bytes with no
+  suite line, and a `prev` holding the previous `sig` in full, which is `BROKEN_LINK`; the proof commitment (check
+  8b): the proof dropped on the way, swapped for another route's and altered by one sibling, a stamp whose `proof` is
+  `""` received with a proof, one whose `proof` is no commitment received with none, and one holding the proof's
+  token, each `PROOF_MISMATCH` and none spending the key, and the first two again followed by the request as its
+  signer sent it, which is `OK`; a mismatch sent by its signer and by another peer, which names the peer; a wrong
+  binding found before a dropped proof, and a dropped proof before altered blocks; a proof that does not read, which
+  is `PROOF_MISMATCH` beside a stamp that commits, even to its bytes, and `PATH_NOT_ALLOWED` beside one that holds
+  `""`; a proof with a salt of 15 bytes, which reads and proves nothing; an earlier stamp's `proof` that is not
+  compared; and on a response, the proof dropped, the entry's `proof` empty with and without the response stamp
+  committing, the response stamp committing too, which is `OK`, a chain of one stamp, with and without a proof, and
+  an unproven route with no peer, which names no one, and with one; replay; a nonce cache 1 ms short of the run's lifetime and the call window together, with and without a peer,
   and one of twice the call window, each `REPLAY`; an origin not allowed, a stamp linked to another origin, a stamp with
   another `rid` and one from another session; the pinned policy's window: at it, past it, out of range, and past it
   before a bad signature or a malformed chain; a stamp `ts` of −2^63, written exactly; several pinned keyrings and
   roots: a proof under the second root, a `rootId` pinned nowhere, a rotated key only in the second keyring, a chain
   whose keys come from two keyrings, a proof under an expired root and one under a renewal of it, a key only in an
-  expired keyring, every keyring or every root expired, and a proof relabelled with the other root's `rootId`; a `|` in
+  expired keyring, every keyring or every root expired, and a proof relabelled with the other root's `rootId`, each
+  unproven route here naming its last signer, whose stamp commits to the proof received; a `|` in
   `rid` and `inst`, which verifies, and in a service name, which has no key; a wrong peer found before an unproven
   route; an item altered; the last stamp the call window before `now` and 1 ms more, and 1 ms more than the call window
   after it, and the origin the run's lifetime before `now` and the call window after it, and 1 ms more than each; a call
@@ -268,8 +324,11 @@ cd poc-sdks/typescript && node mcp/test/vectors-v4-export.ts --write
   acted on where no block lists it, listed, and listed where the allowed list does not hold it; a block that only
   requires an extension the receiver acts on, and one naming `example` and `influence` at a receiver acting on both;
   five cases that each fail two of checks 8 to 10, which give the earlier check's code; a request sent by another peer,
-  then once and then twice by its signer; and a request with no proof sent twice.
-- `offline`: offline cases (a recorded call, a stamp whose `v` is 3, a broken receiver, the recorded time, age,
+  then once and then twice by its signer; and a request with no proof, as its signer sent it, sent twice.
+- `offline`: offline cases (a recorded call, a stamp whose `v` is 3 and one whose `v` is 4, a chain recorded with
+  no proof or another route's beside a stamp that commits, and with a proof beside a stamp whose `proof` is `""`,
+  each `PROOF_MISMATCH` before the record's key is spent and before an altered item, an unproven route reached with
+  the proof, or the absence of one, that its stamp committed to, which names the last signer, a broken receiver, the recorded time, age,
   prompt and replay checks, a record with no time, `recordedTs` `null`, and no age limits, `callMaxAgeMs` and
   `runMaxAgeMs` `null`, with the last stamp at the run window and 1 ms past it, and the origin at the call window
   after the last stamp and 1 ms past it, where a `null` is absent, never 0; a record within only the second root's
@@ -281,11 +340,18 @@ cd poc-sdks/typescript && node mcp/test/vectors-v4-export.ts --write
   server's signatures do not verify, in both reply forms, at each kind of limit, and not attested, a reply the server
   signed that fails the client's shape check included, and a request without a client keyring signature or
   `notAfter`, or with a client root without one; a reply without `extensions`, which is not attested, and one listing
-  an extension, judged with no requirement, since step 5 is live only).
+  an extension, judged with no requirement, since step 5 is live only; and a request holding a malformed key, which
+  does not read, so its session is not attested, and one holding a key in a suite no implementation builds, which
+  is).
 - `recordedCall`: recorded calls (the session's limits, a failing call past them, replay across a record set, a
-  repeated handshake included, and a client key in the recorded request that does not parse, which signs no call).
+  repeated handshake included, and a client key in the recorded request that the verifier cannot use, which is kept
+  and signs no call).
 - `recordedLocalStep`: recorded local steps ([MCP profile](#the-mcp-profile): allowed, refused and unlisted steps, the
-  client's root and keyring windows, each re-check, and a step at the run window and 1 ms past it; a block altered; an
+  client's root and keyring windows, each re-check, and a step at the run window and 1 ms past it; the proof: a listed
+  step whose proof was dropped from the record, one recorded with another route's, one whose stamp's `proof` is `""`
+  beside its proof, and an unlisted step recorded with a proof, each `PROOF_MISMATCH` at check 8b with no key spent,
+  and a step listed but not proven and one proven but recorded as not listed, each `PROOF_MISMATCH` for its route
+  verdict, after its key is spent; a block altered; an
   `influence` item that is not an entry, in the client hop's block, in the origin's, under an expired root, in an
   unlisted step, and beside a bad signature, which is found first; and a write into a public folder under untrusted and
   private entries, signed as refused and signed as allowed, with no entries, and with a private entry in the origin's
@@ -295,21 +361,31 @@ cd poc-sdks/typescript && node mcp/test/vectors-v4-export.ts --write
   while every `ext` is empty, with a `blocks` that is not an array of blocks, and with its members out of JCS order,
   none of which reads; one block for two stamps, and a block altered; a first stamp whose `rid` is not the call's,
   found before the chain is checked; a result hash for another result; a name the client's allowed list does not
-  hold; the last block requiring an extension the client does not act on, and the first; and a call id holding a
-  noncharacter).
+  hold; the last block requiring an extension the client does not act on, and the first; a call id holding a
+  noncharacter; and the proof: one swapped for another route's, one altered by one sibling, the entry stamp's `proof`
+  empty with and without the response stamp committing, and a chain of one stamp, each `PROOF_MISMATCH` with no key
+  spent; the response stamp committing too, which is `OK`; a proof that fails step 1 of the proof checks, no proof
+  and a `null` one, none of which reads; and a proof with a salt of 15 bytes and another route's proof, each as the
+  entry stamp committed to it, which are `PATH_NOT_ALLOWED`).
 - `sessionParams` and `sessionResult`: `paztport/session`'s params and result ([MCP profile](#the-mcp-profile): a
   request or reply token alone and with `_meta`, a member they do not have, the request or reply itself in place of
-  its token, none, and a request token and a reply token that do not read).
+  its token, none, and a request token and a reply token that do not read; a request whose `clientPolicyKey` or a
+  `clientKeyring` value is malformed, and a reply whose `serverPolicyKey` is; and a request holding a key in a suite
+  no implementation builds, which reads).
 - `sessionReply` and `sessionRequirement`: the client's check of a reply, and what a client that requires
   extensions may do after it ([sessions.md](sessions.md#the-clients-check-of-the-reply) lists the cases).
 - `sessionStatus`: session status cases (the server's status for a request, against its own root and keyring and its
-  pins: each side's root and keyring at its `notAfter` and expired, and a client window moved).
+  pins: each side's root and keyring at its `notAfter` and expired, a client window moved, a client root signature of
+  63 bytes, and a pinned client policy key in a suite no implementation builds, the last two unsafe).
 - `sessionRequest`: session request cases (a well-formed request, and one with no keyring signature, or a `null`,
   empty or numeric one, with no keyring `notAfter`, with a client root without one, or whose keyring names a service
-  that is not a route node, each malformed).
+  that is not a route node, each malformed; a malformed `clientPolicyKey` or `clientKeyring` value, each `MALFORMED`,
+  and each in a suite no implementation builds, which is `OK`; a nonce of 15 bytes and a client root `sig` that is
+  not canonical base64url, each `NO_SESSION`: the request reads and opens no session; and a client root signature of
+  63 bytes, which is `OK`).
 - `fixedInputs`, `deriveSessionId`, `bindPrompt`, `bindResponse`, `merkle`, `bindMcpCall` and `bindResult`: the
-  primitives the cases above rely on: the session id, the prompt and response bindings, the Merkle tree, and the
-  MCP profile's `tools/call` and result bindings.
+  primitives the cases above rely on: the session id, a root signature of 63 bytes on each side among its cases, the
+  prompt and response bindings, the Merkle tree, and the MCP profile's `tools/call` and result bindings.
 - `influence`: the extension's own sections, each cited where [influence.md](influence.md) states its rule:
   `entries` and `labels`, whether an item reads as an entry or a label; `rule`, the owner-aware rule's truth table;
   `request`, what an attested MCP server that acts on `influence` decides from the items handed on; `response`,
@@ -317,7 +393,7 @@ cd poc-sdks/typescript && node mcp/test/vectors-v4-export.ts --write
   that acts on it. `response`, and the `request` cases whose `served` is not empty, belong to the MCP profile as well
   ([Conformance](#conformance)).
 
-Beside the form above, `v4.json` carries these members. `blocks` is null where `blocksToken` is null (no token received,
+Beside the form above, `v5.json` carries these members. `blocks` is null where `blocksToken` is null (no token received,
 which is one empty block per stamp), and in the two `verify` cases whose token does not read as an array: "a blocks
 token holding null, every ext empty", whose token is the JCS of `null`, and "a blocks token that does not read". A
 `responseAttestation` case's attestation holds one block per stamp of the response chain unless its name says otherwise.
@@ -370,7 +446,7 @@ committed file is byte for byte what the exporter writes.
   - `receive`: how a receiver confirms the operation it dispatches to, and that it spends that operation's request
     key alone, one for each key value for an operation with a key.
 
-It reuses `v4.json`'s keys and its `mesh` and `ops` policies by name, and adds a `payment` key derived by `v4.json`'s
+It reuses `v5.json`'s keys and its `mesh` and `ops` policies by name, and adds a `payment` key derived by `v5.json`'s
 rule; `rules` adds keys and material of its own, derived the same way. The seed strings its `about` names still say
 `v3`: version 3's vectors over HTTP used them, and keeping them keeps every key, root and nonce they derive unchanged.
 To regenerate the file:
@@ -400,7 +476,7 @@ cd poc-sdks/java && mvn -q -pl core test -Dtest=EventVectorsExport -Dpaztport.ex
 - `attributable`: each allowed reason, the excluded ones, an audit event and an event naming no service or no
   instance, with whether a responder may act on it.
 
-Its keys, `payment-next` among them, are derived by the rule of `v4.json`'s `about`.
+Its keys, `payment-next` among them, are derived by the rule of `v5.json`'s `about`.
 
 ### intent.json
 
@@ -513,12 +589,13 @@ local-tool [bindings](wire.md#bindings), the MCP tool call and response chains, 
 calls, signed by the client alone, with their route, nonce key and recorded check). An implementation that speaks the
 protocol over HTTP only need not implement the profile, and the HTTP rules never refer to it. An implementation that
 claims the profile MUST implement all of it, and MUST pass its cases: the `bindMcpCall`, `bindResult`,
-`recordedLocalStep`, `responseAttestation`, `sessionParams` and `sessionResult` sections of `v4.json`, and in
+`recordedLocalStep`, `responseAttestation`, `sessionParams` and `sessionResult` sections of `v5.json`, and in
 `json.json`, the `jcs` section and the `toolsCall`, `result` and `localTool` cases of `bindings`.
 These are the cases whose replay needs profile code. Its local steps act on the extension `influence`, so it passes
-`v4.json`'s `influence` too ([Conformance](#conformance) says why). Every `verify` case is replayable by an HTTP-only
-implementation, since a route and a receiver are opaque strings there. Three offline results belong to the profile alone
-(`PROOF_MISMATCH`, `RULES_MISMATCH` and `VERDICT_MISMATCH`, [verification.md](verification.md#reason-codes)). Each
+`v5.json`'s `influence` too ([Conformance](#conformance) says why). Every `verify` case is replayable by an HTTP-only
+implementation, since a route and a receiver are opaque strings there. Two offline results belong to the profile alone
+(`RULES_MISMATCH` and `VERDICT_MISMATCH`, [verification.md](verification.md#reason-codes)), and so does the offline
+case of `PROOF_MISMATCH`, a recorded local step whose route verdict its chain does not bear out. Each
 passage of the spec that belongs to it says so and links here.
 
 ### The HTTP rules in http-v4.json

@@ -51,7 +51,7 @@ set, every name in `actsOn` MUST be in it, since a service cannot act on an exte
 ## The live order
 
 A live verifier runs these checks in this order, and the first that fails is the result. The order is part of the
-protocol: two implementations that order the checks differently disagree. `v4.json`'s `verify` pins the code each case
+protocol: two implementations that order the checks differently disagree. `v5.json`'s `verify` pins the code each case
 gives, cases that fail two checks at once among them.
 
 | # | Check | Fails with |

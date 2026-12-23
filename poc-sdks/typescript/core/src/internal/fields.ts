@@ -5,6 +5,7 @@
 // value is an object, it has exactly the members its section defines, and each is of its type. Each refusal names
 // the member the schema defines, never a name or value the input chose.
 
+import { isKeyText } from "../crypto/crypto.ts";
 import type { JsonObject, JsonValue } from "../encoding/json.ts";
 
 function isObject(v: JsonValue): v is JsonObject {
@@ -93,4 +94,24 @@ export function stringMap(v: JsonValue, name?: string): Readonly<Record<string, 
     out[key] = value;
   }
   return out;
+}
+
+/**
+ * The key text member `name` (spec wire.md, Suites): a string that is a key text by its grammar. Absent, of another
+ * type, or malformed is refused, naming `name` and never the value. A key in a suite this SDK does not implement
+ * reads: it verifies nothing.
+ */
+export function keyText(o: JsonObject, name: string): string {
+  const v = str(o, name);
+  if (!isKeyText(v)) throw new Error(`member ${name} is not a key text`);
+  return v;
+}
+
+/** The map member `name` whose every value is a key text, such as a keyring's `services`; a malformed one is refused, naming `name`. */
+export function keyTextMap(o: JsonObject, name: string): Readonly<Record<string, string>> {
+  const map = stringMap(o, name);
+  for (const key of Object.keys(map)) {
+    if (!isKeyText(map[key])) throw new Error(`member ${name} holds a value that is not a key text`);
+  }
+  return map;
 }

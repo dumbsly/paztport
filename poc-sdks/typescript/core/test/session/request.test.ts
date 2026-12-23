@@ -120,7 +120,7 @@ describe("readSessionRequest", () => {
     expect(refusal({ clientKeyring: [] })).toThrow("member clientKeyring is not an object");
     expect(refusal({ clientKeyring: { a: 1 } })).toThrow("member clientKeyring holds a value that is not a string");
     for (const name of ["", ".", "..", "a/b", "a\\b", "a|b"]) {
-      expect(refusal({ clientKeyring: { [name]: "k" } }), name).toThrow("member clientKeyring holds a name that is not a route node");
+      expect(refusal({ clientKeyring: { [name]: "mldsa44.AAAA" } }), name).toThrow("member clientKeyring holds a name that is not a route node");
     }
     expect(refusal({ clientPolicyKey: 1 })).toThrow("member clientPolicyKey is not a string");
     expect(refusal({ nonce: null })).toThrow("member nonce is not a string");
@@ -131,7 +131,47 @@ describe("readSessionRequest", () => {
   });
   it("keepsAnInheritedNameAsAnOrdinaryKey", () => {
     const text = new TextDecoder().decode(decode(token(value())));
-    const read = readSessionRequest(bytes(text.replace('"clientKeyring":{', '"clientKeyring":{"__proto__":"k",')));
+    const read = readSessionRequest(bytes(text.replace('"clientKeyring":{', '"clientKeyring":{"__proto__":"mldsa44.AAAA",')));
     expect(Object.hasOwn(read.clientKeyring, "__proto__")).toBe(true);
+  });
+  // sessions.md, The request: a request "whose clientPolicyKey, or a value of whose clientKeyring, is a malformed key
+  // text" does not read
+  it("aMalformedKeyTextIsRefusedNamingItsMemberAndNeverTheKey", () => {
+    const req = value();
+    const bare = req.clientPolicyKey.slice("ed25519.".length);
+    const malformed = [
+      "", "k", bare, "ed25519.", ".AAAA", "Ed25519.AAAA", `${"a".repeat(33)}.AAAA`, "ed25519.A", "ed25519.AA==",
+      "ed25519.AAAA.AAAA", "ed--25519.AAAA",
+    ];
+    const message = (edit: Record<string, unknown>): string => {
+      try {
+        readSessionRequest(token(req, edit));
+      } catch (e) {
+        return (e as Error).message;
+      }
+      throw new Error("read");
+    };
+    for (const key of malformed) {
+      expect(message({ clientPolicyKey: key }), key).toBe("member clientPolicyKey is not a key text");
+      expect(message({ clientKeyring: { ...req.clientKeyring, orders: key } }), key)
+        .toBe("member clientKeyring holds a value that is not a key text");
+      expect(message({ clientKeyring: { session: key } }), key).toBe("member clientKeyring holds a value that is not a key text");
+    }
+    // a key as an earlier wire version wrote it is refused without being quoted
+    for (const text of [message({ clientPolicyKey: bare }), message({ clientKeyring: { session: bare } })]) {
+      for (const needle of ["MCow", bare]) expect(text).not.toContain(needle);
+    }
+  });
+  // "A key text in a suite the server does not implement is not malformed: the request reads, and the key verifies
+  // nothing"
+  it("aKeyTextTheServerCannotUseReads", () => {
+    const req = value();
+    const bare = req.clientPolicyKey.slice("ed25519.".length);
+    for (const key of ["mldsa44.AAAA", "ed25519.AAAA", `mldsa44.${bare}`, `${"a".repeat(32)}.AAAA`, "ml-dsa-44.AAAA"]) {
+      const policy = { ...req, clientPolicyKey: key };
+      expect(readSessionRequest(token(policy)), key).toEqual(policy);
+      const service = { ...req, clientKeyring: { ...req.clientKeyring, orders: key } };
+      expect(readSessionRequest(token(service)), key).toEqual(service);
+    }
   });
 });

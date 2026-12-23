@@ -4,24 +4,23 @@
 // The checks the live and the offline chain verifiers share, each written once. Internal: index.ts does not
 // export this module.
 
-import { decode } from "../encoding/b64url.ts";
-import { verify } from "../crypto/crypto.ts";
 import { readToken, type JsonValue } from "../encoding/json.ts";
-import { parseProof, provesPath } from "../policy/merkle.ts";
+import { commitProof, parseProof, provesPath, type MerkleProof } from "../policy/merkle.ts";
 import { isNotAfter } from "../policy/validity.ts";
 import type { ExtensionSettings, HandOver, StampItems } from "../verify/extensions.ts";
 import type { ReasonCode, VerifyResult } from "../verify/reason.ts";
 import type { ChainVerification, PinnedKeyring, PinnedRoot } from "../verify/verify-chain.ts";
 import { addressedTo, routeOf } from "../policy/routes.ts";
 import { blocksOf, commitBlock, EMPTY_BLOCK, itemsUnder, type Block } from "../stamp/block.ts";
-import { chainOf, signingBytes, type Stamp } from "../stamp/stamp.ts";
+import { chainOf, prevOf, stampVerifies, type Stamp } from "../stamp/stamp.ts";
 
 /**
- * Only OK names a suspect: by then every check held, so the last hop's service really sent this request (its inst is
- * that service's own claim). Earlier failures may carry an unsigned name or another service's genuine stamp from a
- * replayed or altered capture. Receiver failures name no suspect either: a chain forwarded unchanged was genuinely
- * signed for someone else, so its last signer did not send it here. Nor does an unproven route: no stamp covers the
- * proof, so whoever carried the request could have dropped or altered it. A refusal hands nothing over.
+ * A refusal that names no one. Only OK and a call's unproven route name a suspect (`checkRoute`): by then every check
+ * held, so the last hop's service really sent this request (its inst is that service's own claim). Earlier failures
+ * may carry an unsigned name or another service's genuine stamp from a replayed or altered capture. Receiver failures
+ * name no suspect either: a chain forwarded unchanged was genuinely signed for someone else, so its last signer did
+ * not send it here. Nor does a proof that is not the one its stamp signed for: whoever carried the request could have
+ * dropped or altered it. A refusal hands nothing over.
  */
 export function reject(reason: ReasonCode): ChainVerification {
   return { ok: false, reason, suspectSvc: "", suspectInst: "", handOver: null };
@@ -61,8 +60,9 @@ export function currentAt<T extends { notAfter: number }>(members: readonly T[],
 }
 
 /**
- * The keys the keyrings give `svc`, by own name only, each distinct key once. A member, or a member's `keys`, that
- * is not an object gives none, as `currentAt` counts no member that is not one.
+ * The keys the keyrings give `svc`, by own name only, each distinct key once: keys are compared as text. A key that
+ * cannot be used is the service's key still, and verifies nothing. A member, or a member's `keys`, that is not an
+ * object gives none, as `currentAt` counts no member that is not one.
  */
 function keysFor(keyrings: readonly PinnedKeyring[], svc: string): string[] {
   const keys = new Set<string>();
@@ -85,17 +85,9 @@ export type Signers = { svcs: readonly string[]; inst: string };
  */
 export type StampShape = { receiver?: string; rid?: string; signers?: Signers };
 
-function signatureValid(publicKey: string, s: Stamp): boolean {
-  try {
-    return verify(publicKey, signingBytes(s), decode(s.sig));
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Checks 1 to 6 of the live order (`verifyChain` lists them), against `cfg.keyrings`, each distinct key a service has
- * tried once. With `signers`, a stamp from another service or instance than expected is not one the expected key
+ * tried once, by the key's suite. With `signers`, a stamp from another service or instance than expected is not one the expected key
  * signed: BAD_ORIGIN for the origin, BAD_SIGNATURE for any other. Returns the stamps, or the first failure.
  */
 export function checkStamps(
@@ -124,11 +116,11 @@ export function checkStamps(
   // 3. Signatures and links.
   for (let i = 0; i < stamps.length; i++) {
     const s = stamps[i]!;
-    const signed = keysFor(cfg.keyrings, s.svc).some((key) => signatureValid(key, s));
+    const signed = keysFor(cfg.keyrings, s.svc).some((key) => stampVerifies(s, key));
     if (!signed || (signers !== undefined && (s.svc !== signers.svcs[i] || s.inst !== signers.inst))) {
       return "BAD_SIGNATURE";
     }
-    if (s.prev !== (i === 0 ? "" : stamps[i - 1]!.sig)) {
+    if (s.prev !== (i === 0 ? "" : prevOf(stamps[i - 1]!.sig))) {
       return "BROKEN_LINK";
     }
   }
@@ -157,6 +149,31 @@ export function checkStamps(
 /** Check 8: the last stamp binds what was received. */
 export function checkBinding(last: Stamp, expectedBind: string): ReasonCode | undefined {
   return last.bind === expectedBind ? undefined : "BINDING_MISMATCH";
+}
+
+/** What the reader gives for the proof received, for `checkProof`: its value, or undefined for none and for one that does not read as JSON. */
+export type ProofRead = JsonValue | undefined;
+
+/**
+ * Check 8b: the stamp whose rcv ends the route, the last when `receiverInRoute` and otherwise the one before it,
+ * holds the commitment of the proof received, or "" when none was (PROOF_MISMATCH). A proof that fails step 1 of the
+ * proof checks does not read, and counts as none received. A chain with no such stamp, a response chain of one
+ * stamp, fails: no stamp signed for the proof. Only that one stamp's `proof` is compared; an earlier stamp committed
+ * to the proof for a shorter route, which this verifier never sees. Returns the proof received, null for none, for
+ * check 12 to judge the route on.
+ */
+export function checkProof(stamps: readonly Stamp[], receiverInRoute: boolean, proof: ProofRead): { proof: MerkleProof | null } | ReasonCode {
+  const committing = stamps[receiverInRoute ? stamps.length - 1 : stamps.length - 2];
+  let received: MerkleProof | null;
+  try {
+    received = proof === undefined ? null : parseProof(proof);
+  } catch {
+    received = null;
+  }
+  if (committing === undefined || committing.proof !== commitProof(received)) {
+    return "PROOF_MISMATCH";
+  }
+  return { proof: received };
 }
 
 /**
@@ -220,34 +237,28 @@ export function routeFromRcv(stamps: readonly Stamp[], receiverInRoute: boolean)
 
 /**
  * Check 12 and the result: the route from the chain's rcvs, ending at the receiver when `receiverInRoute`, proven by
- * the proof read against one of `roots` with the proof's rootId (PATH_NOT_ALLOWED); none, or one its schema refuses,
- * proves nothing.
+ * `proof`, the one check 8b matched to its stamp, against one of `roots` with the proof's rootId (PATH_NOT_ALLOWED);
+ * none proves nothing. provesPath takes only a root with the proof's rootId, so those are the ones tried, a root and
+ * its renewals sharing one.
+ *
+ * Both results name the last stamp's signer when the route is a call's (`receiverInRoute`): check 8b has held that
+ * stamp to exactly the proof, or the absence of one, judged here, so the unproven route is its signer's own. A
+ * response's unproven route names no one: its last signer signed for no proof, and the stamp that committed is the
+ * one before it.
  */
 export function checkRoute(
   stamps: Stamp[],
   receiverInRoute: boolean,
-  proof: JsonValue | undefined,
+  proof: MerkleProof | null,
   roots: readonly PinnedRoot[],
 ): VerifyResult {
   const last = stamps[stamps.length - 1]!;
   // 12. Route proven against a root the proof names.
   const route = routeFromRcv(stamps, receiverInRoute);
-  if (!proven(proof, route, roots)) {
-    return { ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "", suspectInst: "" };
+  if (proof === null || !roots.some((r) => provesPath(proof, route, r.root, r.rootId))) {
+    return receiverInRoute
+      ? { ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: last.svc, suspectInst: last.inst }
+      : { ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "", suspectInst: "" };
   }
   return { ok: true, reason: "OK", suspectSvc: last.svc, suspectInst: last.inst };
-}
-
-/**
- * Whether the proof read is, by its schema, a proof of `route` for one of `roots`: provesPath takes only a root with
- * the proof's rootId, so those are the ones tried, a root and its renewals sharing one.
- */
-function proven(proof: JsonValue | undefined, route: string, roots: readonly PinnedRoot[]): boolean {
-  if (proof === undefined) return false;
-  try {
-    const p = parseProof(proof);
-    return roots.some((r) => provesPath(p, route, r.root, r.rootId));
-  } catch {
-    return false;
-  }
 }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { generateKeyPair, sign, utf8 } from "../../src/crypto/crypto.ts";
+import { generateKeyPair, utf8 } from "../../src/crypto/crypto.ts";
 import { encode } from "../../src/encoding/b64url.ts";
 import { canonicalize, writeToken } from "../../src/encoding/jcs.ts";
 import { printFile } from "../../src/encoding/json-file.ts";
@@ -14,6 +14,7 @@ import {
 } from "../../src/policy/keyring.ts";
 import { signRoot, verifyRoot } from "../../src/policy/root.ts";
 import { isCurrent } from "../../src/policy/validity.ts";
+import { rawSign } from "../helpers/raw-sign.ts";
 
 const POLICY = generateKeyPair();
 const OTHER = generateKeyPair();
@@ -26,16 +27,26 @@ const signed = () => signKeyring(SERVICES, POLICY.publicKey, POLICY.privateKey, 
 const unwindowed = () => ({
   policy: POLICY.publicKey,
   services: SERVICES,
-  sig: encode(sign(POLICY.privateKey, utf8("paztport-keyring\n" + canonicalize({ policy: POLICY.publicKey, services: SERVICES })))),
+  sig: encode(rawSign(POLICY.privateKey, utf8("paztport-keyring\ned25519\n" + canonicalize({ policy: POLICY.publicKey, services: SERVICES })))),
 }) as unknown as SignedKeyring;
 const text = (b: Uint8Array) => Buffer.from(b).toString("utf8");
+/** The bytes of a key text, without its suite's name. */
+const bare = (keyText: string) => keyText.slice(keyText.indexOf(".") + 1);
+/** Texts that are not key text by the grammar (wire.md, Suites). */
+const MALFORMED_KEYS = [
+  "", bare(POLICY.publicKey), "ed25519", "ed25519.", ".AAAA", "Ed25519.AAAA", "ed_25519.AAAA", "ed--25519.AAAA",
+  "-ed25519.AAAA", "ed25519-.AAAA", `${"a".repeat(33)}.AAAA`, "ed25519.AAAA.AAAA", "ed25519.A", "ed25519.AA==",
+  "ed25519.AAA A", " ed25519.AAAA",
+];
+/** Key texts that are well formed and that this SDK cannot use: another suite, and bytes that are not a key. */
+const UNUSABLE_KEYS = ["mldsa44.AAAA", "ed25519.AAAA", `mldsa44.${bare(POLICY.publicKey)}`, `${"a".repeat(32)}.AAAA`, "ml-dsa-44.AAAA"];
 
 describe("keyring", () => {
   it("verifies only the signed services under the named policy key", () => {
     const p = generateKeyPair();
-    const k = signKeyring({ a: "A" }, p.publicKey, p.privateKey, NOT_AFTER);
+    const k = signKeyring({ a: "mldsa44.AAAA" }, p.publicKey, p.privateKey, NOT_AFTER);
     expect(verifyKeyring(k, p.publicKey)).toBe(true);
-    expect(verifyKeyring({ ...k, services: { a: "B" } }, p.publicKey)).toBe(false);
+    expect(verifyKeyring({ ...k, services: { a: "mldsa44.AAAB" } }, p.publicKey)).toBe(false);
     expect(verifyKeyring(k, generateKeyPair().publicKey)).toBe(false);
     expect(verifyKeyring({ ...k, sig: "!" }, p.publicKey)).toBe(false);
   });
@@ -45,10 +56,71 @@ describe("keyring", () => {
     expect(verifyKeyring({ ...k, sig: k.sig + "==" }, POLICY.publicKey)).toBe(false);
   });
 
-  it("signs the window, the policy key and services under a domain prefix", () => {
-    expect(text(keyringSigningBytes("P", { a: "K" }, NOT_AFTER))).toBe('paztport-keyring\n{"notAfter":1798761600000,"policy":"P","services":{"a":"K"}}');
-    expect(text(keyringSigningBytes("P", {}, MAX_SAFE))).toBe('paztport-keyring\n{"notAfter":9007199254740991,"policy":"P","services":{}}');
-    for (const bad of [-1, MAX_SAFE + 1, 1.5, Number.NaN, undefined]) expect(() => keyringSigningBytes("P", {}, bad as number), String(bad)).toThrow(TypeError);
+  it("signs the window, the policy key and services under a domain prefix and the suite's name", () => {
+    expect(text(keyringSigningBytes("P", { a: "K" }, NOT_AFTER, "ed25519"))).toBe('paztport-keyring\ned25519\n{"notAfter":1798761600000,"policy":"P","services":{"a":"K"}}');
+    expect(text(keyringSigningBytes("P", {}, MAX_SAFE, "ed25519"))).toBe('paztport-keyring\ned25519\n{"notAfter":9007199254740991,"policy":"P","services":{}}');
+    expect(text(keyringSigningBytes("P", {}, 0, "mldsa44"))).toBe('paztport-keyring\nmldsa44\n{"notAfter":0,"policy":"P","services":{}}');
+    for (const bad of [-1, MAX_SAFE + 1, 1.5, Number.NaN, undefined]) expect(() => keyringSigningBytes("P", {}, bad as number, "ed25519"), String(bad)).toThrow(TypeError);
+  });
+
+  it("the signature is the policy key's over those bytes, and no other bytes verify", () => {
+    const k = signed();
+    const over = (bytes: Uint8Array) => ({ ...k, sig: encode(rawSign(POLICY.privateKey, bytes)) });
+    expect(over(keyringSigningBytes(k.policy, k.services, k.notAfter, "ed25519")).sig).toBe(k.sig);
+    // the bytes of an earlier wire version, with no suite line, and the bytes under another suite's name
+    const body = canonicalize({ notAfter: k.notAfter, policy: k.policy, services: k.services });
+    expect(verifyKeyring(over(utf8(`paztport-keyring\n${body}`)), POLICY.publicKey)).toBe(false);
+    expect(verifyKeyring(over(keyringSigningBytes(k.policy, k.services, k.notAfter, "mldsa44")), POLICY.publicKey)).toBe(false);
+  });
+
+  it("signKeyring refuses a policy key or a service's key that is not a key text, before signing", () => {
+    for (const key of MALFORMED_KEYS) {
+      expect(() => signKeyring({ pi: key }, POLICY.publicKey, POLICY.privateKey, NOT_AFTER), key).toThrow("a keyring holds key texts only");
+      expect(() => signKeyring({ ...SERVICES, other: key }, POLICY.publicKey, POLICY.privateKey, NOT_AFTER), key).toThrow("a keyring holds key texts only");
+      expect(() => signKeyring(SERVICES, key, POLICY.privateKey, NOT_AFTER), key).toThrow();
+    }
+    expect(() => signKeyring({ pi: 5 as unknown as string }, POLICY.publicKey, POLICY.privateKey, NOT_AFTER)).toThrow("a keyring holds key texts only");
+  });
+
+  it("signKeyring's refusal of a key does not quote it", () => {
+    const key = bare(SERVICES.pi);
+    for (const attempt of [
+      () => signKeyring({ pi: key }, POLICY.publicKey, POLICY.privateKey, NOT_AFTER),
+      () => signKeyring(SERVICES, bare(POLICY.publicKey), POLICY.privateKey, NOT_AFTER),
+    ]) {
+      let message = "";
+      try {
+        attempt();
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message).not.toBe("");
+      for (const needle of ["MCow", key, bare(POLICY.publicKey)]) expect(message).not.toContain(needle);
+    }
+  });
+
+  it("signKeyring signs a key it cannot use: one of another suite, or whose bytes are not a key", () => {
+    for (const key of UNUSABLE_KEYS) {
+      const k = signKeyring({ ...SERVICES, next: key }, POLICY.publicKey, POLICY.privateKey, NOT_AFTER);
+      expect(k.services.next, key).toBe(key);
+      expect(verifyKeyring(k, POLICY.publicKey), key).toBe(true);
+    }
+  });
+
+  it("no keyring verifies under a policy key that cannot be used", () => {
+    const k = signed();
+    const relabelled = `mldsa44.${bare(POLICY.publicKey)}`;
+    // the policy key's own Ed25519 signature over the bytes that name the other suite: trying the bytes as an
+    // Ed25519 key would verify it
+    const forged = { ...k, policy: relabelled, sig: "" };
+    forged.sig = encode(rawSign(POLICY.privateKey, keyringSigningBytes(relabelled, k.services, k.notAfter, "mldsa44")));
+    expect(verifyKeyring(forged, relabelled)).toBe(false);
+    for (const key of [...UNUSABLE_KEYS, ...MALFORMED_KEYS]) {
+      expect(verifyKeyring({ ...k, policy: key }, key), key).toBe(false);
+      expect(verifyKeyring(k, key), key).toBe(false);
+    }
+    // key texts are compared as text: the same bytes with no suite are not the pinned key
+    expect(verifyKeyring({ ...k, policy: bare(POLICY.publicKey) }, POLICY.publicKey)).toBe(false);
   });
 
   it("is exported from the core", () => {
@@ -188,6 +260,34 @@ describe("readKeyringFile", () => {
     expect(read({ ...k, services: [] })).toBe("member services is not an object");
     expect(read({ ...k, services: { pi: 1 } })).toBe("member services holds a value that is not a string");
     expect(malformed(() => readKeyringFile(utf8(printFile([k])))).message).toBe("not an object");
+  });
+
+  it("a keyring that holds a malformed key text does not read, and the refusal names the member alone", () => {
+    const k = signed();
+    const read = (v: object) => malformed(() => readKeyringFile(utf8(printFile(v as JsonValue)))).message;
+    for (const key of MALFORMED_KEYS) {
+      expect(read({ ...k, policy: key }), key).toBe("member policy is not a key text");
+      expect(read({ ...k, services: { pi: key } }), key).toBe("member services holds a value that is not a key text");
+      expect(read({ ...k, services: { ...SERVICES, other: key } }), key).toBe("member services holds a value that is not a key text");
+      expect(malformed(() => readKeyring(writeToken({ ...k, policy: key }))).message, key).toBe("member policy is not a key text");
+      expect(malformed(() => readKeyring(writeToken({ ...k, services: { pi: key } }))).message, key)
+        .toBe("member services holds a value that is not a key text");
+    }
+  });
+
+  it("a keyring that holds a key the reader cannot use reads, and the key is kept", () => {
+    // wire.md, The signed keyring: one in a suite it does not implement, or whose bytes are not a key of its suite,
+    // stays in the keyring and verifies nothing
+    for (const key of UNUSABLE_KEYS) {
+      const k = signKeyring({ ...SERVICES, next: key }, POLICY.publicKey, POLICY.privateKey, NOT_AFTER);
+      for (const read of [readKeyringFile(utf8(printFile(k))), readKeyring(writeToken(k))]) {
+        expect(read, key).toEqual(k);
+        expect(verifyKeyring(read, POLICY.publicKey), key).toBe(true);
+      }
+      const under = { ...signed(), policy: key };
+      expect(readKeyringFile(utf8(printFile(under))), key).toEqual(under);
+      expect(verifyKeyring(under, key), key).toBe(false);
+    }
   });
 
   it("readKeyring reads the token of the object keyring.json holds, and no other spelling of it", () => {

@@ -15,6 +15,7 @@ const REFUSAL_CODES: Record<Exclude<ReasonCode, "OK" | OfflineReasonCode>, true>
   EXPIRED: true,
   RID_MISMATCH: true,
   BINDING_MISMATCH: true,
+  PROOF_MISMATCH: true,
   REPLAY: true,
   PATH_NOT_ALLOWED: true,
   SESSION_UNKNOWN: true,

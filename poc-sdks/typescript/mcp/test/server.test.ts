@@ -16,15 +16,17 @@ import {
   generateKeyPair,
   INFLUENCE,
   commitBlock,
+  commitProof,
   influenceBlock,
   makeBlock,
   NO_EXTENSIONS,
+  prevOf,
+  randomBytes,
   readAttestation,
   readSessionReply,
   readToken,
   signReplyCert,
   signKeyring,
-  sign,
   utf8,
   verify,
   verifyRoot,
@@ -49,7 +51,7 @@ import {
   type SessionRules,
 } from "../src/index.ts";
 import {
-  CLIENT_EXTENSIONS, CLIENT_NOT_AFTER, CLIENT_POLICY, makeClient, sessionParams, type CallToolResult,
+  CLIENT_EXTENSIONS, CLIENT_NOT_AFTER, CLIENT_POLICY, makeClient, rawSign, sessionParams, type CallToolResult,
 } from "./helpers/client.ts";
 
 const RULES: SessionRules = {
@@ -178,7 +180,7 @@ describe("checkServerPolicy", () => {
     // signed over its services and policy key alone, so only the missing window refuses it
     const { cfg, policyPrivateKey } = serverSetup();
     const { keyringNotAfter: _w, ...rest } = cfg;
-    const keyringSig = encode(sign(policyPrivateKey, utf8("paztport-keyring\n" + canonicalize({ policy: cfg.policyPublicKey, services: cfg.keyring }))));
+    const keyringSig = encode(rawSign(policyPrivateKey, utf8("paztport-keyring\ned25519\n" + canonicalize({ policy: cfg.policyPublicKey, services: cfg.keyring }))));
     const noWindow = { ...rest, keyringSig } as ServerPolicy;
     expect(() => checkServerPolicy(noWindow, Date.now())).toThrow("the keyring is not signed by policyPublicKey");
     expect(() => new McpServerSession(noWindow, RULES, ACTS, Date.now)).toThrow("the keyring is not signed by policyPublicKey");
@@ -195,7 +197,7 @@ describe("checkServerPolicy", () => {
   it("refusesARootWithoutAWindowAsItRefusesOneThatIsNotAnInteger", () => {
     const { cfg, policyPrivateKey } = serverSetup();
     const { notAfter: _n, ...root } = cfg.signedRoot;
-    const noWindow = { ...root, sig: encode(sign(policyPrivateKey, utf8(`${root.rootId}|${root.root}`))) } as typeof cfg.signedRoot;
+    const noWindow = { ...root, sig: encode(rawSign(policyPrivateKey, utf8(`${root.rootId}|${root.root}`))) } as typeof cfg.signedRoot;
     for (const signedRoot of [noWindow, { ...cfg.signedRoot, notAfter: 1.5 }]) {
       expect(() => checkServerPolicy({ ...cfg, signedRoot }, Date.now())).toThrow("the root is not signed by policyPublicKey");
     }
@@ -470,9 +472,11 @@ describe("session handshake", () => {
     expect(reply.serverKeyringNotAfter).toBe(NOT_AFTER);
     expect(reply.serverReplyCert).toEqual(cfg.replyCert);
     const { sig, ...body } = reply;
-    const bytes = utf8("paztport-session-reply\n" + canonicalize(body));
-    expect(verify(cfg.keyring["mcp-entry"]!, bytes, decode(sig))).toBe(true);
-    expect(verify(cfg.policyPublicKey, bytes, decode(sig))).toBe(false);
+    // the entry key's signature over the reply's signed bytes: the prefix, the key's suite, then the body's JCS
+    const bytes = utf8("paztport-session-reply\ned25519\n" + canonicalize(body));
+    expect(sig).toBe(encode(rawSign(cfg.signingKeys["mcp-entry"]!, bytes)));
+    expect(verify(cfg.keyring["mcp-entry"]!, "paztport-session-reply\n", utf8(canonicalize(body)), decode(sig))).toBe(true);
+    expect(verify(cfg.policyPublicKey, "paztport-session-reply\n", utf8(canonicalize(body)), decode(sig))).toBe(false);
     expect(verifySessionReply(reply, req, cfg.policyPublicKey, "mcp-entry", Date.now())).toBe(true);
     // stripped of its certificate and keyring signature, the reply is in the policy-key form, which it fails
     const { serverKeyringSig: _ks, serverReplyCert: _rc, ...stripped } = reply;
@@ -489,19 +493,99 @@ describe("session handshake", () => {
   });
   it("protoKeyInClientKeyringIsOrdinary", () => {
     const srv = new McpServerSession(serverConfig(), RULES, ACTS, Date.now);
-    const req = JSON.parse(JSON.stringify(makeClient().request()).replace('"clientKeyring":{', '"clientKeyring":{"__proto__":"k",'));
+    const req = JSON.parse(JSON.stringify(makeClient().request()).replace('"clientKeyring":{', '"clientKeyring":{"__proto__":"mldsa44.AAAA",'));
     handshake(srv, req);
     const ring = srv.session()!.request.clientKeyring;
     expect(Object.hasOwn(ring, "__proto__")).toBe(true);
-    expect(ring["__proto__"]).toBe("k");
+    expect(ring["__proto__"]).toBe("mldsa44.AAAA");
     expect(Object.keys(ring)).toContain("session");
   });
   it("malformedSessionRequestThrows", () => {
     const srv = new McpServerSession(serverConfig(), RULES, ACTS, Date.now);
-    for (const bad of [null, "x", {}, { clientRoot: null, clientPolicyKey: 1, clientKeyring: {}, nonce: "n" }, { clientRoot: null, clientPolicyKey: "k", clientKeyring: [], nonce: "n" }, { clientRoot: { rootId: "v" }, clientPolicyKey: "k", clientKeyring: {}, nonce: "n" }]) {
+    for (const bad of [null, "x", {}, { clientRoot: null, clientPolicyKey: 1, clientKeyring: {}, nonce: "n" }, { clientRoot: null, clientPolicyKey: "mldsa44.AAAA", clientKeyring: [], nonce: "n" }, { clientRoot: { rootId: "v" }, clientPolicyKey: "mldsa44.AAAA", clientKeyring: {}, nonce: "n" }]) {
       expect(() => handshake(srv, bad)).toThrow();
     }
     expect(srv.session()).toBeUndefined();
+  });
+  // sessions.md, The request: a request whose clientPolicyKey, or a value of whose clientKeyring, is a malformed key
+  // text is answered Invalid params and opens no session; a key in a suite the server does not implement reads
+  it("aRequestHoldingAMalformedKeyTextIsInvalidParamsAndNeverQuotesIt", () => {
+    const srv = new McpServerSession(serverConfig(), RULES, ACTS, Date.now);
+    const good = makeClient().request();
+    expect(handshake(srv, good).status).toBe("attested");
+    const current = srv.session();
+    const bare = good.clientPolicyKey.slice("ed25519.".length);
+    const sessionBare = good.clientKeyring.session!.slice("ed25519.".length);
+    for (const key of [bare, "k", "", "ed25519.", "Ed25519.AAAA"]) {
+      expect(() => handshake(srv, { ...good, clientPolicyKey: key }), key).toThrow(InvalidParams);
+      expect(() => handshake(srv, { ...good, clientKeyring: { ...good.clientKeyring, orders: key } }), key).toThrow(InvalidParams);
+    }
+    const messages = [{ ...good, clientPolicyKey: bare }, { ...good, clientKeyring: { ...good.clientKeyring, session: sessionBare } }].map((request) => {
+      try {
+        handshake(srv, request);
+      } catch (e) {
+        return (e as Error).message;
+      }
+      throw new Error("opened a session");
+    });
+    expect(messages[0]).toContain("clientPolicyKey");
+    expect(messages[1]).toContain("clientKeyring");
+    for (const message of messages) {
+      for (const needle of ["MCow", bare, sessionBare, good.clientPolicyKey, good.clientKeyring.session!]) {
+        expect(message).not.toContain(needle);
+      }
+    }
+    // a request that does not read leaves the current session in place
+    expect(srv.session()).toBe(current);
+  });
+  it("aRequestHoldingAKeyTheServerCannotUseReadsAndTheKeyVerifiesNothing", () => {
+    const srv = new McpServerSession(serverConfig(), RULES, ACTS, Date.now);
+    const good = makeClient().request();
+    // the keyring's signature no longer covers the keyring, so the session is unsafe: the request itself reads
+    const reply = handshake(srv, { ...good, clientKeyring: { ...good.clientKeyring, orders: "mldsa44.AAAA" } });
+    expect(reply.status).toBe("unsafe");
+    expect(srv.session()!.request.clientKeyring.orders).toBe("mldsa44.AAAA");
+    // a client policy key the server cannot use is not the pinned key, and verifies nothing
+    expect(handshake(srv, { ...good, clientPolicyKey: `mldsa44.${good.clientPolicyKey.slice("ed25519.".length)}` }).status).toBe("unsafe");
+  });
+  // sessions.md, The session id, A root signature of the wrong length: such a root is one whose signature does not
+  // verify, and the session is unsafe
+  it("aClientRootSignatureOfTheWrongLengthOpensAnUnsafeSession", () => {
+    const cfg = serverConfig();
+    const srv = new McpServerSession(cfg, RULES, ACTS, Date.now);
+    const client = makeClient();
+    const good = client.request();
+    for (const sig of [encode(decode(good.clientRoot!.sig).subarray(0, 63)), encode(randomBytes(65)), encode(randomBytes(1))]) {
+      const request = { ...good, clientRoot: { ...good.clientRoot!, sig } };
+      const reply = handshake(srv, request);
+      expect(reply.status, sig).toBe("unsafe");
+      expect(reply.disabled, sig).toEqual(RULES.disabledWhenUnsafe);
+      expect(srv.session()).toMatchObject({ sess: reply.sess, status: "unsafe" });
+      // the reply is one the client's own check accepts for the request it sent
+      expect(verifySessionReply(reply, request, cfg.policyPublicKey, "mcp-entry", Date.now()), sig).toBe(true);
+    }
+  });
+  // sessions.md, The request: "It MUST also open none when the nonce is not 16 bytes or the client root's sig is not
+  // canonical base64url … A request that opens no session leaves the connection's current session, if any, in place"
+  it("aRequestThatOpensNoSessionThrowsAndLeavesTheCurrentSessionInPlace", () => {
+    const srv = new McpServerSession(serverConfig(), RULES, ACTS, Date.now);
+    const good = makeClient().request();
+    expect(handshake(srv, good).status).toBe("attested");
+    const current = srv.session();
+    const none = [
+      { ...good, nonce: encode(randomBytes(15)) },
+      { ...good, nonce: encode(randomBytes(17)) },
+      { ...good, clientRoot: null, nonce: encode(randomBytes(15)) },
+      { ...good, clientRoot: { ...good.clientRoot!, sig: `${good.clientRoot!.sig}=` } },
+      { ...good, clientRoot: { ...good.clientRoot!, sig: "!!" } },
+    ];
+    for (const request of none) {
+      expect(() => handshake(srv, request), JSON.stringify([request.nonce, request.clientRoot?.sig])).toThrow("the request opens no session");
+      expect(srv.session()).toBe(current);
+    }
+    const fresh = new McpServerSession(serverConfig(), RULES, ACTS, Date.now);
+    expect(() => handshake(fresh, none[0])).toThrow("the request opens no session");
+    expect(fresh.session()).toBeUndefined();
   });
 });
 
@@ -554,7 +638,32 @@ describe("response attestation", () => {
     const { srv } = setup();
     const att = readAttestation((srv.attest(srv.session()!, RESULT, { ...CALL, caller: "pi" }, "public")._meta as Record<string, string>)[META_ATTESTATION]!);
     expect(att.chain.map((s) => s.rcv)).toEqual(["github-tools", "pi"]);
-    expect(att.chain.map((s) => s.v)).toEqual([4, 4]);
+    expect(att.chain.map((s) => s.v)).toEqual([5, 5]);
+  });
+  // wire.md, The proof commitment: in an MCP response chain the stamp that hands to the last signer commits to the
+  // proof the server sends for its own route, and every response stamp holds ""
+  it("theEntrysStampCommitsToTheRouteProofAndTheResponseStampToNone", () => {
+    const { cfg, srv } = setup();
+    const att = readAttestation((srv.attest(srv.session()!, RESULT, CALL, "public")._meta as Record<string, string>)[META_ATTESTATION]!);
+    const [entry, last] = att.chain;
+    expect(att.proof).toEqual(cfg.routeProof);
+    expect(entry!.proof).toBe(commitProof(cfg.routeProof));
+    expect(entry!.proof).not.toBe("");
+    expect(last!.proof).toBe("");
+    expect(entry!.prev).toBe("");
+    expect(last!.prev).toBe(prevOf(entry!.sig));
+    expect(last!.prev).not.toBe(entry!.sig);
+  });
+  it("anAttestationWhoseProofWasSwappedOnTheWayIsProofMismatchForTheClient", () => {
+    const { srv, client, reply } = setup();
+    const out = srv.attest(srv.session()!, RESULT, CALL, "public");
+    const token = (out._meta as Record<string, string>)[META_ATTESTATION]!;
+    const att = readToken(token) as { proof: { rootId: string } };
+    const swapped = { ...out, _meta: { [META_ATTESTATION]: writeToken({ ...att, proof: { ...att.proof, rootId: "another" } }) } };
+    const args = [{ rid: CALL.rid, callId: CALL.callId }, reply.serverKeyring, reply.serverRoot!] as const;
+    expect(client.verify(swapped, ...args).reason).toBe("PROOF_MISMATCH");
+    // it spent no nonce key: the response as the server sent it verifies afterwards
+    expect(client.verify(out, ...args).reason).toBe("OK");
   });
   it("aResponseForAnotherCallerDoesNotVerifyForThisClient", () => {
     const { srv, client, reply } = setup();
@@ -676,6 +785,19 @@ describe("call check", () => {
     const r = srv.checkCall(client.callParams("create_branch", { owner: "o", repo: "r", branch: "x" }, [{ cls: "private", src: "x", h: "h" }]));
     expect(r.reason).toBe("CLIENT_PATH_NOT_ALLOWED");
     expect(r.handOver).toBeNull();
+  });
+  it("theVerifiersSuspectIsKeptWhateverTheReasonIsCalled", () => {
+    // verification.md, A tool call, on the server, step 4: "The result is otherwise unchanged, its suspect included."
+    // A call's unproven route is reached only with the proof its last stamp committed to, so it names that signer.
+    const { srv, client } = attested(["list_issues"]);
+    const unproven = srv.checkCall(client.callParams("create_branch", { owner: "o", repo: "r", branch: "x" }, []));
+    expect(unproven).toMatchObject({ reason: "CLIENT_PATH_NOT_ALLOWED", suspectSvc: "pi", caller: "" });
+    expect(unproven.suspectInst).not.toBe("");
+    const ok = srv.checkCall(client.callParams("list_issues", { owner: "o", repo: "r" }, []));
+    expect(ok).toMatchObject({ reason: "OK", suspectSvc: "pi", suspectInst: unproven.suspectInst, caller: "pi" });
+    // every other refusal names no one: an MCP server passes no peer
+    const params = client.callParams("list_issues", { owner: "o", repo: "r" }, []);
+    expect(srv.checkCall({ ...params, arguments: { owner: "x" } })).toMatchObject({ reason: "BINDING_MISMATCH", suspectSvc: "", suspectInst: "" });
   });
   it("checkCallUsesThePolicyServerId", () => {
     // the client's calls name mcp:github.<tool> as their receiver, so a server with another id refuses them

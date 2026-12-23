@@ -7,6 +7,7 @@ import {
   buildSessionReply,
   checkOwnMaterial,
   commitBlock,
+  commitProof,
   decideServerCall,
   decideVerifiedCall,
   decode,
@@ -21,6 +22,7 @@ import {
   newContentId,
   NonceCache,
   NONCE_TTL_MS,
+  prevOf,
   provesPath,
   readSessionRequest,
   signStamp,
@@ -99,10 +101,15 @@ export type SessionRules = { disabledWhenUnsafe: string[] };
 
 /**
  * A call check's verdict; `caller` is the verified call's last signer, "" when the call did not verify, and
- * `handOver` the items under each extension the server acts on, exactly when it did.
+ * `handOver` the items under each extension the server acts on, exactly when it did. `suspectSvc` and `suspectInst`
+ * are the chain verifier's own, for the server's logs and events: the last signer for OK and for
+ * CLIENT_PATH_NOT_ALLOWED, which is reached only with the proof that signer committed to, and "" for any other
+ * refusal, since an MCP server passes no peer.
  */
 export type ServerCallCheck = {
   reason: ReasonCode;
+  suspectSvc: string;
+  suspectInst: string;
   rid: string;
   callId: string;
   handOver: HandOver | null;
@@ -414,7 +421,7 @@ export class McpServerSession {
     try {
       root = decode(session.request.clientRoot.root);
     } catch {
-      return { reason: "CHAIN_MISSING", rid: "", callId: "", handOver: null, caller: "", session };
+      return { reason: "CHAIN_MISSING", suspectSvc: "", suspectInst: "", rid: "", callId: "", handOver: null, caller: "", session };
     }
     // the session's one client keyring and root, each held to the session's policy window
     const policyNotAfter = earliestNotAfter(session.request.clientRoot.notAfter, session.request.clientKeyringNotAfter);
@@ -432,6 +439,9 @@ export class McpServerSession {
     const ok = reason === "OK";
     return {
       reason,
+      // the verifier's result is otherwise unchanged, its suspect included
+      suspectSvc: v.result.suspectSvc,
+      suspectInst: v.result.suspectInst,
       rid: v.rid,
       callId: v.callId,
       handOver: ok ? v.result.handOver : null,
@@ -453,7 +463,9 @@ export class McpServerSession {
   /**
    * Stamps a result for `session`, the session checkCall verified the call against (not necessarily the current
    * one), and carries the attestation's token. The chain runs entry, then tools, then back to `call.caller`,
-   * checkCall's caller: the client that made the call. Each stamp commits to its block. A server that acts on
+   * checkCall's caller: the client that made the call. Each stamp commits to its block. The entry's stamp, which hands
+   * to the last signer, commits to the route proof the attestation carries; the response stamp sends no proof, so its
+   * `proof` is "". A server that acts on
    * influence names it in both (spec influence.md, Content labels): the entry hop's adds nothing, and the tools hop's
    * holds one label of class `cls`, with a fresh content id, and requires `influence` of the client, so a client that
    * would drop the label refuses the response; `cls` is required. One that does not attests with empty blocks. The
@@ -475,11 +487,14 @@ export class McpServerSession {
     const took = bindMcpCall(call.name, call.callId, call.args);
     const answered = bindResponse(resultHash, call.callId);
     const s0 = signStamp(
-      { ...base, svc: entry, rcv: tools, bind: took, ext: commitBlock(blocks[0]), prev: "" },
+      {
+        ...base, svc: entry, rcv: tools, bind: took, ext: commitBlock(blocks[0]),
+        proof: commitProof(this.policy.routeProof), prev: "",
+      },
       this.policy.signingKeys[entry]!,
     );
     const s1 = signStamp(
-      { ...base, svc: tools, rcv: call.caller, bind: answered, ext: commitBlock(blocks[1]), prev: s0.sig },
+      { ...base, svc: tools, rcv: call.caller, bind: answered, ext: commitBlock(blocks[1]), proof: "", prev: prevOf(s0.sig) },
       this.policy.signingKeys[tools]!,
     );
     const attestation: ResponseAttestation = { blocks, chain: [s0, s1], proof: this.policy.routeProof, resultHash };

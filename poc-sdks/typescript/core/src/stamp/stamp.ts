@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { decode, encode } from "../encoding/b64url.ts";
-import { concat, sign, utf8 } from "../crypto/crypto.ts";
+import { sha256, sign, signedBytes, concat, utf8, verify } from "../crypto/crypto.ts";
 import { writeWire } from "../encoding/jcs.ts";
 import { readToken, type JsonValue } from "../encoding/json.ts";
 import { isProtocolText } from "../encoding/json-rules.ts";
 import { array, exactly, int, object, str } from "../internal/fields.ts";
 
 /** The stamp version this SDK signs and reads (spec wire.md, Stamps): the one place the number is written. */
-export const STAMP_VERSION = 4;
+export const STAMP_VERSION = 5;
 
 /** A stamp (spec wire.md, Stamps): one hop's signature over what it sent, linked to the stamp before it. */
 export type Stamp = {
-  v: 4;
+  v: 5;
   /** The signing service, whose key the verifier looks up by this name. */
   svc: string;
   /** The signer's instance, as the signer reports it: signed, but only the signer vouches for it. */
@@ -33,39 +33,78 @@ export type Stamp = {
   bind: string;
   /** The commitment to this stamp's block, the claims its signer attaches (`commitBlock`); "" for the empty block. */
   ext: string;
-  /** The previous stamp's sig, exactly as written, or "" at the origin. */
+  /**
+   * The commitment to the route proof its signer sends with it (`commitProof`); "" when it sends none, as on every
+   * response stamp.
+   */
+  proof: string;
+  /** "" at the origin, otherwise the hash of the sig of the stamp before it (`prevOf`). */
   prev: string;
-  /** The base64url Ed25519 signature, by svc's key, over the signed bytes (signingBytes). */
+  /** The base64url signature, by svc's key and that key's suite, over the signed bytes (signingBytes). */
   sig: string;
 };
 
-const STRING_FIELDS = ["svc", "inst", "rid", "sess", "rcv", "bind", "ext", "prev"] as const;
+const STRING_FIELDS = ["svc", "inst", "rid", "sess", "rcv", "bind", "ext", "proof", "prev"] as const;
 
 /** The stamp's domain prefix (spec wire.md, Encodings), so no other signed message reads as a stamp. */
-const PREFIX = utf8("paztport-stamp\n");
+const STAMP_DOMAIN = "paztport-stamp\n";
+
+/** What names the thing hashed in a `prev` (spec wire.md, Chains). */
+const PREV_PREFIX = utf8("paztport-prev\n");
 
 /**
- * The exact bytes covered by a stamp's signature: its domain prefix, then the canonical bytes of its ten members other
- * than `sig` (spec wire.md, Fields and signed bytes). A `sig` among `s`'s members is left out. Throws naming the field
- * that holds a lone surrogate or a noncharacter, which no reader takes, and MalformedJson for a `ts` that is not a
- * protocol integer.
+ * The `prev` of the stamp that follows one signed `sig` (spec wire.md, Chains, Links): the base64url of the hash of
+ * `"paztport-prev\n"` and the bytes `sig` decodes to. Throws on a `sig` that is not canonical base64url, which no
+ * stamp that reads holds.
  */
-export function signingBytes(s: Omit<Stamp, "sig">): Uint8Array {
+export function prevOf(sig: string): string {
+  return encode(sha256(concat(PREV_PREFIX, decode(sig))));
+}
+
+/**
+ * The canonical bytes of a stamp's eleven members other than `sig`, the body its signature covers after the prefix
+ * and the suite. Throws naming the field that holds a lone surrogate or a noncharacter, which no reader takes, and
+ * MalformedJson for a `ts` that is not a protocol integer.
+ */
+function stampBody(s: Omit<Stamp, "sig">): Uint8Array {
   for (const f of STRING_FIELDS) {
     if (!isProtocolText(s[f])) {
       throw new Error(`stamp field ${f} must not contain a lone surrogate or a noncharacter`);
     }
   }
-  const members = {
+  return writeWire({
     v: s.v, svc: s.svc, inst: s.inst, rid: s.rid, ts: s.ts, sess: s.sess, rcv: s.rcv, bind: s.bind, ext: s.ext,
-    prev: s.prev,
-  };
-  return concat(PREFIX, writeWire(members));
+    proof: s.proof, prev: s.prev,
+  });
 }
 
 /**
- * Signs a stamp, the one every live producer makes; throws if a field holds a lone surrogate or a noncharacter, or
- * `ts` is outside [0, 2^53 − 1].
+ * The exact bytes covered by a stamp's signature under a key of `suite`: its domain prefix, the suite's name and a
+ * line feed, then the canonical bytes of its eleven members other than `sig` (spec wire.md, Fields and signed bytes).
+ * A `sig` among `s`'s members is left out. Throws as the body does: naming the field that holds a lone surrogate or a
+ * noncharacter, and MalformedJson for a `ts` that is not a protocol integer.
+ */
+export function signingBytes(s: Omit<Stamp, "sig">, suite: string): Uint8Array {
+  return signedBytes(STAMP_DOMAIN, suite, stampBody(s));
+}
+
+/**
+ * Whether the stamp's signature verifies under `publicKey`, by that key's suite. False (never throws) for a key that
+ * cannot be used, and for a stamp whose fields no signer signs. Internal: index.ts does not export it.
+ */
+export function stampVerifies(s: Stamp, publicKey: string): boolean {
+  try {
+    return verify(publicKey, STAMP_DOMAIN, stampBody(s), decode(s.sig));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Signs a stamp, the one every live producer makes, by the suite of `privateKey`. `fields.proof` is the commitment to
+ * the proof its signer sends with it, `commitProof` of that proof, and `fields.prev` is `prevOf` the stamp before it,
+ * or "". Throws if a field holds a lone surrogate or a noncharacter, `ts` is outside [0, 2^53 − 1], or the key is one
+ * `sign` refuses.
  */
 export function signStamp(fields: Omit<Stamp, "sig" | "v">, privateKey: string): Stamp {
   if (!Number.isSafeInteger(fields.ts) || fields.ts < 0) {
@@ -81,12 +120,13 @@ export function signStamp(fields: Omit<Stamp, "sig" | "v">, privateKey: string):
     rcv: fields.rcv,
     bind: fields.bind,
     ext: fields.ext,
+    proof: fields.proof,
     prev: fields.prev,
   };
-  return { ...base, sig: encode(sign(privateKey, signingBytes(base))) };
+  return { ...base, sig: encode(sign(privateKey, STAMP_DOMAIN, stampBody(base))) };
 }
 
-const MEMBERS = ["v", "svc", "inst", "rid", "ts", "sess", "rcv", "bind", "ext", "prev", "sig"];
+const MEMBERS = ["v", "svc", "inst", "rid", "ts", "sess", "rcv", "bind", "ext", "proof", "prev", "sig"];
 
 /** One stamp by the stamp's schema; throws naming the member it refuses. */
 function stampOf(item: JsonValue): Stamp {
@@ -111,6 +151,7 @@ function stampOf(item: JsonValue): Stamp {
     rcv: str(o, "rcv"),
     bind: str(o, "bind"),
     ext: str(o, "ext"),
+    proof: str(o, "proof"),
     prev: str(o, "prev"),
     sig,
   };
@@ -118,8 +159,9 @@ function stampOf(item: JsonValue): Stamp {
 
 /**
  * The stamps of a chain the reader has read: a non-empty array of stamps, each with exactly the stamp's members,
- * `v` the STAMP_VERSION, `ts` a protocol integer, the rest strings and `sig` canonical base64url. Throws an Error
- * naming what it refuses. Internal: index.ts exports readChain.
+ * `v` the STAMP_VERSION, `ts` a protocol integer, the rest strings and `sig` canonical base64url. The lengths of
+ * `sig`, `prev` and `proof` are not checked: a signature's is its suite's to refuse, and the other two are compared
+ * as text. Throws an Error naming what it refuses. Internal: index.ts exports readChain.
  */
 export function chainOf(value: JsonValue): Stamp[] {
   const items = array(value);

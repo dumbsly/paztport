@@ -399,9 +399,11 @@ signs the bytes of
 `paztport-stamp\ned25519\n{"bind":"bind-2","ext":"","inst":"pi-é","prev":"prev-2","proof":"","rcv":"local:read","rid":"rid-1","sess":"","svc":"pi","ts":1767225600000,"v":5}`,
 with each `\n` the byte `0x0A` and `é` as `c3 a9`.
 
-`v4.json` pins the signed bytes of three stamps in `signingBytes`, among them this example and a stamp whose strings
-hold a quote, a newline and a `|`, and the signatures of an origin stamp, a call's stamp and a response stamp in
-`signatures`.
+`v5.json` pins the signed bytes of four stamps in `signingBytes`, each under the suite its case names: this example, a
+stamp whose strings hold a quote, a newline and a `|`, and this example again under a made-up suite, `ed25519-mldsa44`,
+whose name the bytes then carry. It pins the signatures of an origin stamp, a call's stamp and a response stamp in
+`signatures`, the link that follows a signature in `prev`, one of 2,484 bytes among them, and in `keyText` which
+texts are key texts, and for each that is, its suite and whether an implementation of `ed25519` can use it.
 
 ### The proof commitment
 
@@ -569,7 +571,7 @@ not act on it refuses the response, though the handler has run ([verification.md
 hop that acts on nothing can still require an extension of the hop it calls. `requires` has no default: a caller
 sets it for each destination.
 
-`v4.json` pins blocks in `blocks`. `read` reads tokens as a request's blocks: no blocks, one empty block, the example
+`v5.json` pins blocks in `blocks`. `read` reads tokens as a request's blocks: no blocks, one empty block, the example
 above, a name only in `items` and one only in `requires`, an extension named `constructor`, a name of 32 characters,
 items of every JSON type and an item at the depth limit, which read; and each kind of block this section says does not
 read, an object and `null` in place of the array, an item one level past the depth limit, and bytes that are not
@@ -610,7 +612,7 @@ Rules:
   with exactly these members, and `callId` the step's own; `verdict` is one of the local verdicts, `need` one of
   `read`, `write` and `exec`, and `via` one of `list`, `folder`, `never`, `missing` and `uncheckable`.
 
-`v4.json` pins the prompt, `tools/call`, result and response bindings in `bindPrompt`, `bindMcpCall`, `bindResult`
+`v5.json` pins the prompt, `tools/call`, result and response bindings in `bindPrompt`, `bindMcpCall`, `bindResult`
 and `bindResponse`, and the local-tool binding through `recordedLocalStep`, whose check computes it from each step's
 tool, input and decision. `http-v4.json` pins the HTTP binding with and without a query in `requestBinding`, and the
 HTTP result hash in `resultHash`. `json.json` pins the refusals in `bindings`: a lone surrogate in one string a
@@ -768,7 +770,7 @@ shorter or longer path from reaching it.
 build. It is a label, compared for equality and never derived from the routes: a label derived from the routes
 would let anyone who guessed a policy confirm the guess. It labels the tree, not the signature, so a
 [renewed root](#the-signed-root) keeps it. The `rootId`s pinned in
-`v4.json` come from the vectors' own fixed construction (described in its `about`), for example `v128498df6662`
+`v5.json` come from the vectors' own fixed construction (described in its `about`), for example `v128498df6662`
 for the client policy in `policies.client`; a real build does not produce them.
 
 ## Routes
@@ -947,13 +949,15 @@ proof bundles stay valid and holders can pick up the renewed root one at a time.
 `rootId`, and two validly signed roots for one tree differ only in `notAfter`. Narrowing a policy is not
 renewing: it needs a new tree, a new `rootId` and new proof bundles.
 
-`v4.json` pins the signed bytes and signatures in `root`, all for the client policy under the `client-policy`
+`v5.json` pins the signed bytes and signatures in `root`, all for the client policy under the `client-policy`
 pin: a signed root, at its `notAfter` and 1 ms after, the largest `notAfter` and a renewed root, which verify; a
 tampered `notAfter`, a `notAfter` added to a signature made over `utf8(rootId ‖ "|" ‖ root)`, a root signed by
 another policy key and a keyring signature offered as a root signature, which fail; and a root with no `notAfter`,
 one whose `notAfter` is not an integer, one of 2^53 and one whose file writes it `1798761600000.0`, which a reader
 refuses, the first though its signature is the policy key's over `utf8(rootId ‖ "|" ‖ root)` and the last though
-its value is the integer its signature is over.
+its value is the integer its signature is over. Two more fail: a root whose signature is the policy key's over the
+bytes with no suite line, as an earlier wire version signed them, and one under a pin that holds the policy key's own
+bytes in a suite no implementation builds, signed by that key over the bytes naming that suite.
 
 ## The signed keyring
 
@@ -986,12 +990,16 @@ signature, a session's keyring would be the client's own claim, and anyone who c
 their own keys. The policy owner MUST sign a keyring only after checking that each listed key is that service's
 current key; `notAfter` is when it stops vouching for them. A retired key needs a new keyring, not a renewed one.
 
-`v4.json` pins the signed bytes and signatures in `keyring`: a signed keyring, at its `notAfter` and 1 ms after,
+`v5.json` pins the signed bytes and signatures in `keyring`: a signed keyring, at its `notAfter` and 1 ms after,
 and the largest `notAfter`, which verify; a tampered service key, a tampered `notAfter`, a `notAfter` added to a
 signature made over `utf8("paztport-keyring\n" ‖ JCS({ "policy": policy, "services": services }))` and a root
 signature offered as a keyring signature, which fail; and a keyring with no `notAfter`, one whose `notAfter` is not
 an integer, one of 2^53, one whose file writes it `1798761600000.0` and one that names a service `a/b`, which a
-reader refuses, the first and the last though their signatures are the policy key's over those same bytes.
+reader refuses, the first and the last though their signatures are the policy key's over those same bytes. It pins
+the key texts too: a keyring with a service key in a suite no implementation builds, and one whose `ed25519` bytes
+are not a key, which read and verify; one with a malformed service key, which a reader refuses though the policy key
+signed it; one signed over the bytes with no suite line, and one under a pin in a suite no implementation builds,
+which fail.
 
 The Java and TypeScript SDKs' keygens write signed keyrings, by default valid for seven days, and both their
 policy tools sign roots, by default valid for seven days. The policy tools also re-sign the keyring on every
@@ -1046,10 +1054,12 @@ The Java policy tool issues a certificate when `PAZTPORT_REPLY_CERT_SVC` names t
 `--reply-cert-svc <name> [--reply-cert-days 7]`, beside the `--keyring <keyring.json>` it always takes. Both
 print only the file, the service and `notAfter`.
 
-`v4.json` pins the signed bytes and signatures in `replyCert`: a certificate for `mcp-entry` under the
+`v5.json` pins the signed bytes and signatures in `replyCert`: a certificate for `mcp-entry` under the
 `server-policy` pin, and, against the same pin, one with a tampered `notAfter`, one signed by `client-policy`,
 and one that names `client-policy`, all of which fail, one with an extra field, whose file a reader refuses, and
-one with the largest `notAfter`.
+one with the largest `notAfter`; a certificate for a key in a suite no implementation builds, which reads and
+verifies, one whose `key` and one whose `policy` is a malformed key text, which a reader refuses, and one under a pin
+in a suite no implementation builds, which fails.
 
 ## Events
 

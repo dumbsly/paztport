@@ -3,6 +3,7 @@
 
 // Test-only simulator of an MCP client harness (session, then pi): never part of the server.
 
+import { createPrivateKey, sign as nodeSign } from "node:crypto";
 import {
   bindPrompt,
   bindResult,
@@ -10,6 +11,7 @@ import {
   canonicalize,
   checkSessionReply,
   commitBlock,
+  commitProof,
   decode,
   encode,
   extensionSettings,
@@ -19,6 +21,7 @@ import {
   newNonce,
   NonceCache,
   NONCE_TTL_MS,
+  prevOf,
   responseEntries,
   readToken,
   signKeyring,
@@ -50,6 +53,16 @@ import {
  * a value a reader must refuse.
  */
 export const tokenOf = (value: unknown): string => encode(utf8(canonicalize(value)));
+
+/**
+ * An Ed25519 signature over exactly `bytes`, by the private key whose key text is `keyText`. The SDK's `sign` builds
+ * the signed bytes itself, prefix and suite line included, so a test that needs a signature over any other bytes, such
+ * as an earlier wire version's, makes it here.
+ */
+export function rawSign(keyText: string, bytes: Uint8Array): Uint8Array {
+  const der = Buffer.from(decode(keyText.slice("ed25519.".length)));
+  return new Uint8Array(nodeSign(null, bytes, createPrivateKey({ key: der, format: "der", type: "pkcs8" })));
+}
 
 /** `token` with its value changed: read, edited by `edit` and written back as tokenOf writes it. */
 export const retoken = (token: string, edit: (value: any) => unknown): string => tokenOf(edit(readToken(token)));
@@ -89,7 +102,8 @@ export type TestClient = {
   /**
    * A tools/call stamped by the client: by default the origin's block names `influence` with nothing and the hop's
    * holds `influence` as its entries. `blocks` replaces both blocks, and `sent` replaces the blocks' token as sent
-   * (null sends none), so a test can send blocks other than those the stamps commit to.
+   * (null sends none), so a test can send blocks other than those the stamps commit to. The hop's stamp commits to
+   * the proof the call carries, and to none for a tool outside the client policy, which has no proof.
    */
   callParams(
     name: string,
@@ -202,10 +216,12 @@ export function makeClient(
       const s0 = signStamp(
         {
           svc: "session", inst: "session-1", rid, ts: now, sess, rcv: "pi", bind: bindPrompt("test prompt"),
-          ext: commitBlock(originBlock), prev: "",
+          ext: commitBlock(originBlock), proof: "", prev: "",
         },
         session.privateKey,
       );
+      // a tool outside the client policy has no proof, so the call carries none and its stamp commits to none
+      const proof = m.proofFor(name);
       const s1 = signStamp(
         {
           svc: "pi",
@@ -216,12 +232,11 @@ export function makeClient(
           rcv: `mcp:github.${name}`,
           bind: bindMcpCall(name, callId, args),
           ext: commitBlock(hopBlock),
-          prev: s0.sig,
+          proof: commitProof(proof ?? null),
+          prev: prevOf(s0.sig),
         },
         pi.privateKey,
       );
-      // a tool outside the client policy has no proof, so the call carries none
-      const proof = m.proofFor(name);
       return {
         name,
         arguments: args,

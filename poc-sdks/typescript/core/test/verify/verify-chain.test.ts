@@ -6,11 +6,11 @@ import { bindPrompt, bindResult } from "../../src/stamp/binding.ts";
 import { encode } from "../../src/encoding/b64url.ts";
 import { canonicalize, writeToken } from "../../src/encoding/jcs.ts";
 import { generateKeyPair, randomBytes, sha256, utf8 } from "../../src/crypto/crypto.ts";
-import { buildTree } from "../../src/policy/merkle.ts";
+import { buildTree, commitProof, type MerkleProof } from "../../src/policy/merkle.ts";
 import { commitBlock, EMPTY_BLOCK, makeBlock, type Block } from "../../src/stamp/block.ts";
 import { extensionSettings, NO_EXTENSIONS, recordExtensionSettings } from "../../src/verify/extensions.ts";
 import { NonceCache, nonceKey } from "../../src/verify/nonce.ts";
-import { readChain, signStamp, type Stamp } from "../../src/stamp/stamp.ts";
+import { prevOf, readChain, signStamp, type Stamp } from "../../src/stamp/stamp.ts";
 import { CALL_MAX_AGE_MS, NONCE_TTL_MS, RUN_MAX_AGE_MS, nonceTtlFor, verifyChain, type PinnedKeyring, type PinnedRoot, type VerifierConfig, type VerifyInput } from "../../src/verify/verify-chain.ts";
 
 const NOW = 10_000_000;
@@ -26,6 +26,8 @@ const BLOCKS: readonly [Block, Block] = [EMPTY_BLOCK, HOP_BLOCK];
 type Fields = Partial<Omit<Stamp, "sig" | "v">>;
 type ChainOpts = {
   s0?: Fields; s1?: Fields; s0rcv?: string; tamperS1Sig?: boolean; dropRcv?: boolean; blocks?: readonly [Block, Block];
+  /** The proof the last stamp commits to, null for none; the proof of ROUTE when omitted. */
+  proof?: MerkleProof | null;
 };
 /** A chain and its blocks, each carried as its token. */
 type Carried = { chain: string; blocks: string | null };
@@ -39,7 +41,7 @@ const bind = bindPrompt("t call-1");
 const keys: Record<string, string> = { session: session.privateKey, pi: pi.privateKey };
 
 const mk = (svc: string, over: Fields = {}, key = Object.hasOwn(keys, svc) ? keys[svc]! : other.privateKey): Stamp =>
-  signStamp({ svc, inst: `${svc}-1`, rid: "rid-1", ts: NOW, sess: SESS, rcv: "", bind: "b0", ext: "", prev: "", ...over }, key);
+  signStamp({ svc, inst: `${svc}-1`, rid: "rid-1", ts: NOW, sess: SESS, rcv: "", bind: "b0", ext: "", proof: "", prev: "", ...over }, key);
 
 /** Flips the first character: still canonical base64url, no longer the signature. */
 const tamper = (sig: string) => (sig[0] === "A" ? "B" : "A") + sig.slice(1);
@@ -55,11 +57,15 @@ const raw = (text: string): string => encode(utf8(text));
 /** `stamps` and `blocks`, each carried as its token. */
 const carry = (stamps: unknown, blocks: unknown = BLOCKS): Carried => ({ chain: token(stamps), blocks: token(blocks) });
 
-/** s0 (session, rcv pi) then s1 (pi, rcv the receiver), each committing to its block, and the blocks beside them. */
+/**
+ * s0 (session, rcv pi) then s1 (pi, rcv the receiver), each committing to its block, and the blocks beside them. The
+ * chain is a call's: s1, whose rcv ends the route, commits to the proof sent with it, and the origin to none.
+ */
 function chain(o: ChainOpts = {}): Carried {
   const [b0, b1] = o.blocks ?? BLOCKS;
+  const proof = commitProof(o.proof === undefined ? tree.proofFor(ROUTE) : o.proof);
   const s0 = mk("session", { rcv: o.s0rcv ?? "pi", ext: commitBlock(b0), ...o.s0 });
-  const s1 = mk("pi", { rcv: RECEIVER, bind, ext: commitBlock(b1), prev: s0.sig, ...o.s1 });
+  const s1 = mk("pi", { rcv: RECEIVER, bind, ext: commitBlock(b1), proof, prev: prevOf(s0.sig), ...o.s1 });
   const last = o.tamperS1Sig ? { ...s1, sig: tamper(s1.sig) } : s1;
   if (o.dropRcv) {
     const { rcv: _rcv, ...rest } = last;
@@ -71,8 +77,16 @@ function chain(o: ChainOpts = {}): Carried {
 /** The stamps a carried chain holds. */
 const stampsOf = (c: Carried) => readChain(c.chain) as [Stamp, Stamp];
 
-/** The same chain whose last stamp names `rcv` as its receiver. */
-const chainEndingAt = (rcv: string) => chain({ s1: { rcv } });
+/** What the last stamp of a chain that sends no proof holds, and the commitment to the proof of ROUTE. */
+const NO_PROOF = { proof: null } as const;
+const ROUTE_PROOF = commitProof(tree.proofFor(ROUTE));
+
+/**
+ * The chain as a response's, whose receiver is off the route: s0, whose rcv ends the route, commits to `proof`, and
+ * the last stamp, which sends none, holds "".
+ */
+const responseChain = (rcv: string, proof: MerkleProof | null = tree.proofFor("session/pi")) =>
+  chain({ s0: { proof: commitProof(proof) }, s1: { rcv, proof: "" } });
 
 /** A pinned keyring of `keys`, current until `notAfter`. */
 const ring = (keys: Record<string, string>, notAfter = POLICY_NOT_AFTER): PinnedKeyring => ({ keys, notAfter });
@@ -111,24 +125,24 @@ const verify = (c: Carried, over: Over = {}, config: VerifierConfig = cfg()) => 
 
 /** A stamp's JSON in the wire table's member order, not JCS's. */
 const wireOrder = (s: Stamp): string =>
-  `{"v":4,"svc":"${s.svc}","inst":"${s.inst}","rid":"${s.rid}","ts":${s.ts},"sess":"${s.sess}","rcv":"${s.rcv}",` +
-  `"bind":"${s.bind}","ext":"${s.ext}","prev":"${s.prev}","sig":"${s.sig}"}`;
+  `{"v":5,"svc":"${s.svc}","inst":"${s.inst}","rid":"${s.rid}","ts":${s.ts},"sess":"${s.sess}","rcv":"${s.rcv}",` +
+  `"bind":"${s.bind}","ext":"${s.ext}","proof":"${s.proof}","prev":"${s.prev}","sig":"${s.sig}"}`;
 
 describe("verifyChain", () => {
   it("ok names the last signer", () => expect(verify(chain())).toEqual({ ok: true, reason: "OK", suspectSvc: "pi", suspectInst: "pi-1" }));
   it("a stamp whose rcv is not the next hop", () => expect(verify(chain({ s0rcv: "orders" })).reason).toBe("BINDING_MISMATCH"));
   it("a chain delivered to another receiver", () => expect(verify(chain(), { receiver: "mcp:github.u" }).reason).toBe("BINDING_MISMATCH"));
   it("a bad signature beats a bad rcv", () => expect(verify(chain({ s0rcv: "orders", tamperS1Sig: true })).reason).toBe("BAD_SIGNATURE"));
-  it("a stamp whose v is not 4 is chain missing", () => {
+  it("a stamp whose v is not 5 is chain missing", () => {
     const [s0, s1] = stampsOf(chain());
-    for (const v of [1, 2, 3, 5]) {
+    for (const v of [1, 2, 3, 4, 6]) {
       for (const odd of [[{ ...s0, v }, s1], [s0, { ...s1, v }], [{ ...s0, v }, { ...s1, v }]]) {
         expect(verify(carry(odd)).reason).toBe("CHAIN_MISSING");
       }
     }
   });
   it("a stamp with rcv missing or non-string", () => expect(verify(chain({ dropRcv: true })).reason).toBe("CHAIN_MISSING"));
-  it("the receiver can sit off the route", () => expect(verify(chainEndingAt("pi"), { receiver: "pi", receiverInRoute: false, proofRoute: "session/pi" }).reason).toBe("OK"));
+  it("the receiver can sit off the route", () => expect(verify(responseChain("pi"), { receiver: "pi", receiverInRoute: false, proofRoute: "session/pi" }).reason).toBe("OK"));
   it("a matching peer is named with its address", () => expect(verify(chain(), { peer: { svc: "pi", inst: "10.0.0.7" } })).toEqual({ ok: true, reason: "OK", suspectSvc: "pi", suspectInst: "10.0.0.7" }));
   it("a peer other than the last signer", () => expect(verify(chain(), { peer: { svc: "search", inst: "10.0.0.9" } })).toEqual({ ok: false, reason: "PEER_MISMATCH", suspectSvc: "search", suspectInst: "10.0.0.9" }));
   it("with a peer, any rejection names it", () => {
@@ -186,24 +200,43 @@ describe("verifyChain", () => {
     const [s0, s1] = stampsOf(chain());
     expect(verify(carry([s0, { ...s1, ext: "" }], [EMPTY_BLOCK, EMPTY_BLOCK])).reason).toBe("BAD_SIGNATURE");
   });
+  it("proof is signed: altering it is a bad signature", () => {
+    const [s0, s1] = stampsOf(chain());
+    expect(verify(carry([s0, { ...s1, proof: "" }]), { proof: null }).reason).toBe("BAD_SIGNATURE");
+    const [n0, n1] = stampsOf(chain(NO_PROOF));
+    expect(verify(carry([n0, { ...n1, proof: ROUTE_PROOF }])).reason).toBe("BAD_SIGNATURE");
+  });
   it("the receiver is appended to the route only when it is on it", () => {
-    // a call's receiver ends its route; off the route the same chain's services alone are proven
-    expect(verify(chain(), { receiverInRoute: false }).reason).toBe("PATH_NOT_ALLOWED");
-    expect(verify(chain(), { receiverInRoute: false, proofRoute: "session/pi" }).reason).toBe("OK");
+    // a call's receiver ends its route; off the route the same chain's services alone are proven, and the stamp
+    // before the last is the one that commits to the proof
+    const off = { receiver: RECEIVER, receiverInRoute: false };
+    expect(verify(responseChain(RECEIVER, tree.proofFor(ROUTE)), off).reason).toBe("PATH_NOT_ALLOWED");
+    expect(verify(responseChain(RECEIVER), { ...off, proofRoute: "session/pi" }).reason).toBe("OK");
   });
 
   // The verdict, the suspect and the order in which a chain's faults are found.
   it("validPasses", () => {
     expect(verify(chain())).toEqual({ ok: true, reason: "OK", suspectSvc: "pi", suspectInst: "pi-1" });
   });
-  it("anUnprovenRouteNamesNoOneWithoutAPeer", () => {
-    // no stamp covers the proof, so whoever carried the request could have dropped or swapped it
-    expect(verify(chain(), { proofRoute: "session/pi" })).toEqual({ ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "", suspectInst: "" });
-    expect(verify(chain(), { proof: null })).toEqual({ ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "", suspectInst: "" });
+  it("aCallsUnprovenRouteNamesItsLastSignerWithoutAPeer", () => {
+    // the last stamp committed to exactly the proof, or the absence of one, that arrived (check 8b), so no one who
+    // carried the request dropped or swapped it: the signer sent a route the policy does not hold
+    const unproven = { ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "pi", suspectInst: "pi-1" };
+    expect(verify(chain({ proof: tree.proofFor("session/pi") }), { proofRoute: "session/pi" })).toEqual(unproven);
+    expect(verify(chain(NO_PROOF), { proof: null })).toEqual(unproven);
+  });
+  it("aResponsesUnprovenRouteNamesNoOneWithoutAPeer", () => {
+    // the last signer of a response signed for no proof: the stamp that committed is the one before it
+    const unproven = { ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "", suspectInst: "" };
+    const off = { receiver: "pi", receiverInRoute: false };
+    expect(verify(responseChain("pi", tree.proofFor(ROUTE)), off)).toEqual(unproven);
+    expect(verify(responseChain("pi", null), { ...off, proof: null })).toEqual(unproven);
   });
   it("aPeerIsNamedForAnUnprovenRoute", () => {
     const peer = { svc: "pi", inst: "10.0.0.7" };
-    expect(verify(chain(), { proof: null, peer })).toEqual({ ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "pi", suspectInst: "10.0.0.7" });
+    const unproven = { ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "pi", suspectInst: "10.0.0.7" };
+    expect(verify(chain(NO_PROOF), { proof: null, peer })).toEqual(unproven);
+    expect(verify(responseChain("pi", null), { receiver: "pi", receiverInRoute: false, proof: null, peer })).toEqual(unproven);
   });
   it("aKeyStaysSpentForAsLongAsItsOriginIsAccepted", () => {
     // The last signer stamps again each second under one origin, for the run's lifetime and past it: one call passes.
@@ -246,6 +279,7 @@ describe("verifyChain", () => {
       ["SESSION_UNKNOWN", verify(chain(), {}, cfg({ sess: "other" }))],
       ["EXPIRED", verify(chain(), {}, cfg({ now: NOW + 10 * 60_000 * 60 }))],
       ["BINDING_MISMATCH", verify(chain(), { expectedBind: "zz" })],
+      ["PROOF_MISMATCH", verify(chain(), { proof: null })],
       ["EXTENSION_MISMATCH", verify(chain(), { blocks: null })],
       ["EXTENSION_NOT_ALLOWED", verify(chain(), {}, cfg({ extensions: extensionSettings([], ["other"]) }))],
       ["EXTENSION_REQUIRED", verify(requires)],
@@ -265,27 +299,50 @@ describe("verifyChain", () => {
   });
   it("aStampOfAnotherVersionMixedIn", () => {
     const [s0, s1] = stampsOf(chain());
-    const { v: _v, sess: _s, ext: _e, rcv: _r, ...v1like } = s0;
+    const { v: _v, sess: _s, ext: _e, rcv: _r, proof: _p, ...v1like } = s0;
     expect(verify(carry([v1like, s1])).reason).toBe("CHAIN_MISSING");
+    // a stamp with version 4's members, and one of this version's that says 4
+    const { proof: _proof, ...v4like } = { ...s0, v: 4 };
+    expect(verify(carry([v4like, s1])).reason).toBe("CHAIN_MISSING");
+    expect(verify(carry([{ ...s0, v: 4 }, s1])).reason).toBe("CHAIN_MISSING");
+    expect(verify(carry([s0, { ...s1, v: 4 }])).reason).toBe("CHAIN_MISSING");
     expect(verify(carry([{ ...s0, v: 1 }, s1])).reason).toBe("CHAIN_MISSING");
     expect(verify(carry([{ ...s0, ts: 1.5 }, s1])).reason).toBe("CHAIN_MISSING");
   });
   it("wrongOrigin", () => {
     const s0 = mk("pi", { rcv: "pi" });
-    const s1 = mk("pi", { rcv: RECEIVER, bind, ext: commitBlock(HOP_BLOCK), prev: s0.sig });
+    const s1 = mk("pi", { rcv: RECEIVER, bind, ext: commitBlock(HOP_BLOCK), proof: ROUTE_PROOF, prev: prevOf(s0.sig) });
     expect(verify(carry([s0, s1])).reason).toBe("BAD_ORIGIN");
   });
   it("badSig", () => {
     const s0 = mk("session", { rcv: "pi" });
-    const s1 = mk("pi", { rcv: RECEIVER, bind, ext: commitBlock(HOP_BLOCK), prev: s0.sig }, other.privateKey);
+    const s1 = mk("pi", { rcv: RECEIVER, bind, ext: commitBlock(HOP_BLOCK), proof: ROUTE_PROOF, prev: prevOf(s0.sig) }, other.privateKey);
     expect(verify(carry([s0, s1])).reason).toBe("BAD_SIGNATURE");
-    const unknown = mk("ghost", { rcv: RECEIVER, bind, prev: s0.sig });
+    const unknown = mk("ghost", { rcv: RECEIVER, bind, proof: ROUTE_PROOF, prev: prevOf(s0.sig) });
     expect(verify(carry([s0, unknown])).reason).toBe("BAD_SIGNATURE");
-    const proto = mk("constructor", { rcv: RECEIVER, bind, prev: s0.sig });
+    const proto = mk("constructor", { rcv: RECEIVER, bind, proof: ROUTE_PROOF, prev: prevOf(s0.sig) });
     expect(verify(carry([s0, proto])).reason).toBe("BAD_SIGNATURE");
+  });
+  it("aKeyThatCannotBeUsedVerifiesNothing", () => {
+    // wire.md, Suites: a key that verifies nothing is still its service's key, so the stamp is BAD_SIGNATURE, as
+    // under a wrong key; beside a key that can be used, the service verifies
+    const unusable = ["mldsa44.AAAA", "ed25519.AAAA", `mldsa44.${pi.publicKey.slice("ed25519.".length)}`];
+    for (const key of unusable) {
+      const only = cfg({ keyrings: [ring({ session: session.publicKey, pi: key })] });
+      expect(verify(chain(), {}, only), key).toEqual({ ok: false, reason: "BAD_SIGNATURE", suspectSvc: "", suspectInst: "" });
+      const beside = cfg({ keyrings: [ring({ session: session.publicKey, pi: key }), ring({ pi: pi.publicKey })] });
+      expect(verify(chain(), {}, beside).reason, key).toBe("OK");
+    }
   });
   it("brokenLink", () => {
     expect(verify(chain({ s1: { prev: "nope" } })).reason).toBe("BROKEN_LINK");
+  });
+  it("aPrevThatIsThePreviousSigItselfIsABrokenLink", () => {
+    // wire.md, Chains: prev is the hash of the sig of the stamp before it, not the sig
+    const [s0] = stampsOf(chain());
+    expect(verify(chain({ s1: { prev: s0.sig } })).reason).toBe("BROKEN_LINK");
+    expect(verify(chain({ s1: { prev: "" } })).reason).toBe("BROKEN_LINK");
+    expect(verify(chain({ s0: { prev: prevOf(s0.sig) } })).reason).toBe("BROKEN_LINK");
   });
   it("ridMismatch", () => {
     expect(verify(chain({ s1: { rid: "rid-2" } })).reason).toBe("RID_MISMATCH");
@@ -319,22 +376,45 @@ describe("verifyChain", () => {
     expect(verify(chain(), {}, c).reason).toBe("REPLAY");
   });
   it("routeNotInClientRoot", () => {
+    // the signer committed to the proof it sent, which proves another route: the unproven route is its own
     const r = verify(chain({ s1: { rcv: "mcp:github.delete_repo" } }), { receiver: "mcp:github.delete_repo" });
-    expect(r.reason).toBe("PATH_NOT_ALLOWED");
+    expect(r).toEqual({ ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "pi", suspectInst: "pi-1" });
   });
   it("badProofShapeOrRootId", () => {
-    expect(verify(chain(), { proof: writeToken("junk") }).reason).toBe("PATH_NOT_ALLOWED");
-    expect(verify(chain(), { proof: "not*base64url" }).reason).toBe("PATH_NOT_ALLOWED");
-    expect(verify(chain(), { proof: null }).reason).toBe("PATH_NOT_ALLOWED");
-    const p = { ...tree.proofFor(ROUTE), rootId: "v-OLD" };
-    expect(verify(chain(), { proof: writeToken(p) }).reason).toBe("PATH_NOT_ALLOWED");
+    // a proof that fails step 1 of the proof checks is no proof received (wire.md, Reading): beside a stamp that
+    // commits to none the route is not proven
     const extra = writeToken({ ...tree.proofFor(ROUTE), extra: "x" });
-    expect(verify(chain(), { proof: extra }).reason).toBe("PATH_NOT_ALLOWED");
+    const unread = [writeToken("junk"), "not*base64url", extra, null];
+    for (const proof of unread) {
+      expect(verify(chain(NO_PROOF), { proof }), String(proof)).toEqual({ ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "pi", suspectInst: "pi-1" });
+    }
+    // and beside a stamp that commits to one, it is not the proof signed for
+    for (const proof of unread) {
+      expect(verify(chain(), { proof }), String(proof)).toEqual({ ok: false, reason: "PROOF_MISMATCH", suspectSvc: "", suspectInst: "" });
+    }
+    // a proof that reads, under a rootId no pinned root has, is the one its stamp signed for and proves nothing
+    const p = { ...tree.proofFor(ROUTE), rootId: "v-OLD" };
+    expect(verify(chain({ proof: p }), { proof: writeToken(p) }).reason).toBe("PATH_NOT_ALLOWED");
+    expect(verify(chain(), { proof: writeToken(p) }).reason).toBe("PROOF_MISMATCH");
+  });
+  it("aProofWithASaltOrSiblingOfAnotherLengthReadsAndProvesNothing", () => {
+    // wire.md, Proof object: "A proof that passes step 1 reads; steps 2 to 5 decide only whether it proves."
+    const good = tree.proofFor(ROUTE);
+    const shortSalt = { ...good, leafSalt: encode(randomBytes(15)) };
+    const shortSibling = { ...good, siblings: [encode(randomBytes(31)), ...good.siblings.slice(1)] };
+    const notBase64 = { ...good, leafSalt: "!!" };
+    for (const p of [shortSalt, shortSibling, notBase64]) {
+      // it reads, so the stamp that commits to it matches, and its route is not proven
+      expect(verify(chain({ proof: p }), { proof: token(p) })).toEqual({ ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "pi", suspectInst: "pi-1" });
+      // it is not taken as no proof: a stamp that commits to none does not match it
+      expect(verify(chain(NO_PROOF), { proof: token(p) }).reason).toBe("PROOF_MISMATCH");
+    }
   });
   it("responseChainWithoutReceiver", () => {
     const serverTree = buildTree([{ salt: randomBytes(16), path: "mcp-entry/github-tools" }], 8, "v1");
-    const s0 = mk("mcp-entry", { rcv: "github-tools" }, session.privateKey);
-    const s1 = mk("github-tools", { rcv: "pi", bind: "resp", prev: s0.sig }, session.privateKey);
+    const sent = commitProof(serverTree.proofFor("mcp-entry/github-tools"));
+    const s0 = mk("mcp-entry", { rcv: "github-tools", proof: sent }, session.privateKey);
+    const s1 = mk("github-tools", { rcv: "pi", bind: "resp", prev: prevOf(s0.sig) }, session.privateKey);
     const c = cfg({
       keyrings: [ring({ "mcp-entry": session.publicKey, "github-tools": session.publicKey })],
       roots: [pinned(serverTree)],
@@ -384,7 +464,7 @@ describe("verifyChain", () => {
     expect(verify(chain({ s0rcv: "pi#a|b" })).reason).toBe("BINDING_MISMATCH");
     // a service name with a pipe has no key
     const s0 = mk("session", { rcv: "pi|x" });
-    const s1 = mk("pi|x", { rcv: RECEIVER, bind, ext: commitBlock(HOP_BLOCK), prev: s0.sig });
+    const s1 = mk("pi|x", { rcv: RECEIVER, bind, ext: commitBlock(HOP_BLOCK), proof: ROUTE_PROOF, prev: prevOf(s0.sig) });
     expect(verify(carry([s0, s1])).reason).toBe("BAD_SIGNATURE");
   });
   it.each([["a number", 5], ["an object", {}], ["undefined", undefined]])("neverThrows: blocks given as %s", (_name, blocks) => {
@@ -424,7 +504,10 @@ describe("checks 9a to 9c and the hand-over", () => {
   it("theHandOverIsGivenExactlyWhenTheResultIsOk", () => {
     expect(full(chain()).handOver).toEqual(new Map());
     expect(full(chain(), { peer: { svc: "pi", inst: "10.0.0.7" } }).handOver).toEqual(new Map());
-    expect(full(chain(), { proof: null }, actsOnExample()).handOver).toBeNull();
+    const unproven = full(chain(NO_PROOF), { proof: null }, actsOnExample());
+    expect([unproven.reason, unproven.handOver]).toEqual(["PATH_NOT_ALLOWED", null]);
+    const dropped = full(chain(), { proof: null }, actsOnExample());
+    expect([dropped.reason, dropped.handOver]).toEqual(["PROOF_MISMATCH", null]);
     expect(full(chain(), { blocks: null }, actsOnExample()).handOver).toBeNull();
     expect(full(chain(), {}, cfg({ policyNotAfter: NOW - 1 })).handOver).toBeNull();
   });
@@ -499,8 +582,22 @@ describe("checks 9a to 9c and the hand-over", () => {
       const c = chain({ blocks: [EMPTY_BLOCK, makeBlock({}, ["example"])] });
       expect(verify(c, { peer: search })).toEqual({ ok: false, reason: "EXTENSION_REQUIRED", suspectSvc: "search", suspectInst: "10.0.0.9" });
     });
-    it("aWrongPeerBeatsNoProof", () => {
-      expect(verify(chain(), { proof: null, peer: search })).toEqual({ ok: false, reason: "PEER_MISMATCH", suspectSvc: "search", suspectInst: "10.0.0.9" });
+    it("aWrongPeerBeatsAnUnprovenRoute", () => {
+      expect(verify(chain(NO_PROOF), { proof: null, peer: search })).toEqual({ ok: false, reason: "PEER_MISMATCH", suspectSvc: "search", suspectInst: "10.0.0.9" });
+    });
+    it("aProofThatIsNotTheOneSignedForBeatsAWrongPeer", () => {
+      // check 8b comes before the peer: the result names the peer, as every result of checks 1 to 12 does
+      expect(verify(chain(), { proof: null, peer: search })).toEqual({ ok: false, reason: "PROOF_MISMATCH", suspectSvc: "search", suspectInst: "10.0.0.9" });
+    });
+    it("aWrongBindingBeatsAProofThatIsNotTheOneSignedFor", () => {
+      expect(verify(chain(), { expectedBind: "zz", proof: null }).reason).toBe("BINDING_MISMATCH");
+      expect(verify(chain({ s1: { ts: NOW - CALL_MAX_AGE_MS - 1 } }), { proof: null }).reason).toBe("EXPIRED");
+    });
+    it("aProofThatIsNotTheOneSignedForBeatsAlteredBlocks", () => {
+      expect(verify(chain(), { proof: null, blocks: token(emptyBlocks) }).reason).toBe("PROOF_MISMATCH");
+      expect(verify(chain(), { proof: null, blocks: null }).reason).toBe("PROOF_MISMATCH");
+      const requires = chain({ blocks: [EMPTY_BLOCK, makeBlock({}, ["example"])] });
+      expect(verify(requires, { proof: null }).reason).toBe("PROOF_MISMATCH");
     });
     it("aRequestSentAgainByAnotherPeerSpendsNothing", () => {
       const once = cfg();
@@ -511,9 +608,102 @@ describe("checks 9a to 9c and the hand-over", () => {
     });
     it("aReplayIsRefusedBeforeTheRouteIsLookedAt", () => {
       const once = cfg();
-      expect(verify(chain(), { proof: null }, once).reason).toBe("PATH_NOT_ALLOWED");
-      expect(verify(chain(), { proof: null }, once).reason).toBe("REPLAY");
+      expect(verify(chain(NO_PROOF), { proof: null }, once).reason).toBe("PATH_NOT_ALLOWED");
+      expect(verify(chain(NO_PROOF), { proof: null }, once).reason).toBe("REPLAY");
     });
+  });
+});
+
+describe("check 8b: the proof received is the one its stamp signed for", () => {
+  const mismatch = { ok: false, reason: "PROOF_MISMATCH", suspectSvc: "", suspectInst: "" };
+  const okPi = { ok: true, reason: "OK", suspectSvc: "pi", suspectInst: "pi-1" };
+  const unprovenPi = { ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "pi", suspectInst: "pi-1" };
+  const off = { receiver: "pi", receiverInRoute: false };
+
+  it("aDroppedProofIsProofMismatchAndSpendsNoNonceKey", () => {
+    const once = cfg();
+    const c = chain();
+    expect(verify(c, { proof: null }, once)).toEqual(mismatch);
+    expect(once.nonces.size).toBe(0);
+    // the genuine request, arriving after it, is not a replay
+    expect(verify(c, {}, once)).toEqual(okPi);
+    expect(verify(c, {}, once).reason).toBe("REPLAY");
+  });
+  it("aSwappedProofIsProofMismatchAndSpendsNoNonceKey", () => {
+    const once = cfg();
+    const c = chain();
+    // another route's proof from the same tree, and the same route's from another tree
+    expect(verify(c, { proofRoute: "session/pi" }, once)).toEqual(mismatch);
+    const twin = buildTree([ROUTE, "session/pi"].map((path) => ({ salt: randomBytes(16), path })), 8, "v1");
+    expect(verify(c, { proof: writeToken(twin.proofFor(ROUTE)) }, once)).toEqual(mismatch);
+    const relabelled = { ...tree.proofFor(ROUTE), rootId: "v2" };
+    expect(verify(c, { proof: writeToken(relabelled) }, once)).toEqual(mismatch);
+    expect(once.nonces.size).toBe(0);
+    expect(verify(c, {}, once)).toEqual(okPi);
+  });
+  it("anEmptyCommitmentWithAProofSentIsProofMismatchAndSpendsNoNonceKey", () => {
+    const once = cfg();
+    const c = chain(NO_PROOF);
+    // the proof sent would prove the route: the signer signed for none, so it is not judged
+    expect(verify(c, {}, once)).toEqual(mismatch);
+    expect(once.nonces.size).toBe(0);
+    // the request as its signer sent it reaches the route check, and is not a replay
+    expect(verify(c, { proof: null }, once)).toEqual(unprovenPi);
+  });
+  it("aCommitmentWithNoProofSentIsProofMismatch", () => {
+    expect(verify(chain(), { proof: null })).toEqual(mismatch);
+    // a proof that does not read is none received
+    expect(verify(chain(), { proof: "not*base64url" })).toEqual(mismatch);
+    expect(verify(chain(), { proof: writeToken({ ...tree.proofFor(ROUTE), dirs: "X" }) })).toEqual(mismatch);
+  });
+  it("aCommitmentThatIsNotOneIsProofMismatch", () => {
+    for (const proof of ["x", ROUTE_PROOF.slice(0, -1), `${ROUTE_PROOF}A`, writeToken(tree.proofFor(ROUTE))]) {
+      expect(verify(chain({ s1: { proof } })), proof).toEqual(mismatch);
+    }
+  });
+  it("withAPeerItNamesThePeer", () => {
+    const sender = { svc: "pi", inst: "10.0.0.7" };
+    const once = cfg();
+    const c = chain();
+    expect(verify(c, { proof: null, peer: sender }, once)).toEqual({ ok: false, reason: "PROOF_MISMATCH", suspectSvc: "pi", suspectInst: "10.0.0.7" });
+    expect(verify(c, { proofRoute: "session/pi", peer: { svc: "search", inst: "10.0.0.9" } }, once)).toEqual({ ok: false, reason: "PROOF_MISMATCH", suspectSvc: "search", suspectInst: "10.0.0.9" });
+    expect(once.nonces.size).toBe(0);
+    expect(verify(c, { peer: sender }, once)).toEqual({ ok: true, reason: "OK", suspectSvc: "pi", suspectInst: "10.0.0.7" });
+  });
+  it("aResponseChainOfOneStampFails: no stamp signed for the proof", () => {
+    const proof = tree.proofFor("session/pi");
+    const bare = mk("session", { rcv: "pi", bind });
+    const committing = mk("session", { rcv: "pi", bind, proof: commitProof(proof) });
+    const once = cfg();
+    expect(verify(carry([bare], [EMPTY_BLOCK]), { ...off, proof: null }, once)).toEqual(mismatch);
+    expect(verify(carry([bare], [EMPTY_BLOCK]), { ...off, proof: writeToken(proof) }, once)).toEqual(mismatch);
+    expect(verify(carry([committing], [EMPTY_BLOCK]), { ...off, proof: writeToken(proof) }, once)).toEqual(mismatch);
+    expect(once.nonces.size).toBe(0);
+    // the same stamp as a call's whole chain ends the route itself, and commits to its proof
+    expect(verify(carry([committing], [EMPTY_BLOCK]), { receiver: "pi", proof: writeToken(proof) }, once)).toEqual({ ok: true, reason: "OK", suspectSvc: "session", suspectInst: "session-1" });
+  });
+  it("onAResponseTheStampBeforeTheLastIsTheOneCompared", () => {
+    const proof = tree.proofFor("session/pi");
+    expect(verify(responseChain("pi"), { ...off, proofRoute: "session/pi" })).toEqual(okPi);
+    // the entry's stamp commits to none, or to another proof
+    expect(verify(responseChain("pi", null), { ...off, proofRoute: "session/pi" })).toEqual(mismatch);
+    expect(verify(responseChain("pi", tree.proofFor(ROUTE)), { ...off, proofRoute: "session/pi" })).toEqual(mismatch);
+    expect(verify(responseChain("pi"), { ...off, proof: null })).toEqual(mismatch);
+    // the response stamp's own proof is not compared: the commitment there stands for nothing
+    const onLast = chain({ s0: { proof: "" }, s1: { rcv: "pi", proof: commitProof(proof) } });
+    expect(verify(onLast, { ...off, proofRoute: "session/pi" })).toEqual(mismatch);
+    const onBoth = chain({ s0: { proof: commitProof(proof) }, s1: { rcv: "pi", proof: "anything" } });
+    expect(verify(onBoth, { ...off, proofRoute: "session/pi" })).toEqual(okPi);
+  });
+  it("onACallOnlyTheLastStampIsCompared", () => {
+    // an earlier stamp committed to the proof for a shorter route, which this verifier never sees
+    const shorter = commitProof(tree.proofFor("session/pi"));
+    for (const proof of [shorter, ROUTE_PROOF, "anything"]) {
+      expect(verify(chain({ s0: { proof } })), proof).toEqual(okPi);
+      expect(verify(chain({ s0: { proof }, proof: null }), { proof: null }), proof).toEqual(unprovenPi);
+    }
+    // and an earlier stamp's commitment does not stand in for the last stamp's
+    expect(verify(chain({ s0: { proof: ROUTE_PROOF }, proof: null }))).toEqual(mismatch);
   });
 });
 
@@ -558,8 +748,11 @@ describe("several pinned keyrings and roots", () => {
   const unpinned = buildTree([ROUTE, "session/pi"].map((path) => ({ salt: randomBytes(16), path })), 8, "unpinned");
   const both = ring({ session: session.publicKey, pi: pi.publicKey });
   const proofIn = (t: typeof tree): Over => ({ proof: writeToken(t.proofFor(ROUTE)) });
+  /** The chain whose last stamp commits to `t`'s proof of the route, the proof `proofIn(t)` sends. */
+  const chainFor = (t: typeof tree) => chain({ proof: t.proofFor(ROUTE) });
   const okPi = { ok: true, reason: "OK", suspectSvc: "pi", suspectInst: "pi-1" };
-  const denied = { ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "", suspectInst: "" };
+  // a call's unproven route names its last signer, which committed to the proof sent
+  const denied = { ok: false, reason: "PATH_NOT_ALLOWED", suspectSvc: "pi", suspectInst: "pi-1" };
 
   it("aStampVerifiesUnderAKeyOnlyInTheSecondKeyring", () => {
     // the first keyring has the old pi key, or none: each key the current keyrings give is tried
@@ -577,23 +770,23 @@ describe("several pinned keyrings and roots", () => {
   });
   it("aProofUnderTheSecondRootProves", () => {
     const roots = [pinned(tree), pinned(second)];
-    expect(verify(chain(), proofIn(second), cfg({ roots }))).toEqual(okPi);
-    expect(verify(chain(), proofIn(tree), cfg({ roots }))).toEqual(okPi);
+    expect(verify(chainFor(second), proofIn(second), cfg({ roots }))).toEqual(okPi);
+    expect(verify(chainFor(tree), proofIn(tree), cfg({ roots }))).toEqual(okPi);
   });
   it("aProofWhoseRootIdIsPinnedNowhereIsPathNotAllowed", () => {
-    expect(verify(chain(), proofIn(unpinned), cfg({ roots: [pinned(tree), pinned(second)] }))).toEqual(denied);
+    expect(verify(chainFor(unpinned), proofIn(unpinned), cfg({ roots: [pinned(tree), pinned(second)] }))).toEqual(denied);
   });
   it("aProofUnderAnExpiredRootIsPathNotAllowedWhileAnotherIsCurrent", () => {
     const roots = [pinned(tree, NOW - 1), pinned(second)];
-    expect(verify(chain(), proofIn(tree), cfg({ roots }))).toEqual(denied);
-    expect(verify(chain(), proofIn(second), cfg({ roots }))).toEqual(okPi);
+    expect(verify(chainFor(tree), proofIn(tree), cfg({ roots }))).toEqual(denied);
+    expect(verify(chainFor(second), proofIn(second), cfg({ roots }))).toEqual(okPi);
   });
   it("twoRootsSharingARootIdBothServe", () => {
     const roots = [pinned(tree), pinned(renewed)];
-    expect(verify(chain(), proofIn(tree), cfg({ roots }))).toEqual(okPi);
-    expect(verify(chain(), proofIn(renewed), cfg({ roots }))).toEqual(okPi);
+    expect(verify(chainFor(tree), proofIn(tree), cfg({ roots }))).toEqual(okPi);
+    expect(verify(chainFor(renewed), proofIn(renewed), cfg({ roots }))).toEqual(okPi);
     // the renewal's tree is not the old one's: each proof proves against its own root only
-    expect(verify(chain(), proofIn(renewed), cfg({ roots: [pinned(tree)] }))).toEqual(denied);
+    expect(verify(chainFor(renewed), proofIn(renewed), cfg({ roots: [pinned(tree)] }))).toEqual(denied);
   });
   it("aMemberAtNowIsCurrentAndOneMsPastIsNot", () => {
     const keysUntil = (notAfter: number) => [ring({ session: session.publicKey }), ring({ pi: pi.publicKey }, notAfter)];

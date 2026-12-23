@@ -26,7 +26,7 @@ export type RecordedLocalStep = {
   decision: string;
   /** The chain's token. */
   chain: string;
-  /** The route's proof's token, null when the route is not listed. */
+  /** The token of the proof recorded for the step, null when none is, as for a route that is not listed. */
   proof: string | null;
   /** The token of the chain's blocks, one per stamp; null when none was recorded: every block empty. */
   blocks: string | null;
@@ -65,12 +65,14 @@ function within(window: number, at: number): boolean {
  *    they can't be bound);
  * 2. its chain, by the offline chain verifier with `signers` (the origin service then the client hop, both on the
  *    client's one instance), `sess = ""`, the client's root and keyring, its blocks, the receiver `local:<tool>` in the
- *    route and the nonce key `JCS([rid, callId, "local"])`, spent in `seen`; an unproven route is how the gate's
+ *    route and the nonce key `JCS([rid, callId, "local"])`, spent in `seen`; its check 8b holds the step's stamp to
+ *    the proof recorded for the step, "" where none is (PROOF_MISMATCH); an unproven route is how the gate's
  *    refusal of an unlisted tool verifies, so PATH_NOT_ALLOWED goes on; the step is within `cfg.runMaxAgeMs` of the
  *    run's origin and the origin within `cfg.callMaxAgeMs` of it, each limit its live default when omitted (EXPIRED);
  * 3. every item under `influence` in the step's blocks reads as an entry (INFLUENCE_MISMATCH);
  * 4. at the step's `ts`, the client's root and keyring are no later than their `notAfter` (POLICY_EXPIRED);
- * 5. the route verdict and proof it recorded are what its chain proves (PROOF_MISMATCH);
+ * 5. the route verdict it recorded is what its chain proves (PROOF_MISMATCH); the recorded proof needs no second
+ *    comparison, since check 8b held the stamp to it;
  * 6. the rules hash it signed is the client's (RULES_MISMATCH);
  * 7. the decision it signed, what was resolved and the verdict, is the one the signed rules give for what it recorded,
  *    under the classes of those entries (VERDICT_MISMATCH).
@@ -160,7 +162,7 @@ export function verifyRecordedLocalStep(
     return fail("POLICY_EXPIRED");
   }
   const proven = chain.reason === "OK";
-  if (proven !== decision.routeAllowed || (!proven && step.proof !== null)) {
+  if (proven !== decision.routeAllowed) {
     return fail("PROOF_MISMATCH");
   }
   if (decision.rulesHash !== (client.rules === null ? null : rulesHash(client.rules))) {

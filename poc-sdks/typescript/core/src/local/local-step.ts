@@ -6,6 +6,7 @@ import { array, bool, exactly, object, str } from "../internal/fields.ts";
 import { bindLocalTool } from "../stamp/binding.ts";
 import { commitBlock, type Block } from "../stamp/block.ts";
 import type { LocalVerdict, Need, Resolved, ResolvedProgram } from "./local-decision.ts";
+import { commitProof, type MerkleProof } from "../policy/merkle.ts";
 import { requireStampableName } from "../stamp/names.ts";
 import { signStamp, type Stamp } from "../stamp/stamp.ts";
 
@@ -23,7 +24,7 @@ export type LocalStepFields = {
   inst: string;
   rid: string;
   ts: number;
-  /** The signature of the run's origin stamp. */
+  /** `prevOf` the signature of the run's origin stamp. */
   prev: string;
   toolName: string;
   callId: string;
@@ -33,6 +34,11 @@ export type LocalStepFields = {
   verdict: LocalVerdict;
   /** Whether the session's route list has the tool. */
   listed: boolean;
+  /**
+   * The proof of the step's route, the one recorded beside the step, exactly when the route is listed; null when it
+   * is not. The stamp commits to it.
+   */
+  proof: MerkleProof | null;
   /** rulesHash of the rules that decided, null with none. */
   rulesHash: string | null;
   /** The step's block, which its stamp commits to: the gate's own items, the session's influence among them. */
@@ -42,18 +48,23 @@ export type LocalStepFields = {
 /**
  * A local tool call as a signed client-mesh step: a stamp with an empty `sess`, naming `local:<tool>` as its
  * receiver, bound to the input and the decision (the call id, what was resolved, the verdict, whether the route
- * is listed and which rules decided), and committing to `f.block`, so none of them can be changed in the evidence
- * after signing. Throws, signing nothing, if `svc` is not a route node (see `requireStampableName`). The tool part of
+ * is listed and which rules decided), and committing to `f.block` and to `f.proof`, the proof recorded for the step
+ * ("" for a route that is not listed, which has none), so none of them can be changed in the evidence after signing.
+ * Throws, signing nothing, if `svc` is not a route node (see `requireStampableName`), or if `f.proof` is there for a
+ * route that is not listed or missing for one that is: a stamp commits to exactly the proof that goes with it. The tool part of
  * the receiver is not checked: it is data, and the signed refusal of an unlisted tool, whatever it is named, verifies
  * without a proof of its route.
  */
 export function stampLocalStep(f: LocalStepFields, privateKey: string): Stamp {
   requireStampableName("svc", f.svc);
+  if (f.listed !== (f.proof !== null)) {
+    throw new Error("a local step has a proof exactly when its route is listed");
+  }
   const bind = localStepBind(f);
   return signStamp(
     {
       svc: f.svc, inst: f.inst, rid: f.rid, ts: f.ts, sess: "", rcv: localReceiver(f.toolName), bind,
-      ext: commitBlock(f.block), prev: f.prev,
+      ext: commitBlock(f.block), proof: commitProof(f.proof), prev: f.prev,
     },
     privateKey,
   );
