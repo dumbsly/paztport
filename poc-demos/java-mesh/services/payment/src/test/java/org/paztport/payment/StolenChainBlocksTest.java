@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -17,7 +16,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.event.AttestationEvent;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.influence.InfluenceClass;
@@ -51,11 +50,11 @@ class StolenChainBlocksTest {
     private static final long NOT_AFTER = 4_102_444_800_000L;
     private static final byte[] BODY = "{\"amount\":100}".getBytes(StandardCharsets.UTF_8);
 
-    private final KeyPair gatewayKeys = Crypto.generateEd25519KeyPair();
-    private final KeyPair searchKeys = Crypto.generateEd25519KeyPair();
+    private final SigningKey gatewayKeys = SigningKey.generate();
+    private final SigningKey searchKeys = SigningKey.generate();
     private final PolicyBuilder.Result policy = PolicyBuilder.build(List.of(
             List.of("gateway", "orders#createOrder", "payment#pay"), List.of("gateway", "orders#createOrder"),
-            List.of("gateway", "search")), 4, NOT_AFTER, Crypto.generateEd25519KeyPair().getPrivate());
+            List.of("gateway", "search")), 4, NOT_AFTER, SigningKey.generate());
     /** The gateway acts on influence, so its block names it with nothing added. */
     private final Block gatewayBlock = Influence.block(List.of(), List.of());
     private final List<AttestationEvent> events = new ArrayList<>();
@@ -65,8 +64,8 @@ class StolenChainBlocksTest {
     private Verifier verifier() {
         long notAfter = policy.signedRoot().notAfter();
         return new Verifier(new VerifierConfig(
-                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gatewayKeys.getPublic(), "search",
-                        searchKeys.getPublic())), notAfter)),
+                List.of(new PinnedKeyring(Keyring.of(Map.of("gateway", gatewayKeys.verifyKey(), "search",
+                        searchKeys.verifyKey())), notAfter)),
                 List.of(new PinnedRoot(policy.signedRoot().rootBytes(), policy.signedRoot().rootId(), notAfter)),
                 notAfter, Set.of("gateway"), "", new InMemoryNonceCache(), System::currentTimeMillis, 5000, 5000,
                 ExtensionSettings.of(Set.of(Influence.NAME), null)));
@@ -75,12 +74,12 @@ class StolenChainBlocksTest {
     /** A chain the gateway sent search, stolen, and search's stamp for payment's pay after it, as row 4 sends. */
     private Map<String, String> stolenAndForwarded() {
         String rid = UUID.randomUUID().toString();
-        Stamper.Stamped toSearch = new Stamper("gateway", "gateway-1", gatewayKeys.getPrivate(), true, () -> rid,
+        Stamper.Stamped toSearch = new Stamper("gateway", "gateway-1", gatewayKeys, true, () -> rid,
                 System::currentTimeMillis)
                 .next(null, "search", RequestBinding.compute("GET", "/search", new byte[0]), gatewayBlock,
                         policy.bundles().get("gateway"));
         // Search acts on no extension, so its own block is the empty one; no proof proves its route to payment.
-        Stamper.Stamped toPayment = new Stamper("search", "search-1", searchKeys.getPrivate(), false, () -> "unused",
+        Stamper.Stamped toPayment = new Stamper("search", "search-1", searchKeys, false, () -> "unused",
                 System::currentTimeMillis)
                 .next(toSearch.chain(), "payment#pay", RequestBinding.compute("POST", "/pay", BODY), Block.EMPTY,
                         policy.bundles().get("search"));

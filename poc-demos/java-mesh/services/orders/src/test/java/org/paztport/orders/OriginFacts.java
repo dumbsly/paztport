@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.intent.Intent;
 import org.paztport.core.intent.IntentFacts;
@@ -37,7 +37,8 @@ final class OriginFacts {
      */
     static <T> T servedWith(IntentFacts facts, Supplier<T> handler) {
         List<Stamp> chain = List.of(Stamp.sign("gateway", "gw-1", "rid-1", 1L, "", "orders#purchase", "bind", "", "",
-                Crypto.generateEd25519KeyPair().getPrivate()));
+                "",
+                SigningKey.generate()));
         Block origin = Block.of(Map.of(Intent.NAME, List.of(facts.toItem())), List.of());
         try (RequestContext.Scope scope = RequestContext.open()) {
             TestScopes.verified(chain, new HandOver(true, chain, List.of(origin), ACTS_ON));

@@ -18,7 +18,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.intent.Intent;
 import org.paztport.core.stamp.Block;
@@ -45,7 +45,7 @@ class PurchaseControllerTest {
 
     @BeforeEach
     void start() {
-        Stamper stamper = new Stamper("gateway", "gateway-1", Crypto.generateEd25519KeyPair().getPrivate(), true,
+        Stamper stamper = new Stamper("gateway", "gateway-1", SigningKey.generate(), true,
                 () -> UUID.randomUUID().toString(), System::currentTimeMillis);
         HttpCaller caller = HttpCaller.builder("gateway", stamper)
                 .extensions(ExtensionSettings.of(Set.of(Influence.NAME, Intent.NAME), null))

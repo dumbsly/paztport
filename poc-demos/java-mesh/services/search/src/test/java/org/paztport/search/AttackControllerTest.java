@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.influence.InfluenceClass;
 import org.paztport.core.influence.InfluenceEntry;
@@ -42,11 +42,11 @@ import org.springframework.web.client.RestClient;
 // forwarded with one of them altered, it is check 9a's (row 4b).
 class AttackControllerTest {
 
-    private final Stamper gateway = new Stamper("gateway", "gateway-1", Crypto.generateEd25519KeyPair().getPrivate(),
+    private final Stamper gateway = new Stamper("gateway", "gateway-1", SigningKey.generate(),
             true, () -> UUID.randomUUID().toString(), System::currentTimeMillis);
-    private final Stamper tickets = new Stamper("tickets", "tickets-1", Crypto.generateEd25519KeyPair().getPrivate(),
+    private final Stamper tickets = new Stamper("tickets", "tickets-1", SigningKey.generate(),
             false, () -> "unused", System::currentTimeMillis);
-    private final Stamper search = new Stamper("search", "search-1", Crypto.generateEd25519KeyPair().getPrivate(),
+    private final Stamper search = new Stamper("search", "search-1", SigningKey.generate(),
             false, () -> "unused", System::currentTimeMillis);
     /** The gateway acts on influence, so its block names it with nothing added: not the empty block. */
     private final Block gatewayBlock = Influence.block(List.of(), List.of());
@@ -66,7 +66,7 @@ class AttackControllerTest {
                 .andRespond(withStatus(HttpStatus.FORBIDDEN).contentType(MediaType.APPLICATION_JSON)
                         .body("{\"reason\":\"PATH_NOT_ALLOWED\"}"));
         return new AttackController(stamped.build(), RestClient.builder().build(), store, "http://payment",
-                Crypto.generateEd25519KeyPair().getPrivate(), "search-1");
+                SigningKey.generate(), "search-1");
     }
 
     private List<Block> sentBlocks() {

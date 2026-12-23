@@ -18,6 +18,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.influence.InfluenceClass;
@@ -46,9 +47,9 @@ class TicketsControllerTest {
 
     @Test
     void theTicketGoesToTheAssistantAsThirdPartyContent() {
-        Stamper gateway = new Stamper("gateway", "gateway-1", Crypto.generateEd25519KeyPair().getPrivate(), true,
+        Stamper gateway = new Stamper("gateway", "gateway-1", SigningKey.generate(), true,
                 () -> UUID.randomUUID().toString(), System::currentTimeMillis);
-        Stamper tickets = new Stamper("tickets", "tickets-1", Crypto.generateEd25519KeyPair().getPrivate(), false,
+        Stamper tickets = new Stamper("tickets", "tickets-1", SigningKey.generate(), false,
                 () -> "unused", System::currentTimeMillis);
         // The gateway acts on influence too, so its block names it, with nothing it added itself.
         Block gatewayBlock = Influence.block(List.of(), List.of());

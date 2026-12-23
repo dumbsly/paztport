@@ -10,13 +10,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.event.EventEnvelope;
 import org.paztport.core.event.EventVerifier;
 import org.paztport.core.event.ResponderEvent;
@@ -27,13 +26,13 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class EventControllerTest {
 
-    private final KeyPair payment = Crypto.generateEd25519KeyPair();
+    private final SigningKey payment = SigningKey.generate();
     private final List<String> quarantined = new ArrayList<>();
     private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new EventController(
             new ResponderService(
                     new QuarantineDecider(new QuarantineConfig(1, 60_000, 2, 600_000), System::currentTimeMillis),
                     (svc, inst) -> quarantined.add(inst), Runnable::run),
-            new EventVerifier(List.of(Keyring.of(Map.of("payment", payment.getPublic()))),
+            new EventVerifier(List.of(Keyring.of(Map.of("payment", payment.verifyKey()))),
                     Set.of("payment"), System::currentTimeMillis))).build();
 
     @Test
@@ -50,7 +49,7 @@ class EventControllerTest {
     void signedEventIsDecided() throws Exception {
         String json = new ResponderEvent("PATH_NOT_ALLOWED", "search", "s1", "r", false, System.currentTimeMillis(),
                 "e1").toJson();
-        String body = EventEnvelope.sign("payment", json.getBytes(StandardCharsets.UTF_8), payment.getPrivate())
+        String body = EventEnvelope.sign("payment", json.getBytes(StandardCharsets.UTF_8), payment)
                 .toJson();
         mvc.perform(post("/events").contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk())
@@ -66,7 +65,7 @@ class EventControllerTest {
     void aSignedEventWithNoReasonIsRefusedBeforeTheDecider() throws Exception {
         String json = "{\"audit\":false,\"eventId\":\"e2\",\"rid\":\"r\",\"suspectInst\":\"s1\","
                 + "\"suspectSvc\":\"search\",\"ts\":" + System.currentTimeMillis() + "}";
-        String body = EventEnvelope.sign("payment", json.getBytes(StandardCharsets.UTF_8), payment.getPrivate())
+        String body = EventEnvelope.sign("payment", json.getBytes(StandardCharsets.UTF_8), payment)
                 .toJson();
         mvc.perform(post("/events").contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isForbidden())

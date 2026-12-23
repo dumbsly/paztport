@@ -6,11 +6,13 @@ package org.paztport.orders;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.policy.MerkleProof;
 import org.paztport.core.policy.ProofBundle;
 import org.paztport.core.policy.Routes;
 import org.paztport.core.stamp.Block;
+import org.paztport.core.stamp.Chains;
 import org.paztport.core.stamp.Stamp;
 import org.paztport.core.stamp.Stamper;
 import org.paztport.http.wire.HttpWire;
@@ -152,7 +154,9 @@ public class AttackController {
     /**
      * Signs a stamp for {@code operation} of payment onto the stolen chain, binding a POST of {@code body} to
      * {@code path}, and sends it there with the proof of {@code route}, and with the stolen blocks then its own.
-     * Without that proof it sends nothing, so a refusal is never for a proof the bundle lacked. The stolen blocks go
+     * Without that proof it sends nothing, so a refusal is never for a proof the bundle lacked. Its stamp commits to
+     * the proof it sends, as any signer's does and as code holding orders' key can: a stamp that did not would be
+     * refused {@code PROOF_MISMATCH} before the route is looked at, whatever the route. The stolen blocks go
      * unchanged, so each still matches the stamp that committed to it (check 9a) and payment refuses the call at the
      * check its scenario shows. Orders acts on influence and the code adds no entry, so its block names influence
      * with nothing added, as orders' own calls do.
@@ -165,7 +169,11 @@ public class AttackController {
         }
         String bind = RequestBinding.compute("POST", path, body);
         Block own = Influence.block(List.of(), List.of());
-        List<Stamp> chain = stamper.next(stolen.chain(), operation, bind, own, null).chain();
+        // The bundle a stamper looks the proof up in, by the route its stamp completes: here that route holds the
+        // proof the code chose to send, so the stamp commits to it.
+        String completed = Chains.route(stolen.chain(), true) + "/" + operation;
+        ProofBundle sending = new ProofBundle(stamper.svc(), proof.rootId(), Map.of(completed, proof));
+        List<Stamp> chain = stamper.next(stolen.chain(), operation, bind, own, sending).chain();
         List<Block> blocks = new ArrayList<>(stolen.blocks());
         blocks.add(own);
         return rawClient.post()

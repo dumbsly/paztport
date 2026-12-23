@@ -11,11 +11,11 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
-import java.security.KeyPairGenerator;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.ContentLabel;
 import org.paztport.core.influence.InfluenceClass;
 import org.paztport.core.intent.IntentFacts;
@@ -120,8 +120,8 @@ class OrdersControllerTest {
         OrdersController recording = new OrdersController(RestClient.builder().build(), new OrderBook(),
                 "https://payment:8080", beans.getBeanProvider(StolenChainStore.class), new OriginIntent("orders"),
                 beans.getBeanProvider(ChargeTamper.class));
-        List<Stamp> chain = List.of(Stamp.sign("gateway", "gw-1", "rid-1", 1, "", "orders#getOrder", "bind", "", "",
-                KeyPairGenerator.getInstance("Ed25519").generateKeyPair().getPrivate()));
+        List<Stamp> chain = List.of(Stamp.sign("gateway", "gw-1", "rid-1", 1, "", "orders#getOrder", "bind", "", "", "",
+                SigningKey.generate()));
 
         List<Block> blocks = List.of(Block.EMPTY);
 

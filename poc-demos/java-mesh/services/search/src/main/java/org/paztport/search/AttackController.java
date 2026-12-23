@@ -6,7 +6,6 @@ package org.paztport.search;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.security.PrivateKey;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -15,6 +14,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.paztport.core.crypto.Crypto;
 import org.paztport.core.crypto.KeyFiles;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.influence.InfluenceClass;
@@ -52,7 +52,7 @@ public class AttackController {
     private final ObjectMapper json = new ObjectMapper();
     private final StolenChainStore stolenChains;
     private final String paymentUrl;
-    private final PrivateKey searchKey;
+    private final SigningKey searchKey;
     private final String inst;
 
     /** The endpoints over search's stamping client and key, sending raw calls on the starter's pooled client. */
@@ -72,7 +72,7 @@ public class AttackController {
 
     /** As the public constructor, with the raw client, search's key and its instance given; for tests. */
     AttackController(RestClient stampedClient, RestClient rawClient, StolenChainStore stolenChains, String paymentUrl,
-            PrivateKey searchKey, String inst) {
+            SigningKey searchKey, String inst) {
         this.stampedClient = stampedClient;
         this.rawClient = rawClient;
         this.stolenChains = stolenChains;
@@ -97,7 +97,7 @@ public class AttackController {
     public ResponseEntity<String> forgeGateway() {
         String bind = RequestBinding.compute("POST", "/pay", BODY);
         Stamp forged = Stamp.sign("gateway", inst, UUID.randomUUID().toString(), System.currentTimeMillis(), "",
-                "payment", bind, "", "", searchKey);
+                "payment", bind, "", "", "", searchKey);
         String chain = HttpWire.encodeChain(List.of(forged));
         return callPayment(rawClient, chain, null, null, BODY);
     }

@@ -12,7 +12,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.net.URI;
 import java.net.http.HttpClient;
-import java.security.KeyPair;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -20,6 +19,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.influence.BoundaryInfluence;
 import org.paztport.core.influence.InfluenceClass;
@@ -53,16 +53,16 @@ class OpeningControllerTest {
 
     @BeforeEach
     void start() {
-        KeyPair policy = Crypto.generateEd25519KeyPair();
-        KeyPair payment = Crypto.generateEd25519KeyPair();
-        String policyPub = Base64Url.encode(Crypto.encodePublicKey(policy.getPublic()));
+        SigningKey policy = SigningKey.generate();
+        SigningKey payment = SigningKey.generate();
+        String policyPub = policy.verifyKey().text();
         PolicyBuilder.Result built = PolicyBuilder.build(List.of(List.of("payment", "psp")), 4,
-                NOT_AFTER, policy.getPrivate());
+                NOT_AFTER, policy);
         KeyringFile keyring = KeyringFile.sign(
-                Map.of("payment", Base64Url.encode(Crypto.encodePublicKey(payment.getPublic()))), policyPub, NOT_AFTER,
-                policy.getPrivate());
+                Map.of("payment", payment.verifyKey().text()), policyPub, NOT_AFTER,
+                policy);
         client = BoundaryClient.builder()
-                .stamper(new Stamper("payment", "payment-1", payment.getPrivate(), false, () -> "unused",
+                .stamper(new Stamper("payment", "payment-1", payment, false, () -> "unused",
                         System::currentTimeMillis))
                 .bundle(built.bundles().get("payment"))
                 .ownRoot(built.signedRoot())

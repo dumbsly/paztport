@@ -166,7 +166,7 @@ class PspControllerTest {
 
     /** The boundary stamp the partner filter verified, committing to {@code block}: only its rid matters here. */
     private static List<Stamp> verifiedChain(String rid, Block block) {
-        return List.of(new Stamp("payment", "payment-1", rid, 0, "sess", "psp", "bind", block.commit(), "", "sig"));
+        return List.of(new Stamp("payment", "payment-1", rid, 0, "sess", "psp", "bind", block.commit(), "", "", "sig"));
     }
 
     // The refused refund is recorded too: the record is written before the rule decides, so the shop can later show

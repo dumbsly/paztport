@@ -16,10 +16,11 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
-import org.paztport.core.crypto.Crypto;
+import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.influence.Influence;
 import org.paztport.core.influence.InfluenceClass;
 import org.paztport.core.influence.InfluenceEntry;
+import org.paztport.core.policy.MerkleProof;
 import org.paztport.core.policy.PolicyBuilder;
 import org.paztport.core.stamp.Block;
 import org.paztport.core.stamp.Chains;
@@ -80,10 +81,10 @@ class AttackControllerTest {
     void steerSendsTheStolenBlocksThenItsOwn() {
         PolicyBuilder.Result policy = PolicyBuilder.build(
                 List.of(List.of("gateway", "orders#createOrder", "payment#pay"), List.of("gateway", "orders#getOrder")),
-                4, NOT_AFTER, Crypto.generateEd25519KeyPair().getPrivate());
-        Stamper gateway = new Stamper("gateway", "gateway-1", Crypto.generateEd25519KeyPair().getPrivate(), true,
+                4, NOT_AFTER, SigningKey.generate());
+        Stamper gateway = new Stamper("gateway", "gateway-1", SigningKey.generate(), true,
                 () -> UUID.randomUUID().toString(), System::currentTimeMillis);
-        Stamper orders = new Stamper("orders", "orders-1", Crypto.generateEd25519KeyPair().getPrivate(), false,
+        Stamper orders = new Stamper("orders", "orders-1", SigningKey.generate(), false,
                 () -> "unused", System::currentTimeMillis);
         // The gateway's block holds an entry, where the live gateway's holds none, so a steer that sent orders' own
         // block in its place, or a copy of it as orders' own, is told apart from one that sends each where it belongs.
@@ -128,6 +129,13 @@ class AttackControllerTest {
         assertEquals(gatewayBlock.toJson(), blocks.get(0).toJson(), "the stolen block, byte for byte");
         assertEquals(Influence.block(List.of(), List.of()), blocks.get(1),
                 "orders acts on influence, so its block names it with nothing added");
+        // The steered stamp commits to the proof it is sent with, so payment judges the route (PATH_NOT_ALLOWED),
+        // where a stamp that did not would be refused for the proof (PROOF_MISMATCH) before the route is looked at.
+        MerkleProof sentProof = MerkleProof.decode(sent.get().getFirst(PaztportHeaders.PROOF));
+        assertEquals(policy.bundles().get("orders").proofFor("gateway/orders#createOrder/payment#pay"), sentProof);
+        assertEquals(MerkleProof.commit(sentProof), chain.get(1).proof());
+        assertEquals("payment#pay", chain.get(1).rcv());
+        assertEquals(Stamp.prevOf(chain.get(0).sig()), chain.get(1).prev());
         for (int i = 0; i < chain.size(); i++) {
             assertEquals(chain.get(i).ext(), blocks.get(i).commit(), "block " + i + " is the one its stamp commits to");
         }
