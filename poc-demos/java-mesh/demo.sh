@@ -8,7 +8,8 @@
 #   (cd ../../poc-sdks/java && mvn -q install -DskipTests)
 #   mvn -q package -DskipTests
 #
-# This script is idempotent. On each run it regenerates keys if missing,
+# This script is idempotent. On each run it regenerates keys if missing (and
+# stops, changing nothing, if the keys in out/ are an earlier wire version's),
 # restores the original policy, rebuilds the root and re-signs the keyrings,
 # (re)starts the mesh, and resets payment to enforce mode. All calls go over the
 # mesh network via a throwaway curl container, so only the gateway port need ever
@@ -147,7 +148,36 @@ wait_ready() {
   done
 }
 
+# is_key_text FILE: the file holds one key text (spec wire.md, Suites): a suite's name, a dot, then base64url, with
+# nothing but whitespace around it. A key written for an earlier wire version names no suite, so it is not one.
+is_key_text() {
+  [ "$(grep -c '[^[:space:]]' "$1")" = 1 ] &&
+    grep -Eq '^[[:space:]]*[a-z0-9]+(-[a-z0-9]+)*\.[A-Za-z0-9_-]+[[:space:]]*$' "$1"
+}
+
+# stale_keys: stops the demo when a policy pin in out/ is not key text. Keys are made only when one is missing
+# (below), so the keys a run on an earlier wire version left would be kept, and the policy tools and every service
+# refuse them. It runs before anything is built or started, and deletes nothing. The two pins are among the files
+# the check below looks for, so with them removed the next run's keygens write every key and certificate again.
+# They keep each directory's boundary.key: it keys a MAC, not a signature, and is the same in every wire version.
+# The policy tools' outputs (the roots, the proof bundles, the reply certificate) need no such check: every run
+# writes them again from the keys, before any service starts.
+stale_keys() {
+  local p
+  for p in out/keys/policy.pub out/psp-keys/policy.pub; do
+    if [ -f "$p" ] && ! is_key_text "$p"; then
+      echo "error: $PWD/$p is not key text (<suite>.<base64url>): the keys in out/keys and" \
+        "out/psp-keys were made for an earlier wire version, which this one refuses. Nothing was changed. To have" \
+        "the next run make new keys and certificates, remove both pins:" \
+        "rm -f '$PWD/out/keys/policy.pub' '$PWD/out/psp-keys/policy.pub'" \
+        "(each directory's boundary.key is kept, and every other file there is written again)." >&2
+      exit 1
+    fi
+  done
+}
+
 echo "== Paztport demo =="
+stale_keys
 echo "bringing up the mesh..."
 # `docker compose run` never rebuilds an image, so the tools are rebuilt here from the freshly
 # built jars; otherwise keygen and the policy tools would run the jars their images were last
@@ -157,7 +187,8 @@ quietly "building the keygen and policy-tool images" \
 # Both keygens run when any of these is missing: the policy pin, the CA certificate, the mailer
 # key, the boundary key (keygen keeps an existing one, so later runs never rotate it), the keyring
 # the policy tools re-sign, or the PSP's pin or keyring. A keyring past its notAfter is not a
-# reason to regenerate: the policy tools re-sign both keyrings on every run.
+# reason to regenerate: the policy tools re-sign both keyrings on every run. Keys of an earlier
+# wire version are not regenerated here either: stale_keys, above, has stopped the run by now.
 # A bind-mount source Docker created as an empty directory (see below) would block keygen, or the
 # policy tool's write of the keyring.
 for p in out/keys/policy.pub out/keys/boundary.key out/keys/keyring.json out/keys/tls/* out/psp-keys/policy.pub \
@@ -375,9 +406,12 @@ fi
 # because it has no root.
 zero_sig=$(head -c64 /dev/zero | base64 | tr '+/' '-_' | tr -d '=\n')
 nonce=$(head -c16 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')
+# A policy key the PSP has not pinned. The request does not read unless this is key text, so it is one: a real
+# Ed25519 public key made once for this line, whose private half was never kept, so nothing can be signed under it.
+unpinned_key="ed25519.MCowBQYDK2VwAyEAspxJHFCek64VZHWi-wKtO70HgLtoCRk3ew0f7WA2B4o"
 # The body is the request's JCS bytes: its members in name order, with no whitespace.
 preq POST "https://psp:8080/paztport/session" -H 'Content-Type: application/json' \
-  -d "{\"clientKeyring\":{},\"clientKeyringNotAfter\":4102444800000,\"clientKeyringSig\":\"$zero_sig\",\"clientPolicyKey\":\"unpinned\",\"clientRoot\":null,\"nonce\":\"$nonce\"}"
+  -d "{\"clientKeyring\":{},\"clientKeyringNotAfter\":4102444800000,\"clientKeyringSig\":\"$zero_sig\",\"clientPolicyKey\":\"$unpinned_key\",\"clientRoot\":null,\"nonce\":\"$nonce\"}"
 sess=$(printf '%s' "$BODY" | sed -n 's/.*"sess":"\([A-Za-z0-9_-]*\)".*/\1/p')
 unsafe=false
 printf '%s' "$BODY" | grep -q '"status":"unsafe"' && unsafe=true

@@ -111,49 +111,52 @@ sequenceDiagram
     participant P as payment (verifier)
 
     C->>G: POST /checkout (mTLS)
-    Note over G: mint rid<br/>s0 = Sign(k_gateway, …, rcv = orders#createOrder, ext = commit(b0), prev = empty)<br/>b0 = gateway's own block
+    Note over G: mint rid<br/>s0 = Sign(k_gateway, …, rcv = orders#createOrder, ext = commit(b0),<br/>proof = commit(the proof it sends), prev = empty)<br/>b0 = gateway's own block
     G->>O: POST /orders (mTLS)<br/>X-Path-Chain = [s0]<br/>X-Path-Proof = proof(gateway/orders#createOrder)<br/>X-Path-Extensions = [b0]
     Note over O: check [s0] and [b0] as receiver orders#createOrder, with the proof gateway sent:<br/>orders doesn't refuse, but attests only a chain that verified
-    Note over O: s1 = Sign(k_orders, …, rcv = payment#pay, ext = commit(b1), prev = sig of s0)<br/>bind = hash of the /pay request it is about to send<br/>attach proof(gateway/orders#createOrder/payment#pay)
+    Note over O: s1 = Sign(k_orders, …, rcv = payment#pay, ext = commit(b1),<br/>proof = commit(the proof it attaches), prev = hash of s0's sig)<br/>bind = hash of the /pay request it is about to send<br/>attach proof(gateway/orders#createOrder/payment#pay)
     O->>P: POST /pay (mTLS, orders' certificate)<br/>X-Path-Chain = [s0, s1]<br/>X-Path-Proof = proof(gateway/orders#createOrder/payment#pay)<br/>X-Path-Extensions = [b0, b1]: gateway's, unchanged, then orders' own
-    Note over P: check 0: its own keyring and root are within their notAfter,<br/>then checks 1 to 12, as receiver payment#pay: the chain reads, its origin,<br/>signatures, links and receivers, rid, sess, freshness, binding,<br/>each block against its stamp's ext (9a), the blocks' names (9b, 9c), the peer: the last signer is orders,<br/>the nonce, and the route gateway/orders#createOrder/payment#pay against the root
-    Note over P: r1 = Sign(k_payment, …, rcv = orders, ext = commit(its block), prev = sig of s1)<br/>bind = the 200 and its body
+    Note over P: check 0: its own keyring and root are within their notAfter,<br/>then checks 1 to 12, as receiver payment#pay: the chain reads, its origin,<br/>signatures, links and receivers, rid, sess, freshness, binding,<br/>the proof against the last stamp's commitment to it (8b),<br/>each block against its stamp's ext (9a), the blocks' names (9b, 9c), the peer: the last signer is orders,<br/>the nonce, and the route gateway/orders#createOrder/payment#pay against the root
+    Note over P: r1 = Sign(k_payment, …, rcv = orders, ext = commit(its block),<br/>proof = empty, prev = hash of s1's sig)<br/>bind = the 200 and its body
     P-->>O: 200 PAID<br/>X-Path-Response = {block, stamp: r1}
     Note over O: check [s0, s1, r1] and their blocks as receiver orders,<br/>with the proof it sent
-    Note over O: r0 = Sign(k_orders, …, rcv = gateway, ext = commit(its block), prev = sig of s0)
+    Note over O: r0 = Sign(k_orders, …, rcv = gateway, ext = commit(its block),<br/>proof = empty, prev = hash of s0's sig)
     O-->>G: 200<br/>X-Path-Response = {block, stamp: r0}
     Note over G: check [s0, r0] as receiver gateway
     G-->>C: 200
 ```
 
-Application code never touches any of this. The Spring outbound interceptor
-stamps every `RestClient` call through core's `Stamper`. It takes the target
-service from the request URI host (Compose service names double as hostnames),
-takes the inbound chain and its blocks from a request-scoped context, sends the
-blocks on unchanged and then its own, which its stamp commits to, and attaches the
-proof for `(chain so far) + target` if this hop holds one. Each block is what its
-own stamp's signer attached, so no later hop can add to, drop or alter another
-hop's claim without failing check 9a. The inbound filter caches the body, records
-the received chain and its blocks for later appends, runs verification on verifying
-services, and attests responses: every service but the origin attests its answer to
-a request whose chain verified there, unless an operator has switched it `off`.
+Application code never touches any of this. The Spring outbound interceptor stamps
+every `RestClient` call through core's `Stamper`. It takes the target service from the
+request URI host (Compose service names double as hostnames), takes the inbound chain
+and its blocks from a request-scoped context, sends the blocks on unchanged and then
+its own, which its stamp commits to, and attaches the proof for `(chain so far) +
+target` if this hop holds one. The stamp commits to that proof too, in its member
+`proof`, or to none where the hop holds none, so a proof dropped or swapped on the way
+fails check 8b. Each stamp's `prev` is a hash of the signature of the stamp before it,
+so a chain holds each signature once. Each block is what its own stamp's signer
+attached, so no later hop can add to, drop or alter another hop's claim without
+failing check 9a. The inbound filter caches the body, records the received chain and
+its blocks for later appends, runs verification on verifying services, and attests
+responses: every service but the origin attests its answer to a request whose chain
+verified there, unless an operator has switched it `off`.
 
 A response is attested by one more stamp on the chain the request arrived with,
 naming the caller as its receiver, binding the status and the body, and committing
 to its own block, which holds any content labels. The caller runs the same live
 checks on it, all but the peer check, against the chain, the blocks and the proof it
-sent, so a response needs no proof of its own.
+sent, so a response needs no proof of its own, and its stamp commits to none.
 A response that is unattested or fails is still delivered, but counts as untrusted
 influence on whatever the caller does next; the one exception, a response that fails
 check 9c, is refused ([Response attestation](#response-attestation)).
 
-The path is the core alone: the chain, the proof, the binding, the blocks matched to
-their stamps, and the peer. It decides the checkout, every attack row outside row 17,
-the operations rows and the quarantine, and it is all `search` runs. The extension
-`influence` is on at the services on the model's chains to a guarded write, in the
-storyline below. The extension `intent` is on at the three services a purchase passes
-through, and it decides rows 17a and 17b: row 17a's call passes every check of the
-path, and `payment` refuses it by the facts; in row 17b `orders` refuses an amount
+The path is the core alone: the chain, the binding, the proof and the blocks, each
+matched to its stamp, and the peer. It decides the checkout, every attack row outside
+row 17, the operations rows and the quarantine, and it is all `search` runs. The
+extension `influence` is on at the services on the model's chains to a guarded write,
+in the storyline below. The extension `intent` is on at the three services a purchase
+passes through, and it decides rows 17a and 17b: row 17a's call passes every check of
+the path, and `payment` refuses it by the facts; in row 17b `orders` refuses an amount
 its order book does not give. Rows 17c and 17e are the gateway's own checks of a
 purchase, made before it states any fact, and row 17d is an attack nothing decides:
 the card is not a fact, so the charge goes through.
@@ -335,7 +338,8 @@ exist only when `MESH_OPENINGS=true`, as Compose sets for `payment` and `psp`.
 
 After row 13, `demo.sh` prints every trace line that carries the malicious
 ticket's `rid`, from every service it reached, in time order. These are from a run of
-the demo on this code, with the `rid` shortened to `d7e7d7b9` for reading.
+the demo at wire version 4, with the `rid` shortened to `d7e7d7b9` for reading;
+version 5 changed nothing a trace line prints.
 
 ```
 tickets: PAZTPORT_TRACE request rid=d7e7d7b9 reason=OK receiver=tickets ✓ peer=gateway (mTLS) classes=-
@@ -421,6 +425,12 @@ and key and `ca.crt`, and the callers (`gateway`, `orders`, `search`) also get
 
 Each service verifies the keyring and the root against `policy.pub`,
 held apart from the keyring it vouches for, and refuses to start if either fails.
+Every signature key in these files is written as
+[key text](../../poc-sdks/spec/wire.md#suites), the name of its signature suite, a
+dot, then base64url (`ed25519.MCow…`): each stamp key, `policy.key`, the pin, and
+every key the keyring lists. A key with no suite, as earlier wire versions wrote
+it, is refused by whatever reads it, naming the file. `boundary.key` keys a MAC,
+not a signature, so it names no suite and stays bare base64url.
 The CA's key is written to its own directory, `out/keys/ca/`, so that
 `out/keys/tls/` holds only what may be mounted, and it is mounted into no service.
 The PSP's policy private key is mounted only into `policy-tool-psp`, a one-shot
@@ -442,18 +452,18 @@ the root.
 ## The verification pipeline
 
 `payment` runs the protocol's live order, its own policy's window then checks 1 to
-12, with checks 9a to 9c for the blocks, and fails closed at the first one that
-doesn't hold:
+12, with check 8b for the proof and checks 9a to 9c for the blocks, and fails
+closed at the first one that doesn't hold:
 
 ```mermaid
 flowchart TD
     A["request arrives at payment<br/>over mutual TLS"] --> S0["0. policy: payment's pinned keyring and root<br/>still within their notAfter?"]
     S0 -->|no| R0["403 POLICY_EXPIRED"]
-    S0 -->|yes| S1["1. the chain reads: the JCS bytes<br/>of version 4 stamps?"]
+    S0 -->|yes| S1["1. the chain reads: the JCS bytes<br/>of version 5 stamps?"]
     S1 -->|no| R1["403 CHAIN_MISSING"]
     S1 -->|yes| S2["2. the origin's svc is an<br/>allowed origin (gateway)?"]
     S2 -->|no| R2["403 BAD_ORIGIN"]
-    S2 -->|yes| S3["3. every signature verifies<br/>and every prev links?"]
+    S2 -->|yes| S3["3. every signature verifies, by its key's suite,<br/>and every prev is the hash of the sig before it?"]
     S3 -->|bad signature| R3a["403 BAD_SIGNATURE"]
     S3 -->|bad link| R3b["403 BROKEN_LINK"]
     S3 -->|yes| S4["4. receivers: each rcv names the next hop,<br/>and the last names payment#pay, the<br/>operation its handler runs?"]
@@ -466,7 +476,9 @@ flowchart TD
     S7 -->|no| R7["403 EXPIRED"]
     S7 -->|yes| S8["8. bind: the last stamp's bind matches the<br/>received method, path and query, and body?"]
     S8 -->|no| R8["403 BINDING_MISMATCH"]
-    S8 -->|yes| S9a["9a. X-Path-Extensions reads as one block<br/>per stamp, each matching its stamp's ext?"]
+    S8 -->|yes| S8b["8b. the last stamp's proof commits to the<br/>X-Path-Proof received, or is empty when none came?"]
+    S8b -->|no| R8b["403 PROOF_MISMATCH"]
+    S8b -->|yes| S9a["9a. X-Path-Extensions reads as one block<br/>per stamp, each matching its stamp's ext?"]
     S9a -->|no| R9a["403 EXTENSION_MISMATCH"]
     S9a -->|yes| S9b["9b. every name in the blocks is allowed<br/>(when allowed is set; payment sets none)?"]
     S9b -->|no| R9b["403 EXTENSION_NOT_ALLOWED"]
@@ -497,9 +509,9 @@ flowchart TD
     classDef plain fill:#f2f2f2,stroke:#6e6a86,color:#1f1d2e,stroke-width:1px
     classDef reject fill:#eb6f92,stroke:#b4637a,color:#ffffff
     classDef pass fill:#3e8f6e,stroke:#2a6b52,color:#ffffff
-    class R0,R1,R2,R3a,R3b,R4,R5,R6,R7,R8,R9a,R9b,R9c,R10,R11,R12,R13,R14,R15,RU9a,RU13,RU14 reject
+    class R0,R1,R2,R3a,R3b,R4,R5,R6,R7,R8,R8b,R9a,R9b,R9c,R10,R11,R12,R13,R14,R15,RU9a,RU13,RU14 reject
     class OK,UOK pass
-    class A,S0,S1,S2,S3,S4,S5,S6,S7,S8,S9a,S9b,S9c,S10,S11,S12,S13,S14,S15,U,U9a,U13,U14 plain
+    class A,S0,S1,S2,S3,S4,S5,S6,S7,S8,S8b,S9a,S9b,S9c,S10,S11,S12,S13,S14,S15,U,U9a,U13,U14 plain
 ```
 
 Notes on the ordering:
@@ -508,9 +520,16 @@ Notes on the ordering:
   ([verification.md](../../poc-sdks/spec/verification.md#the-live-order)), which
   gives the reason for each check's place and the code each failure returns. A wrong
   receiver, or a wrong operation (row 15b), is a binding failure at check 4, before
-  the route is looked at; a missing or unparseable proof is `PATH_NOT_ALLOWED`, and
-  `CHAIN_MISSING` is for the chain alone. Stamps sign their JCS bytes, so no field
-  needs a delimiter check.
+  the route is looked at, and `CHAIN_MISSING` is for the chain alone. Stamps sign
+  their JCS bytes, so no field needs a delimiter check.
+- The proof is matched to the last stamp (8b) before the route is judged, and before
+  the peer and the nonce. A stamp that commits to a proof and arrives with none,
+  with another, or with one that does not read is `PROOF_MISMATCH`, and spends no
+  nonce key. A stamp that commits to none and arrives with none passes 8b and fails
+  at the route, `PATH_NOT_ALLOWED`: row 4, where `search` holds no proof and so
+  signs for none. No row ends in `PROOF_MISMATCH`: every caller here sends the proof
+  its stamp commits to, the attack code of row 15a included, and the captured
+  requests of rows 5 to 7 are sent again with the proof they came with.
 - Each block is matched to its stamp (9a) before any name in it is believed, so a hop
   that adds to, drops or alters another hop's block is caught there: row 4b alters
   the gateway's block in a stolen chain, and `payment` answers `EXTENSION_MISMATCH`.
@@ -547,7 +566,9 @@ one stamp on the chain the request arrived with, back to the caller, binding the
 status and the body and committing to its own block, which holds the content labels.
 The caller checks it against the chain, the blocks and the proof it sent, with
 itself as the receiver and no peer, since TLS hostname verification already
-authenticated the server it called. `gateway`, `orders` and `search` each hold the
+authenticated the server it called. A response stamp commits to no proof: check 8b
+reads the stamp before it, the caller's own, which committed to the proof the
+caller sent. `gateway`, `orders` and `search` each hold the
 keyring, the root and the pin, so each checks every response it gets.
 
 - **Origins never attest, and a hop attests only a chain it verified.** A response
@@ -681,9 +702,11 @@ running in `orders`, with its stamp key and its proofs, steers a call to `paymen
 from `orders`' `/attack/*` endpoints (enabled only when `ATTACK_ENABLED=true`):
 
 - **15a**: in through `getOrder`, it signs a call to `payment`'s `pay` and attaches
-  the proof for `gateway/orders#createOrder/payment#pay`, the best it holds. The
-  chain's route is `gateway/orders#getOrder/payment#pay`, which is not a leaf:
-  `403 PATH_NOT_ALLOWED`. With services alone, the route would be
+  the proof for `gateway/orders#createOrder/payment#pay`, the best it holds. Its
+  stamp commits to that proof, as code holding `orders`' key can make it; a stamp
+  that did not would be refused `403 PROOF_MISMATCH` at check 8b, before the route
+  is looked at. The chain's route is `gateway/orders#getOrder/payment#pay`, which
+  is not a leaf: `403 PATH_NOT_ALLOWED`. With services alone, the route would be
   `gateway/orders/payment` and the call allowed.
 - **15b**: in through `createOrder`, it names `payment#pay`, which that route
   allows, but sends the call to `/charge`, with that route's proof and the
@@ -889,7 +912,14 @@ when the whole mesh runs:
 ## Measurements
 
 Every figure in this section was measured on version 4 of the protocol, on
-2026-11-16.
+2026-11-16, and is kept as recorded: none was taken again on version 5. Version 5
+changes a stamp in three ways: its `prev` is 43 characters where there were 86, it
+has a new member, `proof` (43 characters where its signer sends a proof, empty
+otherwise), and its signed bytes gain a line that names the signature suite. So
+the header sizes in the table are version 4's, not this code's. The benchmark now
+signs and verifies through the key types, so on this code its Ed25519 rows also
+time the build of the signed bytes and, for a verify, the strict checks in front
+of the JDK's.
 
 Measured on a single host, an Apple M5 Pro under macOS 26.6.2 (Docker Desktop,
 the services on Temurin 25.0.5, a JDK 25 runtime), with k6 driving the
@@ -1033,6 +1063,16 @@ owner-read/write only (`0600`). `demo.sh` regenerates the keys when any of
 keyring that has expired is not a reason to regenerate: each run's policy tools
 re-sign it.
 
+Keys that a run on an earlier wire version left in `out/` are not regenerated
+either, and this version reads none of them. `demo.sh` looks at the two pins
+before it builds or starts anything, and when one is not key text it stops,
+changing nothing, with the command that removes both pins:
+`rm -f out/keys/policy.pub out/psp-keys/policy.pub`, from this folder. The next
+run then makes every key and certificate again. Each keygen keeps an existing
+`boundary.key`, which is the same in every wire version. The policy tools' outputs
+in `out/policy` and `out/psp-policy`, the reply certificate included, need no
+such step: every run writes them again from the keys.
+
 When a service is stopped or replaced, it does not stop answering at once. On SIGTERM it keeps serving for
 `DEMO_DRAIN_SECONDS` seconds (5; `0` turns this off) with `Connection: close` on every response, so each caller
 closes its pooled connection to it and reaches a replica that is staying, where there is one, as in the
@@ -1175,16 +1215,16 @@ after it carries. Only the gateway port is exposed to the host.
 | `RESPONDER_URL` | empty, so events are only logged | `payment` (the demo sets `https://responder:8080` for scenario 9) |
 | `PAZTPORT_EVENT_KEY_PATH` | `/config/keys/payment.key` in Compose; required when `RESPONDER_URL` is set | `payment` |
 | `PAZTPORT_RUN_MAX_AGE_MS` | unset, so the origin's window is `PAZTPORT_MAX_AGE_MS`; Compose sets `30000` | `gateway`, `tickets`, `assistant`, `orders`, `payment`, `mailer`: the window for the origin's stamp, which five hops started cold can outlast |
-| `PAZTPORT_KEY_PATH` | `/config/keys/<svc>.key` in the `application.yml` of `gateway`, `orders`, `tickets`, `assistant` and `mailer`; Compose sets it for `payment`, `search` and `psp` | every service; each shop service but `gateway`, the origin, attests its responses with it, and `psp` signs its session replies with it |
+| `PAZTPORT_KEY_PATH` | `/config/keys/<svc>.key` in the `application.yml` of `gateway`, `orders`, `tickets`, `assistant` and `mailer`; Compose sets it for `payment`, `search` and `psp` | every service: its stamp key, a key text; each shop service but `gateway`, the origin, attests its responses with it, and `psp` signs its session replies with it |
 | `PAZTPORT_PROOFS_PATH` | `/config/policy/proofs-<svc>.json` in the `application.yml` of `gateway`, `orders`, `tickets` and `assistant`; Compose sets it for `search` and `payment` (the route `payment/psp`) | `gateway`, `orders`, `tickets`, `assistant`, `search`, `payment`; `mailer` calls nobody and has none |
 | `PAZTPORT_KEYRING_PATH` | `/config/keys/keyring.json` in the `application.yml` of every shop service but `search`; Compose sets it for `search` and for `psp` (the PSP's own keyring) | every service (requests at the verifiers, responses at the callers), and the responder (event signatures) |
 | `PAZTPORT_ROOT_PATH` | `/config/policy/root.json` in the `application.yml` of every shop service but `search`; Compose sets it for `search` and for `psp` (the PSP's own root) | every service |
-| `PAZTPORT_POLICY_KEY_PATH` | `/config/keys/policy.pub` in the `application.yml` of `gateway`, `orders`, `tickets`, `assistant` and `mailer`; Compose sets it for `payment`, `search` and `psp` | every service: the pin the keyring and the root must verify under (the PSP's own pin at `psp`) |
-| `PAZTPORT_BOUNDARY_PARTNER`, `_URL`, `_TLS_BUNDLE`, `_PARTNER_POLICY_KEY_PATH` | set by Compose only: `psp`, `https://psp:8080`, `psp`, `/config/partner/psp-policy.pub` | `payment`, the shop's egress: the partner, where it is, the TLS bundle that trusts the PSP's CA, and the PSP's pinned policy key |
-| `PAZTPORT_BOUNDARY_BLINDING_KEY_PATH` | set by Compose only: `/config/keys/boundary.key` | `payment`: its boundary key, which salts the influence it sends the PSP. The keygen writes `out/keys/boundary.key` once and keeps it on later runs; it is `payment`'s alone |
+| `PAZTPORT_POLICY_KEY_PATH` | `/config/keys/policy.pub` in the `application.yml` of `gateway`, `orders`, `tickets`, `assistant` and `mailer`; Compose sets it for `payment`, `search` and `psp` | every service: the pin, a key text, that the keyring and the root must verify under (the PSP's own pin at `psp`) |
+| `PAZTPORT_BOUNDARY_PARTNER`, `_URL`, `_TLS_BUNDLE`, `_PARTNER_POLICY_KEY_PATH` | set by Compose only: `psp`, `https://psp:8080`, `psp`, `/config/partner/psp-policy.pub` | `payment`, the shop's egress: the partner, where it is, the TLS bundle that trusts the PSP's CA, and the PSP's pinned policy key, a key text |
+| `PAZTPORT_BOUNDARY_BLINDING_KEY_PATH` | set by Compose only: `/config/keys/boundary.key` | `payment`: its boundary key, which salts the influence it sends the PSP. It keys a MAC, not a signature, so it is bare base64url, not key text. The keygen writes `out/keys/boundary.key` once and keeps it on later runs; it is `payment`'s alone |
 | `PAZTPORT_PARTNER_REPLY_CERT_PATH` | set by Compose only: `/config/policy/reply-cert.json` | `psp`: its policy key's certificate for `psp.key`, without which a client does not accept the replies it signs |
 | `PAZTPORT_REPLY_CERT_SVC` | set by Compose only: `psp` | `policy-tool-psp`: the service whose key it certifies, writing `out/psp-policy/reply-cert.json` |
-| `PAZTPORT_PARTNER_CLIENT_POLICY_KEY_PATHS` | set by Compose only: `/config/clients/shop-policy.pub` | `psp`: the shop's pin, so it can accept the shop's attested sessions |
+| `PAZTPORT_PARTNER_CLIENT_POLICY_KEY_PATHS` | set by Compose only: `/config/clients/shop-policy.pub` | `psp`: the shop's pin, a key text, so it can accept the shop's attested sessions |
 | `ORDERS_URL`, `PAYMENT_URL`, `MAILER_URL`, `SEARCH_URL`, `TICKETS_URL`, `ASSISTANT_URL` | `https://<svc>:8080` | the callers of each: `gateway` (orders, search, tickets), `orders` (payment), `tickets` (assistant), `assistant` (orders, payment, mailer), `search` (payment) |
 | `RESPONDER_ALLOWED_SIGNERS` | `payment` | responder |
 | `QUARANTINE_THRESHOLD` | `3` | responder |
