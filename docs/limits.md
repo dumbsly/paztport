@@ -73,8 +73,8 @@ What it costs, beyond the mutual TLS and the allowlist:
   pays it at each. At chain depth 2 the request headers come to about 1.7 KB:
   1058 B of chain, 615 B of proof and 111 B of extensions. Both figures were
   measured on version 4 of the protocol and have not been taken again on version 5,
-  whose stamps hold a shorter `prev` and one more member, `proof`
-  ([measurements](../poc-demos/java-mesh/README.md#measurements)).
+  whose stamps differ in size from those measured
+  ([measurements](../poc-demos/java-mesh/README.md#measurements) says how).
 - **Replay state is per replica, and a call is made once.** The SDKs' nonce caches
   are in memory, one per replica, so a request sent twice can be served by another
   replica or after a restart, and the receiving application handles that duplicate
@@ -151,14 +151,22 @@ What Paztport needs from a deployment, and what it deliberately doesn't cover ye
   that does not prove its route or with none, and the result names that signer: a
   deployment without in-process mutual TLS can quarantine for it, by the instance
   the signer reports of itself (see "Who a rejection can blame depends on the peer"
-  above). It can attribute no other refusal. A proof dropped or altered on the way
-  is `PROOF_MISMATCH` and names no one, since whoever carried the request could
-  have done it. A response's unproven route names no one: its last signer signed
-  for no proof. Every refusal by an earlier check names no one: for a bad
-  signature, a wrong receiver, an altered body, altered blocks or a replay, the
-  name would be unsigned or the genuine stamp would belong to another request.
-  With a peer, every result of checks 1 to 12 names the sender the transport
-  authenticated
+  above). The result says the signer signed such a call, not that it sent this copy
+  or how many times. Whoever holds a captured call can send it again inside the
+  call window. The replica that refused it first answers `REPLAY`, which names no
+  one; another replica of the receiver, or the same one after a restart, refuses it
+  at the route again and names the signer again. So a responder that counts toward
+  a threshold counts distinct `rid`s, not events: a call refused at the route has
+  passed the signature checks, so its `rid` is the one its origin signed. An honest
+  signer is named as well, when the policy lacks its route or the verifier's pinned
+  root is not the one its proof names. Such a deployment can attribute no other
+  refusal. A proof dropped or altered on the way is `PROOF_MISMATCH` and names no
+  one, since whoever carried the request could have done it. A response's unproven
+  route names no one: its last signer signed for no proof. Every refusal by an
+  earlier check names no one: for a bad signature, a wrong receiver, an altered
+  body, altered blocks or a replay, the name would be unsigned or the genuine stamp
+  would belong to another request. With a peer, every result of checks 1 to 12
+  names the sender the transport authenticated
   ([attribution](../poc-sdks/spec/verification.md#receivers-the-peer-and-attribution)).
 - **Without a peer, a captured request can be sent again.** A stamp is good only for
   its receiver and its request. Where the transport supplies a peer, as the Java mesh
@@ -188,6 +196,16 @@ What Paztport needs from a deployment, and what it deliberately doesn't cover ye
   failure ([verification.md](../poc-sdks/spec/verification.md#freshness-and-replay)).
   The TypeScript SDK takes no shared cache because it has none to share: its caches
   are per session, and a session lives on one replica.
+- **A signature suite reaches every verifier before any signer.** A key in a suite
+  a verifier does not implement verifies nothing there, so a stamp under it is
+  `BAD_SIGNATURE`, as a forged one is: no code says that a suite is unknown. With a
+  peer that result names the honest sender, and it is one a responder may act on.
+  So a service is switched to a key in another suite only once every verifier that
+  can receive its stamps implements the suite. At start-up the SDKs treat a pin in
+  such a suite in two ways. A service, an egress and a partner do not start on a
+  policy pin of their own in one, nor an egress on its partner's. A partner keeps a
+  client's pin in one, since a client may move to the suite first, and opens that
+  client's sessions unsafe ([suites](../poc-sdks/spec/wire.md#suites)).
 - **Revocation takes up to a lifetime.** A keyring or root presented when a
   session opens with a partner (the handshake) stays usable by someone replaying it
   until its `notAfter`, so a leaked service key, or a route removed from a policy,
@@ -332,6 +350,20 @@ What any design of this kind meets, and what this one has not yet tackled.
 
 **Not yet tackled**
 
+- **A wire version is adopted by every hop at once.** A verifier takes stamps of
+  one version: one on version 5 refuses a version 4 stamp, and one on version 4 a
+  version 5 stamp, each `CHAIN_MISSING`, so a system cannot move hop by hop. That
+  is the code of any chain that does not read, and no SDK logs that the stamp was
+  of another version, so a hop left behind shows only as that refusal. Key files,
+  pins, keyrings and reply certificates written for version 4 name no suite and do
+  not read: every key is made again and every pin replaced, a partner's included
+  ([suites](../poc-sdks/spec/wire.md#suites)).
+- **Only the route-ending stamp's proof commitment is checked.** A verifier
+  compares the `proof` of one stamp, the one whose `rcv` ends the route it judges.
+  An earlier stamp's `proof` commits to the proof its signer sent for a shorter
+  route, which no later hop receives. So a later hop, or an audit of a recorded
+  chain, cannot check it
+  ([the proof commitment](../poc-sdks/spec/wire.md#the-proof-commitment)).
 - **Partner replies are not attested.** The egress records each reply from the
   partner as `local-untrusted`, and labels its own response the same, so whatever
   relays the reply passes it on as untrusted. A response stamp under the partner's
@@ -366,12 +398,18 @@ Engineering shortcuts of this repository, not of the design.
   pod that mounts them, can act as that service (see "A service is whoever holds
   its keys" above).
 - **A signing key is key text held in the process.** Each SDK takes a private key
-  as its key text, read from a file, and signs with it in the process's own memory;
-  the policy tools take the policy key the same way. None takes a handle to a key
-  held in an HSM or a PKCS#11 provider, so a service that stamps, and a policy
-  owner that signs, holds the key's bytes. Lifting this takes a signer interface
-  that carries its suite: one the SDK asks for the suite's name and the public key,
-  and hands the bytes to sign, so the private key need never leave the device.
+  only as its key text, and signs with it in the process's own memory. The text
+  comes from a file, read by the SDK's own loader or by its caller: the starter, a
+  tool or a demo. The policy tools take the policy key the same way. None takes a
+  handle to a key held in an HSM or a PKCS#11 provider, so a service that stamps,
+  and a policy owner that signs, holds the key's bytes. Lifting this takes a signer
+  interface that carries its suite: one the SDK asks for the suite's name and the
+  public key, and hands the bytes to sign, so the private key need never leave the
+  device.
+- **Changing the signature suite has not been done.** One suite, `ed25519`, is
+  built. The shared vectors pin how a reader treats a key in a suite it does not
+  implement, but no second suite has been implemented, and no rollout from one
+  suite to another has been run ([where this could go](directions.md)).
 - **The responder mounts the Docker socket**, which is host-level control.
   Acceptable for a local demo only; never do this in a real deployment.
 - **The responder's keyring is unpinned.** It checks event signatures against

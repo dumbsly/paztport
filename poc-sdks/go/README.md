@@ -147,20 +147,19 @@ The packages decide; the code that embeds them carries out what they decide:
 - **Loads its keys and pins, and logs a pin it cannot use.** `keys.LoadPrivate`
   and `keys.LoadPin` refuse a file whose value is not a key text, naming the file
   and never quoting it: a file written for an earlier wire version, whose key
-  names no suite, is one, and the keys are made again. A service's own private
-  key in a suite the SDK does not implement is an error. `boundary.New` refuses a
-  partner policy key, or a policy key of the egress's own, that is not a public
-  key it can use: the egress sends its own in every handshake, so a private
-  key's text is refused there before any is built. It also refuses a stamper
-  with no key. `paztporthttp.NewSessions` refuses an entry key that is not the
-  one its keyring holds for the entry service, and a reply certificate for
-  another service or another key. It refuses a pinned
-  client policy key that is not a key text, or is in `ed25519` with bytes that are
-  not a public key (a private key's text among them), and keeps one in a suite the
-  SDK does not implement: nothing verifies under it, so that client's sessions
-  open unsafe. The package logs nothing, so the embedder asks
-  `Sessions.UnusablePinned()` once at start-up and logs a warning for each place
-  it returns, never the key text.
+  names no suite, is one, and needs new keys. A service's own private key in a
+  suite the SDK does not implement is an error. `boundary.New` refuses a partner
+  policy key, or a policy key of the egress's own, that is not a public key it can
+  use: the egress sends its own in every handshake, so a private key's text is
+  refused there before any is built. It also refuses a stamper with no key.
+  `paztporthttp.NewSessions` refuses an entry key that is not the one its keyring
+  holds for the entry service, and a reply certificate for another service or
+  another key. It refuses a pinned client policy key that is not a key text, or is
+  in `ed25519` with bytes that are not a public key (a private key's text among
+  them), and keeps one in a suite the SDK does not implement: nothing verifies
+  under it, so that client's sessions open unsafe. The package logs nothing, so
+  the embedder asks `Sessions.UnusablePinned()` once at start-up and logs a
+  warning for each place it returns, never the key text.
 - **Sends the proof it was given, or none.** `Caller.Stamp` and the egress return
   the `X-Path-Proof` header beside a stamp that commits to it. The adapter sends
   exactly that header, and no proof where there is none: a request whose proof is

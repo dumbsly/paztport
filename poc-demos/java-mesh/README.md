@@ -10,6 +10,9 @@ and runs every scenario. It needs JDK 25 or newer, Maven and Docker with Compose
 ([Running it](#running-it)). A green run ends with `32 passed, 0 failed`; the mesh
 stays up afterwards, and `docker compose down` in this folder stops it.
 
+The services stamp and verify protocol version 5. The demo's checks last passed on
+version 4; they have not yet been run on version 5.
+
 Contents: [The system at a glance](#the-system-at-a-glance) · [A request, end to end](#a-request-end-to-end) · [The support-assistant storyline](#the-support-assistant-storyline) · [Least knowledge](#least-knowledge-who-holds-what) · [The verification pipeline](#the-verification-pipeline) · [Response attestation](#response-attestation) · [Threat model](#threat-model) · [Operations](#operations) · [Response](#response-quarantine-not-deletion) · [Modes and rollout](#modes-and-rollout) · [Design choices](#design-choices-and-the-failures-they-avoid) · [Measurements](#measurements) · [Running it](#running-it) · [Configuration](#configuration)
 
 ## The system at a glance
@@ -810,7 +813,13 @@ Why each piece is there:
   caused. `EXTENSION_MISMATCH` is on the list, as a code that reports what the
   sender sent.
 - **Require a threshold** (3 in 60 s). One bad event doesn't trigger action, and
-  audit-mode events never do.
+  audit-mode events never do. The count is of events, not of distinct requests.
+  That is sound here: `payment`, by default the only signer the responder takes
+  events from, verifies with a peer, so each event names the sender of one request,
+  as the connection authenticated it. Events from a verifier with no peer would
+  need counting by `rid`, since one captured call can be refused at each replica of
+  its receiver and name its signer each time
+  ([known limits](../../docs/limits.md#using-it-soundly)).
 - **Circuit breaker** (by default at most 2 quarantines per service per 10 min).
   If a deploy adds a legitimate route before the root is updated, every pod on it
   looks guilty. Past the limit the responder stops acting and logs `ESCALATE`.
@@ -914,12 +923,16 @@ when the whole mesh runs:
 Every figure in this section was measured on version 4 of the protocol, on
 2026-11-16, and is kept as recorded: none was taken again on version 5. Version 5
 changes a stamp in three ways: its `prev` is 43 characters where there were 86, it
-has a new member, `proof` (43 characters where its signer sends a proof, empty
+has one more member, `proof` (43 characters where its signer sends a proof, empty
 otherwise), and its signed bytes gain a line that names the signature suite. So
-the header sizes in the table are version 4's, not this code's. The benchmark now
-signs and verifies through the key types, so on this code its Ed25519 rows also
-time the build of the signed bytes and, for a verify, the strict checks in front
-of the JDK's.
+the header sizes in the table are version 4's, not this code's.
+
+The benchmark's Ed25519 figures were recorded signing and verifying one stamp's
+signed bytes, put together beforehand, the verify with the strict checks in front
+of the JDK's. On this code the two rows go through the stamp's own methods, so each
+also times writing the stamp's eleven signed members as canonical JSON, putting the
+signed bytes together, and the base64url of the signature: encoding it for a sign,
+decoding it for a verify. The benchmark has not been run on this code.
 
 Measured on a single host, an Apple M5 Pro under macOS 26.6.2 (Docker Desktop,
 the services on Temurin 25.0.5, a JDK 25 runtime), with k6 driving the
@@ -1066,12 +1079,12 @@ re-sign it.
 Keys that a run on an earlier wire version left in `out/` are not regenerated
 either, and this version reads none of them. `demo.sh` looks at the two pins
 before it builds or starts anything, and when one is not key text it stops,
-changing nothing, with the command that removes both pins:
-`rm -f out/keys/policy.pub out/psp-keys/policy.pub`, from this folder. The next
-run then makes every key and certificate again. Each keygen keeps an existing
-`boundary.key`, which is the same in every wire version. The policy tools' outputs
-in `out/policy` and `out/psp-policy`, the reply certificate included, need no
-such step: every run writes them again from the keys.
+changing nothing, and prints the command that removes both pins (from this folder,
+`rm -f out/keys/policy.pub out/psp-keys/policy.pub`). The next run then makes every
+key and certificate again. Each keygen keeps an existing `boundary.key`, which is
+the same in every wire version. The policy tools' outputs in `out/policy` and
+`out/psp-policy`, the reply certificate included, need no such step: every run
+writes them again from the keys.
 
 When a service is stopped or replaced, it does not stop answering at once. On SIGTERM it keeps serving for
 `DEMO_DRAIN_SECONDS` seconds (5; `0` turns this off) with `Connection: close` on every response, so each caller

@@ -172,6 +172,8 @@ with a clean copy, automatically, within seconds.
   policy does not list, an amount changed on the way, `audit` mode, and the
   responder's quarantine with its limit on how often it acts; a green run ends
   `32 passed, 0 failed` ([the scenarios](poc-demos/java-mesh/README.md#running-it)).
+  The checks last passed on version 4 of the protocol and have not yet been run on
+  version 5.
 - Its cost is measured, on one host. Checking a request takes a few Ed25519
   verifications and SHA-256 hashes. In the
   [Java mesh](poc-demos/java-mesh/README.md#measurements), `enforce` adds about
@@ -179,10 +181,8 @@ with a clean copy, automatically, within seconds.
   measured on version 4 of the protocol, and that section ends with its caveats. The
   [Envoy Gateway](poc-demos/envoy-gateway/README.md#measurements) processor adds
   0.35 ms at the median at 1000 requests a second, measured on version 3. Neither
-  figure has been taken again on version 5, in which a stamp differs from the ones
-  measured: its `prev` is 43 characters where there were 86, it has one more member,
-  `proof`, of 43 characters or empty, and its signed bytes gain a line that names
-  the signature suite.
+  figure has been taken again on version 5, whose stamps differ from the ones
+  measured; each of those sections says how.
 
 The code is Apache-2.0. Every cryptographic primitive the SDKs use goes through each
 language's standard library (the JDK, Node's `node:crypto`, Go's `crypto`
@@ -227,17 +227,18 @@ order**, and the first that fails is the result, a reason code such as
 origin, is unbroken, every signature verifies and each stamp was addressed to the
 next hop; it is fresh, its last stamp inside the **call window** (5 s by default)
 and its origin's inside the **run window** (30 min by default); it matches the
-request it came with; it is not a replay; the route rebuilt from the stamps is in
-the policy; and its last signer is the sender the connection authenticated (the
-**peer check**, with mutual TLS). A service runs in one of two modes: in
-**`enforce`** a request that fails is refused, and in **`audit`** the failure is
-recorded and the request let through; `audit` is for finding the routes a system
-takes before it enforces them.
+request it came with, and the proof it came with is the one its last stamp was
+signed for; its last signer is the sender the connection authenticated (the **peer
+check**, with mutual TLS); it is not a replay; and the route rebuilt from the stamps
+is in the policy. A service runs in one of two modes: in **`enforce`** a request
+that fails is refused, and in **`audit`** the failure is recorded and the request
+let through; `audit` is for finding the routes a system takes before it enforces
+them.
 
 **When a check fails.** A service may send a signed **event** for each failure, in
 `audit` mode as well as `enforce`, to its **responder**, a service that decides what
 to do about it. The responder may act only on an event from `enforce` that names the
-sender held responsible, for a reason that reports what the sender did; an `audit`
+party held responsible, for a reason that reports what that party did; an `audit`
 event only informs it.
 
 **What shaped a request.** A route says where a request has been, not what steered
@@ -303,8 +304,8 @@ flowchart LR
     s0["s0 · gateway<br/>prev = (empty)<br/>sig₀ = Sign(k_gateway, …)"]
     s1["s1 · orders<br/>prev = H(sig₀)<br/>sig₁ = Sign(k_orders, …)"]
     s2["s2 · next hop<br/>prev = H(sig₁)<br/>sig₂ = Sign(k_next, …)"]
-    s0 -->|"prev hashes sig₀"| s1
-    s1 -->|"prev hashes sig₁"| s2
+    s0 -->|"H(sig₀)"| s1
+    s1 -->|"H(sig₁)"| s2
 ```
 
 | Field | Meaning |
@@ -629,8 +630,9 @@ does not
   ([suites](poc-sdks/spec/wire.md#suites)). Another, on another curve or
   post-quantum, takes a suite definition and its code, and what
   [Where this could go](docs/directions.md) lists as open: a rule for the new
-  algorithm as strict as this suite's, and a carrier for signatures of a few
-  kilobytes. The Merkle tree stays as it is.
+  algorithm as strict as this suite's, a carrier for signatures of a few kilobytes,
+  and a keyring of larger keys that still fits the limit on a wire object. The Merkle
+  tree stays as it is.
 - Fail closed. Any parse error, missing header, unknown key, or expired stamp is a
   rejection; stripping the header must never become an escape hatch.
 - One byte form, read strictly. Every Paztport object travels as its canonical JSON

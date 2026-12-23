@@ -18,7 +18,9 @@ These are design directions, except where a bullet says what is built.
   suite, `ed25519`, exists ([suites](../poc-sdks/spec/wire.md#suites)). A chain
   carries each signature once: a stamp's `prev` is a hash of the previous stamp's
   signature, 43 characters whatever the suite
-  ([chains](../poc-sdks/spec/wire.md#chains)). What is still open:
+  ([chains](../poc-sdks/spec/wire.md#chains)). No second suite has been
+  implemented, so the path to one is designed and not exercised. What is still
+  open:
   - *The algorithm, with a rule as strict as
     [the `ed25519` suite's](../poc-sdks/spec/wire.md#the-ed25519-suite).* ML-DSA is
     the lattice-based standard. Hash-based signatures rest on the hash alone:
@@ -35,7 +37,9 @@ These are design directions, except where a bullet says what is built.
     two-stamp `X-Path-Chain` come to about 8.6 KB, more than Tomcat's default 8 KB
     header limit; with ML-DSA-87 (4,627 bytes) they come to about 16.5 KB, more
     than Node's default 16 KiB. Those limits can be raised, or the chain needs a
-    more compact carrier than base64url inside base64url.
+    more compact carrier than base64url inside base64url. This counts
+    `X-Path-Chain` alone: a response carries a signature too, in `X-Path-Response`,
+    and a session reply several.
   - *The keyring's size.* A keyring lists a public key for each service, and a
     session handshake carries it within the 256 KiB limit on a wire object. An
     ML-DSA-44 public key is 1,312 bytes, about 1.75 KB as base64url, so such a

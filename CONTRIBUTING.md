@@ -17,6 +17,7 @@ Every change that touches behaviour takes these steps, in order.
    [v5.json](poc-sdks/spec/README.md#v5json),
    [http-v5.json](poc-sdks/spec/README.md#http-v5json),
    [events.json](poc-sdks/spec/README.md#eventsjson),
+   [intent.json](poc-sdks/spec/README.md#intentjson),
    [json.json](poc-sdks/spec/README.md#jsonjson) and
    [ed25519.json](poc-sdks/spec/README.md#ed25519json).
 3. All three SDKs: [TypeScript](poc-sdks/typescript/README.md),

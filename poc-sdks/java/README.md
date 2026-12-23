@@ -1691,13 +1691,16 @@ proof walk (`MerkleProof.verify`), the request binding of the `POST /pay` that
 `orders` sends (`RequestBinding.compute`: method and target checked as well-formed,
 joined with the body by newlines, hashed with SHA-256 and base64url encoded), and
 Ed25519 signing and verifying of one stamp through the stamp's own methods
-(`Stamp.sign`, `Stamp.verifiesUnder`), which write the stamp's body, put the signed
-bytes together through the key types and, to verify, apply the strict rule before
-the JDK's check. The inputs are built as the mesh builds them at `payment`: a
-keyring the policy key signs, a root over the mesh's routes at the policy tool's
-default depth, and the two-stamp chain `gateway` and `orders` sign, with its proof.
-The setup checks that the keyring, the root, the proof and the signature all verify,
-so every benchmark times the path a legitimate request takes.
+(`Stamp.sign`, `Stamp.verifiesUnder`). To sign, they write the stamp's body, put the
+signed bytes together through the key types, sign them and encode the signature as
+base64url; to verify, they write the body, decode the signature, put the signed
+bytes together and apply the strict rule before the JDK's check. The mesh demo's
+recorded figures timed less of this, as that section says. The inputs are built as
+the mesh builds them at `payment`: a keyring the policy key signs, a root over the
+mesh's routes at the policy tool's default depth, and the two-stamp chain `gateway`
+and `orders` sign, with its proof. The setup checks that the keyring, the root, the
+proof and the signature all verify, so every benchmark times the path a legitimate
+request takes.
 
 `./run bench` from the repository root builds the module and runs JMH on the JDK
 Maven uses, with the module's classes and its dependencies on the class path, so the

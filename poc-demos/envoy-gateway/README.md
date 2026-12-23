@@ -7,9 +7,8 @@ cluster. A Go `ext_proc` processor stamps each request as the origin service `ed
 
 The processor stamps protocol version 5, which the java-mesh services it deploys read. Its behavioural checks last
 passed on version 4 (12 passed, 0 failed, on 2026-11-16); they have not yet been run on version 5. The measurements
-recorded below were taken at an earlier wire version, while the processor stamped version 3, and are kept as recorded.
-Since then a stamp has changed: in version 5 its `prev` is a hash of the signature before it, it has a member `proof`
-that commits to the route proof sent with it, and its signed bytes name the key's signature suite.
+recorded below were taken at an earlier wire version, while the processor stamped version 3, and are kept as recorded;
+[Measurements](#measurements) says how a stamp has changed since.
 
 This is the proof of concept, its behavioural checks, the harness for its measurements (see
 [Measuring it](#measuring-it)), and what one full run of them showed: the answers first, then the
@@ -860,6 +859,13 @@ replica, and the starter a retry of calls that never connected; their tables bel
 [Findings](#findings) compares the two. Its 52 pace lines all passed, every other line passed, and it exited 0. Both
 runs' results directories are assets of the [measurements release][release]:
 [`envoy-gateway-20261111T130734Z.tar.gz`][run-1] and [`envoy-gateway-20261112T141120Z.tar.gz`][run-2].
+
+Both runs were made while the processor stamped protocol version 3, and none of their figures has been taken again on
+a later version. A stamp has changed twice since. Version 4 changed what a stamp signs, from its values joined with
+`|` to its canonical JSON after a prefix, and replaced the influence header, `X-Path-Influence`, with
+`X-Path-Extensions`, which carries one block per stamp. Version 5 made a stamp's `prev` a hash of the signature before
+it, 43 characters where it was that signature's 86, added a member, `proof`, that commits to the route proof sent with
+the stamp, and put the name of the key's signature suite in the signed bytes.
 
 [release]: https://github.com/dumbsly/paztport/releases/tag/measurements-2026-11-12
 [run-1]: https://github.com/dumbsly/paztport/releases/download/measurements-2026-11-12/envoy-gateway-20261111T130734Z.tar.gz

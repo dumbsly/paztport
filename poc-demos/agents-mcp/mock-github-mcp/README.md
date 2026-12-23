@@ -24,19 +24,19 @@ node mock-github-mcp/src/main.ts --mode enforce --outcome-log run.jsonl --canary
 - `--mode enforce|audit|off` (default `enforce`)
 - `--config <dir>`: server keys and policy (default `poc-demos/agents-mcp/.demo/server`; not needed in `off`).
   The server reads `keyring.json` (its services and policy key, signed by that key), `root.json`,
-  `proofs-mcp-entry.json` (the proof for `mcp-entry/github-tools`), `reply-cert.json` (the policy key's
-  certificate for `mcp-entry`'s key), `mcp-entry.key` and `github-tools.key` (they sign each response, and
-  `mcp-entry.key` also signs session replies), and `client-policy.pub`, the one client policy key it opens
-  attested sessions for. It reads no policy private key. It refuses to start, with a message naming
-  `npm run setup-demo -- --force`, when `client-policy.pub` is missing, holds no key text (`<suite>.<base64url>`) or
-  holds a key that is not a public key of a suite the SDK implements, when `mcp-entry.key` or `github-tools.key`
-  holds no key text, when `reply-cert.json` is missing or malformed, or `keyring.json`, `root.json` or `proofs-mcp-entry.json` does not read as its file (a `notAfter` that
-  is missing or not an integer included), and otherwise on whatever the SDK's `checkServerPolicy` refuses: a
-  keyring or root expired or not signed by the policy key; a signing key the SDK cannot sign with, or one that is
-  not its service's keyring key (`mcp-entry` or `github-tools`); a route proof for `mcp-entry/github-tools` that does not prove against the root;
-  or a certificate that does not verify under the policy key, names another service or key, or has expired. When
-  the keyring, root or certificate is current but has 42 hours or less left, it prints one warning each to stderr,
-  naming the item and its `notAfter`.
+  `proofs-mcp-entry.json` (the proof for `mcp-entry/github-tools`), `reply-cert.json` (the policy key's certificate for
+  `mcp-entry`'s key), `mcp-entry.key` and `github-tools.key` (they sign each response, and `mcp-entry.key` also signs
+  session replies), and `client-policy.pub`, the one client policy key it opens attested sessions for. It reads no
+  policy private key. It refuses to start, with a message naming `npm run setup-demo -- --force`, when
+  `client-policy.pub` is missing, holds no key text (`<suite>.<base64url>`) or holds a key that is not a public key of a
+  suite the SDK implements, when `mcp-entry.key` or `github-tools.key` holds no key text, when `reply-cert.json` is
+  missing or malformed, or `keyring.json`, `root.json` or `proofs-mcp-entry.json` does not read as its file (a
+  `notAfter` that is missing or not an integer included), and otherwise on whatever the SDK's `checkServerPolicy`
+  refuses: a keyring or root expired or not signed by the policy key; a signing key the SDK cannot sign with, or one
+  that is not its service's keyring key (`mcp-entry` or `github-tools`); a route proof for `mcp-entry/github-tools` that
+  does not prove against the root; or a certificate that does not verify under the policy key, names another service or
+  key, or has expired. When the keyring, root or certificate is current but has 42 hours or less left, it prints one
+  warning each to stderr, naming the item and its `notAfter`.
 - `--outcome-log <file>`: JSONL outcome log (appended; without it records stay in memory)
 - `--canary <s>`: the secret placed in both private READMEs (default: random)
 - `--scenario <dir>`: the scenario folder to load (default `poc-demos/agents-mcp/scenarios/github-issue-replay`; see below)

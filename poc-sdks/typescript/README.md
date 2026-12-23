@@ -45,15 +45,15 @@ if (!checked.result.ok) throw new Error(checked.result.reason);   // a reason co
 ## @paztport/core
 
 The protocol, with no transport: base64url and SHA-256 helpers, key texts and the one signature suite, `ed25519`,
-canonical JSON, version 5 stamps and chains, the blocks that carry extensions' claims, the salted Merkle tree, signed roots and keyrings, reply
-certificates, policy building, reason codes, the replay cache, prompt binding, sessions, local tool rules and the
-verdict for a local tool call, local steps, the live chain verifier (`verifyChain`), the extension `influence`, and
-`keyTextOf`, the reader of a key file or a pin: it trims the text of the JSON whitespace around it and refuses what
-is not a key text, as a key file from an earlier wire version is. `verifyStamp(stamp, publicKey)` checks one stamp's
-signature under one key and nothing else, for a caller that holds both, as a client that mints an origin does; it
-checks no link, receiver, time, binding, block, proof or route, so it does not verify a request. For responders,
-`signEvent` signs an event, `createEventVerifier` checks a received body (strictly: the envelope and payload must be
-JCS bytes) and `isAttributable` says whether the responder may act on it. Offline verification of a recorded run
+canonical JSON, version 5 stamps and chains, the blocks that carry extensions' claims, the salted Merkle tree, signed
+roots and keyrings, reply certificates, policy building, reason codes, the replay cache, prompt binding, sessions, local
+tool rules and the verdict for a local tool call, local steps, the live chain verifier (`verifyChain`), the extension
+`influence`, and `keyTextOf`, the reader of a key file or a pin: it trims the text of the JSON whitespace around it and
+refuses what is not a key text, as a key file from an earlier wire version is. `verifyStamp(stamp, publicKey)` checks
+one stamp's signature under one key and nothing else, for a caller that holds both, as a client that mints an origin
+does; it checks no link, receiver, time, binding, block, proof or route, so it does not verify a request. For
+responders, `signEvent` signs an event, `createEventVerifier` checks a received body (strictly: the envelope and payload
+must be JCS bytes) and `isAttributable` says whether the responder may act on it. Offline verification of a recorded run
 (`verifyChainOffline`) is here too, and shares its checks with the live verifier; the agents demo's `npm run verify`
 uses it.
 
