@@ -226,7 +226,7 @@ check "bench -h goes to bench, which without mvn prints one 'missing: mvn' line"
 check "test without unzip prints one 'missing: unzip' line and exits 1" missing_stops_early unzip test
 # The jar check's unzip is checked first, so this case has one.
 check "test without go prints one 'missing: go' line and exits 1" missing_stops_early -with unzip go test
-# The processor's checks need staticcheck; unzip and go are checked before it, so this case has both.
+# The Go SDK's and the processor's checks need staticcheck; unzip and go are checked before it, so this case has both.
 check "test without staticcheck prints one 'missing: staticcheck' line and exits 1" \
   missing_stops_early -with "unzip go" staticcheck test
 check "bench with no java at Maven's JDK prints one 'missing: java' line and exits 1" \

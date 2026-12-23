@@ -61,8 +61,8 @@ class KeygenMainTest {
 
         KeyringFile keyring = KeyringFile.load(dir.resolve("keyring.json"));
 
-        String privB64 = Files.readString(dir.resolve("gateway.key")).trim();
-        var priv = SigningKey.parse(privB64);
+        String privText = Files.readString(dir.resolve("gateway.key")).trim();
+        var priv = SigningKey.parse(privText);
         var pub = VerifyKey.parse(keyring.services().get("gateway"));
 
         byte[] msg = "hop".getBytes(StandardCharsets.UTF_8);

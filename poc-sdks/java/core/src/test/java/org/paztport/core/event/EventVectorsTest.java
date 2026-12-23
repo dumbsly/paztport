@@ -46,6 +46,16 @@ class EventVectorsTest {
     }
 
     /**
+     * Each section holds the cases the replay was written for: the builder and the replay loop over the same
+     * sections, so one that had lost its cases in both would check nothing and pass. A case added is added here.
+     */
+    @Test
+    void everySectionHoldsItsCases() {
+        assertEquals(List.of(3, 88, 32), List.of(vectors.get("envelope").size(), vectors.get("verify").size(),
+                vectors.get("attributable").size()));
+    }
+
+    /**
      * Every verify case without its own {@code keyrings}, given the file's keyring as the optional per-case
      * {@code keyrings}, whole or split one service to a keyring, gives the answer it gives under the file's keyring:
      * the replay reads the keyrings a case may carry.

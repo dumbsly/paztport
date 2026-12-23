@@ -35,7 +35,7 @@ name its routing would. The SDK leaves out:
 go test ./...   # every package; the vectors are read from ../spec/vectors
 ```
 
-`./run test` runs gofmt, `go vet` and this suite after the Java and TypeScript
+`./run test` runs gofmt, `go vet`, staticcheck and this suite after the Java and TypeScript
 ones. The fuzz targets' seeds run as part of the suite, and
 `go test -fuzz=<target> ./<package>` fuzzes one. One test reads what the Java
 keygen writes: the keyring, the policy key pair and the boundary key.

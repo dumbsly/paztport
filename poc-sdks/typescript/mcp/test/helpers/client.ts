@@ -3,7 +3,6 @@
 
 // Test-only simulator of an MCP client harness (session, then pi): never part of the server.
 
-import { createPrivateKey, sign as nodeSign } from "node:crypto";
 import {
   bindPrompt,
   bindResult,
@@ -48,21 +47,13 @@ import {
   verifyMcpResponse,
 } from "../../src/index.ts";
 
+export { rawSign } from "../../../core/test/helpers/raw-sign.ts";
+
 /**
  * A value's token: the base64url of its JCS text, whether or not the strict writer would write it, so a test can send
  * a value a reader must refuse.
  */
 export const tokenOf = (value: unknown): string => encode(utf8(canonicalize(value)));
-
-/**
- * An Ed25519 signature over exactly `bytes`, by the private key whose key text is `keyText`. The SDK's `sign` builds
- * the signed bytes itself, prefix and suite line included, so a test that needs a signature over any other bytes, such
- * as an earlier wire version's, makes it here.
- */
-export function rawSign(keyText: string, bytes: Uint8Array): Uint8Array {
-  const der = Buffer.from(decode(keyText.slice("ed25519.".length)));
-  return new Uint8Array(nodeSign(null, bytes, createPrivateKey({ key: der, format: "der", type: "pkcs8" })));
-}
 
 /** `token` with its value changed: read, edited by `edit` and written back as tokenOf writes it. */
 export const retoken = (token: string, edit: (value: any) => unknown): string => tokenOf(edit(readToken(token)));

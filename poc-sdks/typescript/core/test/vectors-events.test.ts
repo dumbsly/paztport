@@ -41,6 +41,11 @@ function run(c: VerifyCase): EventOutcome {
 }
 
 describe("event vectors", () => {
+  // it.each over a section that had lost its cases would run nothing and pass
+  it("each section holds the cases this replay was written for", () => {
+    expect([v.envelope.length, v.verify.length, v.attributable.length]).toEqual([3, 88, 32]);
+  });
+
   it.each(v.envelope as any[])("envelope: $name", (c) => {
     // The text signed is the event's JCS text, the only bytes a responder reads as that event.
     expect(canonicalize(c.event)).toBe(c.eventJson);

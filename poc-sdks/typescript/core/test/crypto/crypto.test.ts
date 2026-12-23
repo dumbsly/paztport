@@ -10,6 +10,7 @@ import {
   suiteOf, utf8, verify,
 } from "../../src/crypto/crypto.ts";
 import { SMALL_ORDER_Y, verifyStrict } from "../../src/crypto/ed25519-strict.ts";
+import { rawSign } from "../helpers/raw-sign.ts";
 
 const DOMAIN = "paztport-test\n";
 const M = utf8("m");
@@ -17,6 +18,23 @@ const M = utf8("m");
 const bytesOf = (keyText: string): Buffer => Buffer.from(decode(keyText.slice(keyText.indexOf(".") + 1)));
 /** Key text in the suite `ed25519` over `bytes`. */
 const ed = (bytes: Uint8Array): string => `${ED25519}.${encode(bytes)}`;
+
+// The control for the tests' raw signer: the tests that use it expect refusals, so a raw signer that had drifted would
+// leave them passing for the wrong reason.
+describe("the tests' raw signer", () => {
+  it("overTheSdksSignedBytesGivesTheSdksSignatureAndOverOtherBytesAnother", () => {
+    const { publicKey, privateKey } = generateKeyPair();
+    const own = sign(privateKey, DOMAIN, M);
+    const raw = rawSign(privateKey, signedBytes(DOMAIN, ED25519, M));
+    expect(encode(raw)).toBe(encode(own));
+    expect(verify(publicKey, DOMAIN, M, raw)).toBe(true);
+    for (const other of [signedBytes(DOMAIN, "mldsa44", M), concat(utf8(DOMAIN), M)]) {
+      const sig = rawSign(privateKey, other);
+      expect(encode(sig)).not.toBe(encode(own));
+      expect(verify(publicKey, DOMAIN, M, sig)).toBe(false);
+    }
+  });
+});
 
 describe("crypto", () => {
   it("sha256OfAbc", () => {

@@ -239,6 +239,14 @@ describe("policy-tool CLIs", () => {
     const named = process.env.PAZTPORT_JAVA_KEYRING;
     const p = named ?? join(repoRoot(), "poc-demos/java-mesh/out/keys/keyring.json");
     if (named === undefined && !existsSync(p)) ctx.skip();
+    // Only for the demo's own directory: keys a run on an earlier wire version left there are not this test's fault.
+    // A keyring that is named is read whatever it holds, and fails here if it is bad.
+    if (named === undefined && staleDemoPin(join(dirname(p), "policy.pub"))) {
+      ctx.skip(
+        "the keys in poc-demos/java-mesh/out/keys were made for an earlier wire version: remove out/keys/policy.pub and " +
+          "out/psp-keys/policy.pub there and run ./run java-mesh to make new ones, or set PAZTPORT_JAVA_KEYRING",
+      );
+    }
     const ring = ringAt(p);
     expect(typeof ring.policy).toBe("string");
     expect(Object.keys(ring.services).length).toBeGreaterThan(0);
@@ -246,6 +254,11 @@ describe("policy-tool CLIs", () => {
     // The Java keygen and policy tool always sign the keyring, so it verifies under the policy key it names.
     expect(verifyKeyring(ring as SignedKeyring, ring.policy)).toBe(true);
   });
+
+  /** Whether the demo's policy pin at `pin` is there and is not key text, as one an earlier wire version wrote is not. */
+  function staleDemoPin(pin: string): boolean {
+    return existsSync(pin) && !isKeyText(readFileSync(pin, "utf8").trim());
+  }
 
   /** Keys for gateway and orders plus a paths.yaml, for the reply certificate cases. */
   function certWorld(): { keys: string; yamlPath: string; policyArgs: (out: string, ...extra: string[]) => string[] } {

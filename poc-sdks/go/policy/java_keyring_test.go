@@ -6,6 +6,7 @@ package policy_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/influence"
@@ -29,13 +30,22 @@ func firstMissingKeyFile(dir string) string {
 // TestReadsTheJavaKeyring reads a keyring the Java keygen wrote and the key files it writes beside it: the
 // policy pin, the policy key and the boundary key. PAZTPORT_JAVA_KEYRING names the keyring; ./run test generates
 // the files and sets it, so there this check runs or fails, never skips. Without it the test looks in the Java
-// demo's out/keys and skips unless all four files are there.
+// demo's out/keys and skips unless all four files are there, and skips when the pin there is not key text: the
+// demo's keys were then made for an earlier wire version.
 func TestReadsTheJavaKeyring(t *testing.T) {
 	path, named := os.LookupEnv("PAZTPORT_JAVA_KEYRING")
 	if !named {
 		dir := filepath.Join("..", "..", "..", "poc-demos", "java-mesh", "out", "keys")
 		if missing := firstMissingKeyFile(dir); missing != "" {
 			t.Skipf("no %s from the Java keygen in %s: set PAZTPORT_JAVA_KEYRING or run ./run java-mesh", missing, dir)
+		}
+		// Only for the demo's own directory: keys a run on an earlier wire version left there are not this
+		// test's fault. A keyring that is named is read whatever it holds, and fails below if it is bad.
+		pin, err := os.ReadFile(filepath.Join(dir, "policy.pub"))
+		if err == nil && !keys.IsKeyText(strings.TrimSpace(string(pin))) {
+			t.Skipf("the keys in %s were made for an earlier wire version: remove out/keys/policy.pub and "+
+				"out/psp-keys/policy.pub in the Java demo and run ./run java-mesh to make new ones, or set "+
+				"PAZTPORT_JAVA_KEYRING", dir)
 		}
 		path = filepath.Join(dir, "keyring.json")
 	}

@@ -645,6 +645,31 @@ func TestSignIsEd25519(t *testing.T) {
 	}
 }
 
+// TestRawSignOverTheSignedBytesIsSign is the control for the tests' raw signer, vectors.RawSign: the tests that
+// use it expect refusals, so a raw signer that had drifted would leave them passing for the wrong reason. Over
+// the bytes the SDK itself signs it gives the SDK's own signature, which verifies, and over the bytes naming
+// another suite, or none, it gives another, which does not.
+func TestRawSignOverTheSignedBytesIsSign(t *testing.T) {
+	privText, pubText := vectors.VectorKey(t, "orders")
+	priv, _ := keys.ParsePrivate(privText)
+	pub, _ := keys.ParsePublic(pubText)
+	body := []byte(`{"a":1}`)
+	own, err := keys.Sign(priv, domain, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := vectors.RawSign(t, "orders", keys.SignedBytes(domain, keys.Ed25519, body))
+	if !bytes.Equal(raw, own) || !keys.Verify(pub, domain, body, raw) {
+		t.Fatal("RawSign over the SDK's signed bytes is not the SDK's signature")
+	}
+	for _, other := range [][]byte{keys.SignedBytes(domain, "mldsa44", body), []byte(domain + string(body))} {
+		sig := vectors.RawSign(t, "orders", other)
+		if bytes.Equal(sig, own) || keys.Verify(pub, domain, body, sig) {
+			t.Fatalf("RawSign over %q gives a signature the SDK takes", other)
+		}
+	}
+}
+
 func decode(t *testing.T, s string) []byte {
 	t.Helper()
 	b, err := b64.Decode(s)

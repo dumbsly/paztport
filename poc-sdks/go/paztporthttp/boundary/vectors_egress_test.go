@@ -725,13 +725,3 @@ func entries(n vectors.Node) []influence.Entry {
 	}
 	return es
 }
-
-// unb64 returns the bytes base64url string n holds.
-func unb64(t testing.TB, n vectors.Node) []byte {
-	t.Helper()
-	b, err := b64.Decode(n.Str())
-	if err != nil {
-		t.Fatalf("not base64url: %v", err)
-	}
-	return b
-}

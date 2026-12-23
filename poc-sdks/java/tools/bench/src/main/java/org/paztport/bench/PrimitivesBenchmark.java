@@ -4,7 +4,6 @@
 package org.paztport.bench;
 
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,7 +23,6 @@ import org.openjdk.jmh.annotations.Warmup;
 import org.paztport.core.crypto.Crypto;
 import org.paztport.core.crypto.SigningKey;
 import org.paztport.core.crypto.VerifyKey;
-import org.paztport.core.encoding.Base64Url;
 import org.paztport.core.policy.Keyring;
 import org.paztport.core.policy.KeyringFile;
 import org.paztport.core.policy.MerkleProof;
@@ -76,12 +74,8 @@ public class PrimitivesBenchmark {
     private String route;
     private byte[] root;
     private MerkleProof proof;
-    /** The stamp's domain prefix: what a stamp's signer and verifier pass to the key types. */
-    private static final String STAMP_DOMAIN = "paztport-stamp\n";
-
-    /** The JCS bytes of the stamp without its signature: the body the signed bytes end with. */
-    private byte[] stampBody;
-    private byte[] stampSig;
+    /** The stamp {@code orders} signed for {@code payment}: the one signed again and verified below. */
+    private Stamp stamp;
     private SigningKey ordersKey;
     private VerifyKey ordersPublic;
 
@@ -123,18 +117,19 @@ public class PrimitivesBenchmark {
         proof = MerkleProof.decode(toPayment.proof().encode());
         require(proof.verify(route, root), "the route's proof verifies");
 
-        Stamp last = toPayment.chain().get(1);
-        byte[] signed = last.signingBytes(orders.suite());
-        int prefix = (STAMP_DOMAIN + orders.suite() + "\n").getBytes(StandardCharsets.UTF_8).length;
-        stampBody = Arrays.copyOfRange(signed, prefix, signed.length);
-        stampSig = Base64Url.decode(last.sig());
+        stamp = toPayment.chain().get(1);
         ordersKey = orders;
         ordersPublic = keyring.keyFor("orders");
-        require(last.verifiesUnder(ordersPublic), "orders' stamp verifies");
-        // Ed25519 signs deterministically, so signing the body under the stamp's domain gives the stamp's own
-        // signature: the two benchmarks below sign and verify exactly a stamp's signed bytes.
-        require(Arrays.equals(stampSig, ordersKey.sign(STAMP_DOMAIN, stampBody)), "the body is the stamp's");
-        require(ordersPublic.verify(STAMP_DOMAIN, stampBody, stampSig), "the signature verifies over it");
+        require(stamp.verifiesUnder(ordersPublic), "orders' stamp verifies");
+        // Ed25519 signs deterministically, so signing the stamp's fields again gives the stamp itself: the two
+        // benchmarks below sign and verify exactly that stamp's signed bytes.
+        require(signedAgain().equals(stamp), "the stamp signed again is the stamp");
+    }
+
+    /** The stamp's own fields signed again by {@code orders}' key, through the stamp's signer. */
+    private Stamp signedAgain() {
+        return Stamp.sign(stamp.svc(), stamp.inst(), stamp.rid(), stamp.ts(), stamp.sess(), stamp.rcv(), stamp.bind(),
+                stamp.ext(), stamp.proof(), stamp.prev(), ordersKey);
     }
 
     /** Merkle proof verify (depth 8): the leaf from the salt and the route, then eight node hashes to the root. */
@@ -154,21 +149,23 @@ public class PrimitivesBenchmark {
     }
 
     /**
-     * Ed25519 sign of one stamp's signed bytes, through the suite of the signer's key: the signed bytes are put
-     * together (the domain prefix, the suite's name and the body) and signed with the JDK's provider.
+     * Ed25519 sign of one stamp, through the stamp's own signer and the suite of the signer's key: the stamp's body
+     * is written, the signed bytes are put together (the domain prefix, the suite's name and the body) and signed
+     * with the JDK's provider, and the signature is written as base64url.
      */
     @Benchmark
-    public byte[] ed25519Sign() {
-        return ordersKey.sign(STAMP_DOMAIN, stampBody);
+    public Stamp ed25519Sign() {
+        return signedAgain();
     }
 
     /**
-     * Ed25519 verify of one stamp's signature, through the suite of the signer's key: the signed bytes are put
-     * together, the encodings checked by the strict rule, and the equation checked with the JDK's provider.
+     * Ed25519 verify of one stamp's signature, through the stamp's own check and the suite of the signer's key: the
+     * stamp's body is written, the signed bytes are put together, the encodings checked by the strict rule, and the
+     * equation checked with the JDK's provider.
      */
     @Benchmark
     public boolean ed25519Verify() {
-        return ordersPublic.verify(STAMP_DOMAIN, stampBody, stampSig);
+        return stamp.verifiesUnder(ordersPublic);
     }
 
     /**
