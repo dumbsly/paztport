@@ -229,10 +229,10 @@ sitting's spec row.
 | [subject.go](../poc-sdks/go/paztporthttp/subject.go) | The DER walk that reads a certificate's subject and issuer. | 252 |
 | [caller.go](../poc-sdks/go/paztporthttp/caller.go) | Stamping a call, naming the receiver by configuration, and checking its response. | 400 |
 | [trusted.go](../poc-sdks/go/paztporthttp/trusted.go) | A guarded public write and a trusted record at a receiver and a partner. | 95 |
-| [sessions.go](../poc-sdks/go/paztporthttp/sessions.go) | A partner's sessions: how many one peer holds, and when an idle one expires. | 219 |
+| [sessions.go](../poc-sdks/go/paztporthttp/sessions.go) | A partner's sessions: how many one peer holds, and when an idle one expires. | 225 |
 | [handshake.go](../poc-sdks/go/paztporthttp/handshake.go) | The handshake endpoint. | 121 |
 | [partner.go](../poc-sdks/go/paztporthttp/partner.go) | A partner's decision on each call, in the session it names. | 112 |
 | [unsafe.go](../poc-sdks/go/paztporthttp/unsafe.go) | The endpoints an unsafe session refuses. | 29 |
 | [boundary/doc.go](../poc-sdks/go/paztporthttp/boundary/doc.go) | The egress's steps, in order. | 58 |
 | [boundary/egress.go](../poc-sdks/go/paztporthttp/boundary/egress.go) | The egress: the session, the boundary stamp and blinded influence. | 675 |
-| **Total** | | 3,596 |
+| **Total** | | 3,602 |

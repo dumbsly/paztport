@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 
@@ -61,7 +62,7 @@ type SessionsConfig struct {
 	// reply lists the names it acts on, sorted (sessions.md, The reply). The zero value acts on none.
 	Extensions verify.Extensions
 	// Nonces is the replay cache every session's verifier shares. It must remember a key for at least
-	// verify.NonceTTLFor(CallMaxAgeMs, RunMaxAgeMs), or every call is refused REPLAY.
+	// verify.NonceTTLFor(CallMaxAgeMs, RunMaxAgeMs), or NewSessions refuses the configuration.
 	Nonces verify.NonceCache
 	// Now is the partner's clock, in milliseconds since the Unix epoch: each handshake judges both sides'
 	// material by it, the session verifiers check stamps against it, and it ages an idle session.
@@ -110,7 +111,8 @@ type sessionEntry struct {
 // NewSessions returns a partner's sessions, none open yet, configured by its own copy of cfg. It refuses
 // a configuration with no pinned client policy key, no client origin, no entry service, an EntryKey that
 // is not an Ed25519 private key, a MaxPerPeer, IdleMs, CallMaxAgeMs or RunMaxAgeMs that is not positive,
-// no nonce cache or no clock, or a Keyring that does not verify under PolicyKey.
+// no nonce cache, one that forgets a key sooner than RunMaxAgeMs and CallMaxAgeMs together, no clock, or a
+// Keyring that does not verify under PolicyKey.
 func NewSessions(cfg SessionsConfig) (*Sessions, error) {
 	switch {
 	case len(cfg.Pinned) == 0:
@@ -131,6 +133,10 @@ func NewSessions(cfg SessionsConfig) (*Sessions, error) {
 		return nil, errors.New("paztport http: SessionsConfig.RunMaxAgeMs must be positive")
 	case cfg.Nonces == nil:
 		return nil, errors.New("paztport http: SessionsConfig.Nonces must be a nonce cache")
+	case cfg.RunMaxAgeMs > math.MaxInt64-cfg.CallMaxAgeMs || cfg.Nonces.TTL() < cfg.RunMaxAgeMs+cfg.CallMaxAgeMs:
+		// Both windows are positive here. Check 11 would refuse every call under such a cache.
+		return nil, errors.New("paztport http: SessionsConfig.Nonces must remember a key for at least " +
+			"RunMaxAgeMs and CallMaxAgeMs together")
 	case cfg.Now == nil:
 		return nil, errors.New("paztport http: SessionsConfig.Now must be a clock")
 	case !cfg.Keyring.Verifies(cfg.PolicyKey):

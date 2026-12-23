@@ -152,6 +152,12 @@ func TestNewSessionsRefusesAnUnusableConfig(t *testing.T) {
 		{"an idle period of 0", "IdleMs", func(c *SessionsConfig) { c.IdleMs = 0 }},
 		{"a negative idle period", "IdleMs", func(c *SessionsConfig) { c.IdleMs = math.MinInt64 }},
 		{"no nonce cache", "Nonces", func(c *SessionsConfig) { c.Nonces = nil }},
+		{"a nonce cache 1 ms short of the two windows", "Nonces", func(c *SessionsConfig) {
+			c.Nonces = verify.NewMemoryNonceCache(verify.NonceTTLFor(c.CallMaxAgeMs, c.RunMaxAgeMs) - 1)
+		}},
+		{"a nonce cache too short once the run window is longer", "Nonces", func(c *SessionsConfig) {
+			c.RunMaxAgeMs = 30000
+		}},
 		{"no clock", "Now", func(c *SessionsConfig) { c.Now = nil }},
 		{"no entry service", "Entry", func(c *SessionsConfig) { c.Entry = "" }},
 		{"no entry key", "EntryKey", func(c *SessionsConfig) { c.EntryKey = nil }},
