@@ -25,7 +25,7 @@ request.
 | `stamps` | The chain as received. |
 | `expectedBind` | The binding the receiver computed for what it received ([wire.md](wire.md#bindings)). |
 | `blocks` | The [blocks](wire.md#blocks) received with the chain. For a request, their token's bytes, read by check 9a; an absent token is one empty block per stamp. For a response, as its section says ([MCP](#the-mcp-server-and-client), [HTTP](#http-requests-and-responses)). |
-| `proof` | The route proof received with the chain, or none: an absent proof, or one that does not read ([wire.md](wire.md#reading)). |
+| `proof` | The route proof received with the chain, or none: an absent proof, or one that fails step 1 of the [proof checks](wire.md#proof-object). |
 | `receiver` | What the last stamp's `rcv` must name: the receiver's own name, or for a response, the calling client's `svc`. |
 | `receiverInRoute` | Whether the route ends at `receiver`: true for a call, false for a response. |
 | `peer` | Optional; null is the same as absent. The sender the transport authenticated, `{ svc, inst }`: its service name and its network address, for example from an mTLS certificate. |
@@ -59,7 +59,7 @@ gives, cases that fail two checks at once among them.
 | 0 | `now` is at most `policyNotAfter`. A missing `policyNotAfter`, or one that is not an integer in [0, 2<sup>53</sup> − 1], fails. A non-finite `now` is left to check 7. | `POLICY_EXPIRED` |
 | 1 | The chain reads from its bytes ([wire.md](wire.md#chains)): the JCS bytes of a non-empty array of version 5 stamps, each with exactly a stamp's members ([field rules](wire.md#stamp-field-rules)). A stamp whose `v` is not 5, a stamp of versions 1 to 4 included, or that has any other member, does not read. | `CHAIN_MISSING` |
 | 2 | The origin's `svc` is in `allowedOrigins`. | `BAD_ORIGIN` |
-| 3 | For each stamp in order: its `svc` has a key in a current keyring, and its signature verifies, by the key's [suite](wire.md#suites), under one of the keys the current keyrings give it (`BAD_SIGNATURE`), and its `prev` is `""` for the origin and the hash of the stamp before it otherwise ([wire.md](wire.md#chains)) (`BROKEN_LINK`). A key that cannot be used verifies nothing, so a service with no other key fails as under a wrong key. | `BAD_SIGNATURE`, `BROKEN_LINK` |
+| 3 | For each stamp in order: its `svc` has a key in a current keyring, and its signature verifies, by the key's [suite](wire.md#suites), under one of the keys the current keyrings give it (`BAD_SIGNATURE`), and its `prev` is `""` for the origin and the hash of the `sig` of the stamp before it otherwise ([wire.md](wire.md#chains)) (`BROKEN_LINK`). A key that cannot be used verifies nothing, so a service with no other key fails as under a wrong key. | `BAD_SIGNATURE`, `BROKEN_LINK` |
 | 4 | Only after the whole chain passes check 3: each stamp's `rcv` is the next stamp's `svc`, or that `svc` then `#` and an operation ([wire.md](wire.md#chains)), and the last stamp's `rcv` is `receiver`. | `BINDING_MISMATCH` |
 | 5 | Every stamp carries the origin's `rid`. | `RID_MISMATCH` |
 | 6 | Every stamp carries `sess`. | `SESSION_UNKNOWN` |
@@ -292,7 +292,7 @@ handshake, with `allowedOrigins` = the client's origin service, `receiver = mcp:
 3. The live order, 0 to 12, with `policyNotAfter` the earlier of the client root's `notAfter` and
    `clientKeyringNotAfter`.
 4. The server reports `PATH_NOT_ALLOWED` against the client's policy as `CLIENT_PATH_NOT_ALLOWED`, so its logs
-   tell the client's policy from its own.
+   tell the client's policy from its own. The result is otherwise unchanged, its suspect included.
 
 Only when the call verifies is the server handed its extensions' items as verified
 ([the live order](#the-live-order)); an audit-mode server that runs a call that failed is handed them as not
@@ -501,8 +501,9 @@ This holds whether or not the service refuses requests that fail: one that does 
 order before it attests, and a failure there withholds the attestation. A request whose blocks fail check 9a is not
 served at all, at a service that runs the live order only to attest as at any other: there it is answered
 `400 {"reason":"EXTENSION_MISMATCH"}` ([above](#http-requests-and-responses)). A response stamp is shaped like a
-request stamp, so attesting a chain nobody checked would let anyone have stamps signed under the service's key: on
-a forged chain, the response stamp's `rid`, `sess`, `rcv` and `prev` are all the forger's choice. So a service
+request stamp, so attesting a chain nobody checked would let anyone have this service sign a hand-over it never made:
+on a forged chain the response stamp's `rid`, `sess` and `rcv` are the forger's choice, and its `prev` links it after
+any stamp whose `sig` the forger holds. So a service
 with nothing to verify with never attests, and an origin, which starts each request tree afresh, never attests. Nor
 is a refusal the service writes in place of the handler's answer attested, or a request that failed in audit mode; a
 handler's own answer is, a refusal it makes itself included, such as `INFLUENCE_DENIED` or `INTENT_DENIED`. Where a
@@ -630,8 +631,10 @@ Each kind of record is checked this way:
   the proof recorded for the step, `""` where none is (`PROOF_MISMATCH`). Then, whether or not the chain proved the
   step's route, the reading of `influence` (row 9 above) of the items in the step's blocks: an item under `influence`
   that does not read is `INFLUENCE_MISMATCH` ([influence.md](influence.md#entries)). Then, at the step's `ts`, the
-  client's root and keyring are no later than their `notAfter` (`POLICY_EXPIRED`). Then the route verdict and proof
-  the client recorded for the step MUST be what its chain proves (`PROOF_MISMATCH`); the `rulesHash` the step signed
+  client's root and keyring are no later than their `notAfter` (`POLICY_EXPIRED`). Then the route verdict
+  the client recorded for the step MUST be what its chain proves (`PROOF_MISMATCH`); the recorded proof needs no
+  second comparison, since check 8b held the stamp to it, and a step whose route is not listed, yet is recorded with
+  a proof, failed there, its stamp holding `""`. Then the `rulesHash` the step signed
   MUST be the client's (`RULES_MISMATCH`); and the decision it signed MUST be the one re-derived from those signed
   rules (`VERDICT_MISMATCH`). A client's gate never takes a local step on an origin outside those limits: it refuses it
   `EXPIRED`, unsigned, as it refuses one taken under an expired root or keyring.
@@ -656,11 +659,11 @@ relies on every recorded time. No edit to a record moves a `notAfter`, because t
 | `CHAIN_MISSING` | live, offline | No chain, or one that does not read, or a malformed transport field around it, a response attestation that does not read included. |
 | `BAD_ORIGIN` | live, offline | The origin is not an allowed origin (or, offline, not the expected instance). |
 | `BAD_SIGNATURE` | live, offline | A service has no key in a current keyring, or a signature verifies under none of its keys: a wrong key, or one that cannot be used ([wire.md](wire.md#suites)). |
-| `BROKEN_LINK` | live, offline | A `prev` does not match: the origin's is not `""`, or a later stamp's is not the hash of the stamp before it. |
+| `BROKEN_LINK` | live, offline | A `prev` does not match: the origin's is not `""`, or a later stamp's is not the hash of the `sig` of the stamp before it. |
 | `EXPIRED` | live, offline, client local | Outside the freshness window, or offline, outside the age limits. Client local: the local gate's refusal of a step on an origin outside the age limits. |
 | `RID_MISMATCH` | live, offline | The stamps don't share the `rid`, or name another request. |
 | `BINDING_MISMATCH` | live, offline | A `rcv` names the wrong hop, or the binding does not match what was received. |
-| `PROOF_MISMATCH` | live, offline | The proof is not the one its stamp signed for: the `proof` of the stamp whose `rcv` ends the route is not the commitment of the proof received, or is not `""` when none was. Offline, a recorded local step ([MCP profile](README.md#the-mcp-profile)) whose recorded route verdict or proof disagrees with what its chain proves is an instance of it. |
+| `PROOF_MISMATCH` | live, offline | The proof is not the one its stamp signed for: the `proof` of the stamp whose `rcv` ends the route is not the commitment of the proof received, or is not `""` when none was. Offline, also a recorded local step ([MCP profile](README.md#the-mcp-profile)) whose recorded route verdict disagrees with what its chain proves. |
 | `REPLAY` | live, offline | The nonce key was seen before. |
 | `PATH_NOT_ALLOWED` | live, offline, client local | The route is not proven against a current pinned root. Also the local gate's verdict for a tool its route list doesn't have. |
 | `SESSION_UNKNOWN` | live, offline | A stamp names another session. Over HTTP, also a call whose `X-Path-Session` names no live session opened by the sending peer. |

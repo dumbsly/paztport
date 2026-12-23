@@ -39,7 +39,7 @@ an add-on uses, its row says so.
 | [wire.md: Chains](../poc-sdks/spec/wire.md#chains) | How stamps link by `prev`, and how each `rcv` names the next hop or the receiver (check 4). | 47 |
 | [wire.md: Blocks](../poc-sdks/spec/wire.md#blocks) | The claims a hop attaches, and the `ext` commitment that pins them to its stamp (checks 9a to 9c). | 84 |
 | [wire.md: Bindings](../poc-sdks/spec/wire.md#bindings) | What each kind of `bind` covers: the request a stamp was made for (check 8). | 39 |
-| [wire.md: The Merkle tree](../poc-sdks/spec/wire.md#the-merkle-tree) | Salted leaves, padding, the proof object and `rootId` (check 12). | 50 |
+| [wire.md: The Merkle tree](../poc-sdks/spec/wire.md#the-merkle-tree) | Salted leaves, padding, the proof object and `rootId` (check 12). | 52 |
 | [wire.md: Routes](../poc-sdks/spec/wire.md#routes) | Which route a chain proves, and the route nodes a policy may hold. | 32 |
 | [wire.md: Operations](../poc-sdks/spec/wire.md#operations) | A receiver's handlers in its route, an operation's key, and the table a caller names them from. | 116 |
 | [wire.md: The signed root](../poc-sdks/spec/wire.md#the-signed-root) | What the policy key signs over the tree, and its window. | 36 |
@@ -74,7 +74,7 @@ an add-on uses, its row says so.
 | [policy/validity.ts](../poc-sdks/typescript/core/src/policy/validity.ts) | A valid `notAfter`, and `policyNotAfter` from several keyrings and roots (check 0). | 34 |
 | [policy/policy.ts](../poc-sdks/typescript/core/src/policy/policy.ts) | How the owner builds a tree: random slots, a fresh `rootId`, and each service's proof bundle. | 106 |
 | [verify/reason.ts](../poc-sdks/typescript/core/src/verify/reason.ts) | The codes as types; only the live order's belong to this sitting. | 131 |
-| **Total** | | 3,628 |
+| **Total** | | 3,630 |
 
 ## Influence and the owner-aware rule
 
@@ -114,7 +114,7 @@ call is checked against.
 
 | Read | What to look for | Lines |
 |---|---|---|
-| [sessions.md](../poc-sdks/spec/sessions.md) | The handshake over MCP and over HTTP, the session id, status and unsafe sessions, the server's decision, recorded handshakes, and the boundary between organisations. | 508 |
+| [sessions.md](../poc-sdks/spec/sessions.md) | The handshake over MCP and over HTTP, the session id, status and unsafe sessions, the server's decision, recorded handshakes, and the boundary between organisations. | 509 |
 | [wire.md: The reply certificate](../poc-sdks/spec/wire.md#the-reply-certificate) | The policy key's statement that an entry service's key may sign a reply. | 54 |
 | [session/session.ts](../poc-sdks/typescript/core/src/session/session.ts) | The request and reply, the session id, the reply's signature and the session's status. | 349 |
 | [session/request.ts](../poc-sdks/typescript/core/src/session/request.ts) | Reading and building a request, and the replacement request with no root. | 61 |
@@ -124,7 +124,7 @@ call is checked against.
 | [session/requirement.ts](../poc-sdks/typescript/core/src/session/requirement.ts) | What a client requires of the server's extensions, and whether it calls after the reply. | 50 |
 | [session/server-gate.ts](../poc-sdks/typescript/core/src/session/server-gate.ts) | The tools an unsafe session refuses. | 17 |
 | [stamp/origin.ts](../poc-sdks/typescript/core/src/stamp/origin.ts) | A run's origin stamp for one session. | 27 |
-| **Total** | | 1,251 |
+| **Total** | | 1,252 |
 
 ## The MCP binding in TypeScript
 
@@ -135,7 +135,7 @@ handshake's MCP form is in the sessions sitting's spec row.
 
 | Read | What to look for | Lines |
 |---|---|---|
-| [wire.md: MCP](../poc-sdks/spec/wire.md#mcp) | How a call carries its chain over MCP, and a result its attestation. | 40 |
+| [wire.md: MCP](../poc-sdks/spec/wire.md#mcp) | How a call carries its chain over MCP, and a result its attestation. | 41 |
 | [verification.md: The MCP server and client](../poc-sdks/spec/verification.md#the-mcp-server-and-client) | The server's checks of a call and the client's of a response, around the live order. | 71 |
 | [mcp/src/index.ts](../poc-sdks/typescript/mcp/src/index.ts) | The package's exports. | 10 |
 | [mcp/src/meta.ts](../poc-sdks/typescript/mcp/src/meta.ts) | The `_meta` names a call and a result carry, and the handshake's method. | 20 |
@@ -146,7 +146,7 @@ handshake's MCP form is in the sessions sitting's spec row.
 | [mcp/src/client.ts](../poc-sdks/typescript/mcp/src/client.ts) | Opening a session and replacing one, stamping a call, and reading a result and what it adds to influence. | 394 |
 | [mcp/src/server.ts](../poc-sdks/typescript/mcp/src/server.ts) | The server's checks of its own policy, the handshake, `McpServerSession.checkCall` and its response stamps, and `handleToolCall`. | 489 |
 | [policy/own-material.ts](../poc-sdks/typescript/core/src/policy/own-material.ts) | `checkOwnMaterial`, the server's checks of its own keyring and root, signature then window, before it serves; and the warnings when one nears expiry. | 77 |
-| **Total** | | 1,348 |
+| **Total** | | 1,349 |
 
 ## Response attestation
 
@@ -178,10 +178,10 @@ How a record set is checked after the fact, with recorded times in place of a cl
 
 | Read | What to look for | Lines |
 |---|---|---|
-| [verification.md: Offline verification](../poc-sdks/spec/verification.md#offline-verification) | How the offline order differs from the live one, and how a recorded call and a recorded local step are checked. | 69 |
+| [verification.md: Offline verification](../poc-sdks/spec/verification.md#offline-verification) | How the offline order differs from the live one, and how a recorded call and a recorded local step are checked. | 71 |
 | [offline/verify-offline.ts](../poc-sdks/typescript/core/src/offline/verify-offline.ts) | The offline order, reusing the live checks; recorded times in place of a clock. | 139 |
 | [offline/records.ts](../poc-sdks/typescript/core/src/offline/records.ts) | A recorded handshake's session and its limits, and a record set's spent nonce keys. | 146 |
-| **Total** | | 354 |
+| **Total** | | 356 |
 
 ## Local steps
 
@@ -208,7 +208,7 @@ sitting's spec row.
 | Read | What to look for | Lines |
 |---|---|---|
 | [wire.md: HTTP](../poc-sdks/spec/wire.md#http) | The headers a request and a response carry. | 60 |
-| [verification.md: HTTP requests and responses](../poc-sdks/spec/verification.md#http-requests-and-responses) | The receiver's and the caller's checks around the live order, and who attests. | 190 |
+| [verification.md: HTTP requests and responses](../poc-sdks/spec/verification.md#http-requests-and-responses) | The receiver's and the caller's checks around the live order, and who attests. | 191 |
 | [verification.md: Modes and refusals](../poc-sdks/spec/verification.md#modes-and-refusals) | Enforce and audit, and what a refusal carries. | 48 |
 | [spec: The HTTP rules in http-v4.json](../poc-sdks/spec/README.md#the-http-rules-in-http-v4json) | The rules the HTTP vectors pin, kind by kind. | 109 |
 | [wire/doc.go](../poc-sdks/go/paztporthttp/wire/doc.go) | The package's overview. | 29 |
@@ -235,4 +235,4 @@ sitting's spec row.
 | [unsafe.go](../poc-sdks/go/paztporthttp/unsafe.go) | The endpoints an unsafe session refuses. | 29 |
 | [boundary/doc.go](../poc-sdks/go/paztporthttp/boundary/doc.go) | The egress's steps, in order. | 58 |
 | [boundary/egress.go](../poc-sdks/go/paztporthttp/boundary/egress.go) | The egress: the session, the boundary stamp and blinded influence. | 675 |
-| **Total** | | 3,606 |
+| **Total** | | 3,607 |

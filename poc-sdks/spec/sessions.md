@@ -53,10 +53,11 @@ whose `clientKeyring`, is a malformed [key text](wire.md#suites), whose `clientK
 string or empty, or whose `clientKeyringNotAfter` or `clientRoot.notAfter` is missing or not an integer in
 [0, 2^53 − 1] (`null` included), with JSON-RPC error `-32602` (Invalid params), and open no session. A key text in
 a suite the server does not implement is not malformed: the request reads, and the key verifies nothing
-([Status](#status)). It MUST also open none when the nonce is not 16 bytes or the client root's `sig` is not
-canonical base64url, and MUST answer that with a JSON-RPC error other than `-32601`, so the client takes its
-replacement path ([below](#the-clients-check-of-the-reply)). The length of a root's `sig` is not checked here: one
-of the wrong length for its key's suite is a signature that does not verify
+([Status](#status)). An empty `clientKeyringSig` is refused as a missing one is: the member is required, and that is
+a rule on its presence, not on a signature's length. It MUST also open none when the nonce is not 16 bytes or the
+client root's `sig` is not canonical base64url, and MUST answer that with a JSON-RPC error other than `-32601`, so
+the client takes its replacement path ([below](#the-clients-check-of-the-reply)). The length of a root's `sig` is
+not checked here: one of the wrong length for its key's suite is a signature that does not verify
 ([The session id](#the-session-id)). A request that opens no session leaves the connection's current session,
 if any, in place: the TypeScript server fails before it replaces it.
 
@@ -148,7 +149,7 @@ the outcome:
    Then, in both forms: an `"attested"` reply has both roots non-null; `sess` equals the session id the client
    derives from its own request and the reply; and `serverRoot`, when present, verifies under the pinned key and
    `now <= serverRoot.notAfter`. A server root whose `sig` is not canonical base64url gives no session id, so the
-   reply fails here. The length of that `sig` is not checked apart: one of the wrong length does not verify.
+   reply fails here. The length of that `sig` is not checked on its own: one of the wrong length does not verify.
 4. `status` is `"attested"`: the session is attested. Otherwise it is unsafe (`UNSAFE`).
 5. When the session is attested and the client's configuration requires extensions of this server, each of them
    is in `extensions` (`EXTENSION_REQUIRED`).

@@ -208,7 +208,7 @@ the parent's answer.
 | An event's envelope | The responder ([Receiving an event](verification.md#receiving-an-event)) | `MALFORMED_ENVELOPE` |
 | An event | The responder, from the envelope's `payload` ([Receiving an event](verification.md#receiving-an-event)) | `MALFORMED_EVENT`; an event whose only fault is an absent or `null` `eventId` is `NO_EVENT_ID` |
 | A chain | A verifier, live or offline ([check 1](verification.md#the-live-order)), from an HTTP header or MCP `_meta` | `CHAIN_MISSING` |
-| A proof | A verifier, live or offline ([checks 8b and 12](verification.md#the-live-order)) | None: no proof was received, so a stamp that commits to one fails check 8b (`PROOF_MISMATCH`), and otherwise the route is not proven (`PATH_NOT_ALLOWED`) |
+| A proof | A verifier, live or offline ([checks 8b and 12](verification.md#the-live-order)) | None. A proof reads when it passes step 1 of the [proof checks](#proof-object). One that fails it is no proof received, so a stamp that commits to one fails check 8b (`PROOF_MISMATCH`), and otherwise the route is not proven (`PATH_NOT_ALLOWED`). A proof inside an MCP attestation is read as part of it (`CHAIN_MISSING`) |
 | The blocks | A verifier, live or offline ([check 9a](verification.md#the-live-order)), from an HTTP header or MCP `_meta`; and over HTTP every service about to serve a request it did not verify, which applies check 9a itself ([A service never serves a request whose blocks fail check 9a](verification.md#http-requests-and-responses)) | `EXTENSION_MISMATCH` |
 | A response attestation | A client, from an HTTP header or MCP `_meta` ([HTTP](verification.md#http-requests-and-responses), [MCP](verification.md#the-mcp-server-and-client)) | `CHAIN_MISSING` |
 | A verdict (MCP profile) | A client, from MCP `_meta` ([the verdict rule](verification.md#the-mcp-server-and-client)) | `UNKNOWN`, a refusal |
@@ -381,7 +381,7 @@ order, whatever order they are shown in here.
 | `bind` | string | The binding of what this hop sent. See [Bindings](#bindings). |
 | `ext` | string | The commitment to this stamp's [block](#blocks), the claims its signer attaches: `""` for the empty block `{"items":{},"requires":[]}`, otherwise `b64url(H(utf8(JCS(block))))`. |
 | `proof` | string | The commitment to the route proof its signer sends with it: `""` when it sends none, otherwise `b64url(H(utf8(JCS(proof object))))`. See [the proof commitment](#the-proof-commitment). |
-| `prev` | string | `""` at the origin, otherwise the hash of the stamp before it: `b64url(H(utf8("paztport-prev\n") ‖ sigBytes))`, with `sigBytes` that stamp's `sig`, decoded. See [Chains](#chains). |
+| `prev` | string | `""` at the origin, otherwise the hash of the `sig` of the stamp before it: `b64url(H(utf8("paztport-prev\n") ‖ sigBytes))`, with `sigBytes` that stamp's `sig`, decoded. See [Chains](#chains). |
 | `sig` | string | `b64url` of the signature, by `svc`'s key and that key's [suite](#suites), over the signed bytes. |
 
 The signed bytes are:
@@ -408,13 +408,13 @@ hold a quote, a newline and a `|`, and the signatures of an origin stamp, a call
 A stamp's `proof` commits to the route proof its signer sends with it, the proof for the [route](#routes) that ends
 at the stamp's own `rcv`. It is `""` when the signer sends no proof, and otherwise
 `b64url(H(utf8(JCS(proof object))))`, the form of `ext`. A [proof object](#proof-object) is read as wire bytes, so
-its JCS bytes are exactly the bytes its token decodes to.
+its JCS bytes are exactly the bytes it travelled as.
 
 - **A stamp that commits:** an HTTP caller's or origin's, an MCP call's, an egress's boundary stamp, a local step's
   whose route is listed, and in an MCP response chain the stamp that hands to the last signer, the entry service's
   in a server of two hops, beside which the server sends the proof for its own route.
-- **A stamp that holds `""`:** every response stamp, over HTTP and MCP, a run's origin stamp, which the MCP profile
-  mints with no proof, and a local step's whose route is not listed.
+- **A stamp that holds `""`:** any stamp whose signer sends no proof: every response stamp, over HTTP and MCP, a
+  run's origin stamp, which the MCP profile mints with no proof, and a local step's whose route is not listed.
 
 [Carrying a chain](#carrying-a-chain) says it for each transport. A signer MUST NOT send a proof with a stamp that
 does not commit to it.
@@ -458,7 +458,7 @@ A chain is an array of stamps, **origin first**. It travels as its JCS bytes and
   `sigBytes` the bytes stamp *i − 1*'s `sig` decodes to. A `sig` reads only in its canonical encoding, so those
   bytes are the only ones. Because each signature covers `prev`, removing, reordering or inserting a stamp breaks a
   signature or a link. `prev` is a hash so that a chain holds each signature once, whatever length its suite gives
-  it, and the prefix keeps that hash apart from every other hash in this spec.
+  it, and the prefix names what is hashed.
 - **Shared values.** Every stamp carries the origin's `rid`. Every stamp carries the session's `sess`.
 - **Receivers.** Stamp *i*'s `rcv` MUST be stamp *i + 1*'s `svc`, or that `svc`, then `#`, then an
   [operation](#operations) name, which is a route node that holds no `#`, as an operation table's `name` is. The
@@ -644,8 +644,9 @@ A member that is not a string is read as a token that does not read, and gets it
 `resultHash` is the result binding of the result it rides on. The attestation is a wire object with exactly the
 members `blocks`, `chain`, `proof` and `resultHash`: its `chain` is read as a [chain](#chains), its `blocks` as an
 array of [blocks](#blocks), and its `proof` as a [proof object](#proof-object). An attestation with another
-member, one whose `blocks` does not read as an array of blocks, or one whose bytes are not its canonical bytes,
-does not read (`CHAIN_MISSING`). `blocks` holds one block per stamp of `chain`, in chain order: a `blocks` with
+member, one whose `blocks` does not read as an array of blocks, one whose `proof` fails step 1 of the
+[proof checks](#proof-object), or one whose bytes are not its canonical bytes, does not read (`CHAIN_MISSING`).
+`blocks` holds one block per stamp of `chain`, in chain order: a `blocks` with
 another count than the chain's stamps, or a block that does not match its stamp's `ext`, reads, and is refused
 by [check 9a](verification.md#the-live-order) (`EXTENSION_MISMATCH`). The attestation's `proof` is for the server's
 own route, which ends at the response chain's last signer, so the stamp that hands to that signer
@@ -755,6 +756,8 @@ verifier's pinned roots like this, and any failure is "not proven":
 4. Starting from `w = H(0x00 ‖ salt ‖ utf8(route))`, for each level *i*: `w = H(0x01 ‖ w ‖ sibling[i])` when
    `dirs[i]` is `L`, else `w = H(0x01 ‖ sibling[i] ‖ w)`.
 5. `w` equals that root's bytes.
+
+A proof that passes step 1 reads; steps 2 to 5 decide only whether it proves.
 
 The verifier need not check the depth: the root commits to the tree's shape, and the domain prefixes stop a
 shorter or longer path from reaching it.
