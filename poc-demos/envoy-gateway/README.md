@@ -5,9 +5,11 @@ cluster. A Go `ext_proc` processor stamps each request as the origin service `ed
 [java-mesh](../java-mesh/README.md) services `orders` and `payment` verify it. The idea and the concepts are in the
 [root README](../../README.md).
 
-The processor stamps protocol version 4, which the java-mesh services it deploys read. Its behavioural checks pass on
-version 4 (12 passed, 0 failed, on 2026-11-16). The measurements recorded below were made while it stamped version 3,
-before the Go SDK moved to version 4.
+The processor stamps protocol version 5, which the java-mesh services it deploys read. Its behavioural checks last
+passed on version 4 (12 passed, 0 failed, on 2026-11-16); they have not yet been run on version 5. The measurements
+recorded below were taken at an earlier wire version, while the processor stamped version 3, and are kept as recorded.
+Since then a stamp has changed: in version 5 its `prev` is a hash of the signature before it, it has a member `proof`
+that commits to the route proof sent with it, and its signed bytes name the key's signature suite.
 
 This is the proof of concept, its behavioural checks, the harness for its measurements (see
 [Measuring it](#measuring-it)), and what one full run of them showed: the answers first, then the
@@ -195,7 +197,7 @@ and the difference.
 | `edge` | The whole edge, `orders` and `payment` with Paztport installed against the same images without it (the starter excluded, on the route `orders-plain`), alternated at `EDGE_RATE` (500/s), each switch a rollout; then the route `orders` ramped past what it sustains (`EDGE_STAGES`), and overloaded at `EDGE_OVERLOAD_RATE` (3000/s) from 6000 k6 users (the rate × 2 s) in a 4Gi pod. See `measure/load.sh`. |
 | `failure` | The edge under steady load while the processor fails, one constant-rate run a case with the fault 10 s into it: on `echo` at `FAILURE_RATE`, a processor container killed, a replica slowed on its gRPC port and then as a whole pod, every replica gone (Envoy routing to the pods, then to the Service), and the processor rolled; then, on `orders` at `FAILURE_ORDERS_RATE`, an `orders` container killed. See `measure/failure.sh`. |
 | `gotchas` | Two routes an operator could add that undo what the stamp is for: a `URLRewrite` applied after the processor stamped the path, refused `BINDING_MISMATCH`; and a retry on 5xx, with `payment` scaled to 0, which sends `orders` the same stamp again (the finding, per rid). See `measure/rollout.sh`. |
-| `observe` | What the processor and the backends count of a steady run on `orders` at `CHANGE_RATE`; then a scan of every line the processor logged for a request's markers, a stamp's values and the edge's key, with what Envoy's and the backends' logs hold of them as findings. See `measure/rollout.sh`. |
+| `observe` | What the processor and the backends count of a steady run on `orders` at `CHANGE_RATE`; then a scan of every line the processor logged for a request's markers, a stamp's values and the edge's key, with what Envoy's and the backends' logs hold of them as findings. The key is looked for in six encodings: the text of `edge.key`, which is key text (`ed25519.` then the PKCS #8 DER in base64url), that text without its suite, the DER in standard base64, and the 32-byte private key in base64url, standard base64 and hex. The recorded run, whose key file held no suite, looked for five. See `measure/rollout.sh`. |
 | `rollout` | Paztport adopted under load in the order production takes, on a route of its own (`orders-adopt`): the processor mapped, then attached, then `orders` and `payment` rolled straight into enforce; then a request straight to `orders`, past the Gateway, refused `CHAIN_MISSING`. After each step it prints the backends' counters, the starter's retries of calls that never connected (`paztport.outbound.retry`, by failure and outcome) beside the requests and responses, and whether any request reached a backend without a stamp, or reached its receiver twice. See `measure/rollout.sh`. |
 | `route` | Route changes under steady load on `orders` at `CHANGE_RATE`: a new URL on `orders` (`orders-shop`), then a new service path, `edge/payment`, on a rebuilt policy, rolled out in three overlap steps and then the old way, side by side; each step's traces show whether any request reached a backend without a stamp, or reached its receiver twice. See `measure/change.sh`. |
 | `rotation` | The edge's key rotated (`policy-tool --rotate edge`) under the same load, in three overlap steps; then a stamp under the new key accepted while the backends' keyring is still the old, and one under the old refused once it is unpinned. Each step's traces show whether any request reached a backend without a stamp, or reached its receiver twice. See `measure/change.sh`. |
@@ -266,7 +268,12 @@ macOS and Linux; on Windows use WSL.
 | `chart/` | the Helm chart: everything Paztport adds to a cluster that already runs Envoy Gateway |
 
 `material.sh` refuses to write over an existing `out/`; `--fresh` makes everything again. `PAZTPORT_POLICY_DAYS` sets
-how long the keyring and the policy root last (default 7 days).
+how long the keyring and the policy root last (default 7 days). Every signature key it writes is
+[key text](../../poc-sdks/spec/wire.md#suites), the suite's name, a dot, then base64url (`ed25519.MCow…`): `edge.key`,
+`orders.key`, `payment.key`, `policy.key`, the pin `policy.pub` and each key in `keyring.json`. An `out/` made for an
+earlier wire version holds keys with no suite, which the processor, the backends and the policy tool all refuse. So
+`material.sh`, `envoy-gateway.sh up` and `measure.sh` each stop when the pin in `out/keys` is not key text, changing
+nothing, and name `material.sh --fresh`; `./run envoy-gateway` runs that itself, so it never meets such an `out/`.
 
 ## The processor
 
@@ -283,8 +290,8 @@ certificates take a pod roll.
 | `PROCESSOR_ADMIN_LISTEN` | `:9090` | the admin port's address: `/metrics`, `/readyz`, `/livez` |
 | `PROCESSOR_TLS_CERT`, `PROCESSOR_TLS_KEY` | | the processor's server certificate and its key, in PEM |
 | `PROCESSOR_CLIENT_CA` | | the CA the edge's client certificate must chain to, in PEM |
-| `PROCESSOR_KEY` | | the edge's private key, `edge.key` |
-| `PROCESSOR_PIN` | | the pinned policy key, `policy.pub` |
+| `PROCESSOR_KEY` | | the edge's private key, `edge.key`, a key text |
+| `PROCESSOR_PIN` | | the pinned policy key, `policy.pub`, a key text |
 | `PROCESSOR_KEYRINGS`, `PROCESSOR_ROOTS` | | the keyring and root files, each a comma-separated list, so an old and a new one can overlap |
 | `PROCESSOR_BUNDLE` | | the edge's proof bundle, `proofs-edge.json` |
 | `PROCESSOR_ROUTES` | | the routes file: one `<namespace>/<httproute>=<receiver>` a line |
@@ -465,7 +472,7 @@ machine through `kubectl port-forward`. Each check prints what it saw: status co
 | 4 | the responses from the Gateway in checks 1 and 3 carry no `X-Path-` header, although `orders` attests each response with one |
 | 5 | a request on `orders-unmapped` is refused by the processor with its own 403, and `orders` logs nothing |
 | 6 | the pod `checks` cannot open a connection to the processor's gRPC port, though its admin port answers, and a client certificate for `orders` is refused in the processor's handshake |
-| 7 | a stamp taken from the processor (with the edge's certificate, as Envoy) and sent to `orders` from a pod presenting `payment`'s certificate is refused `403 PEER_MISMATCH`: a stolen stamp is good only on Envoy's own connections |
+| 7 | a stamp taken from the processor (with the edge's certificate, as Envoy) and sent to `orders` from a pod presenting `payment`'s certificate is refused `403 PEER_MISMATCH`: a stolen stamp is good only on Envoy's own connections. The check sends the stamp with the `X-Path-Proof` the processor gave with it, which the stamp commits to; without it the refusal would be `PROOF_MISMATCH`, an earlier check |
 | 8 | `orders`' and `payment`'s `/actuator/prometheus` count the requests they served as verified in enforce mode, and the processor's `/metrics` the requests it stamped |
 | 9 | an HTTP/2 request of headers and trailers, with no body, is refused by the processor with its own 500, and never reaches `orders` |
 | 10 | a refused request sent with `X-Forwarded-For: 203.0.113.9` has its event name the pod's own address as the peer's instance |

@@ -25,6 +25,7 @@ cmd_up() {
     exit 1
   fi
   [ -d "$KEYS" ] && [ -d "$POLICY" ] || { echo "no keys in $here/out: run material.sh first" >&2; exit 1; }
+  ! stale_keys "$here/out" || exit 1
   echo "== building the images (processor, orders, payment)"
   quietly "building the images" build_images
   echo "== making the kind cluster $CLUSTER"

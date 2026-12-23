@@ -3,6 +3,7 @@
 #
 # What envoy-gateway.sh and measure.sh share: the names, the cluster and its material, the chart and the routes, the
 # waits, and the log and metrics readers. Each sources it; it sets here (this directory) and repo, and runs nothing.
+# material.sh sources it too, for the check that the keys in out/ are this wire version's (stale_keys).
 # Every kubectl and helm call names the cluster's own context, so no other cluster is touched.
 # shellcheck shell=bash
 
@@ -38,6 +39,26 @@ quietly() { # what command... : runs a setup step with its output hidden, but st
     printf '%s\n' "$out" | tail -n 30 >&2
     exit 1
   fi
+}
+
+# is_key_text <file>: the file holds one key text (spec wire.md, Suites): a suite's name, a dot, then base64url, with
+# nothing but whitespace around it. A key written for an earlier wire version names no suite, so it is not one.
+is_key_text() {
+  [ "$(grep -c '[^[:space:]]' "$1")" = 1 ] &&
+    grep -Eq '^[[:space:]]*[a-z0-9]+(-[a-z0-9]+)*\.[A-Za-z0-9_-]+[[:space:]]*$' "$1"
+}
+
+# stale_keys <outDir>: true, with one message, when the policy pin in <outDir>/keys is not key text: the material
+# there was made for an earlier wire version, and the processor, orders, payment and the policy tool all refuse it.
+# It deletes nothing; the message gives the command that makes the material again.
+stale_keys() {
+  local pin="$1/keys/policy.pub" again="poc-demos/envoy-gateway/material.sh --fresh"
+  [ -f "$pin" ] || return 1
+  ! is_key_text "$pin" || return 1
+  [ "$1" = "$here/out" ] || again="$again '$1'"
+  echo "$pin is not key text (<suite>.<base64url>): the keys in $1 were made for an earlier wire version, which" \
+    "this one refuses. Nothing was changed. Make new keys and a new policy with $again, which deletes that" \
+    "directory and writes it again (./run envoy-gateway builds the jars it needs and runs it)." >&2
 }
 
 cluster_exists() {

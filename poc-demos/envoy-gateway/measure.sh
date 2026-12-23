@@ -141,6 +141,7 @@ elif cluster_exists; then
   exit 1
 fi
 [ -d "$KEYS" ] && [ -d "$POLICY" ] || { echo "no keys in $here/out: run material.sh first" >&2; exit 1; }
+! stale_keys "$here/out" || exit 1
 
 RUN_DIR="$here/measurements/$(date -u +%Y%m%dT%H%M%SZ)"
 # A directory of its own, never one an earlier run made, so that no run reads or writes another's results, or the

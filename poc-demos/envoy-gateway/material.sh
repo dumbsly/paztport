@@ -11,13 +11,16 @@
 # outDir defaults to out/ beside this script. It must not exist already: the keys it holds are the ones the cluster
 # was set up with, so they are never replaced by accident. --fresh deletes it first and makes everything again;
 # it refuses a path that is not a directory, /, this repository's root, $HOME, and any directory holding either.
+# An outDir whose keys were made for an earlier wire version is refused the same way, with a message that says so
+# and names --fresh: this version's tools and services read none of them.
 # PAZTPORT_POLICY_DAYS (default 7) says how long the keyring and the policy root vouch for the keys.
 # PAZTPORT_JAVA names the java to run the jars with (./run passes the JDK Maven uses); otherwise java on the PATH.
 #
 # Writes <outDir>/keys (keygen: edge, orders and payment, a server certificate for the processor, a client
 # certificate for the checks) and <outDir>/policy (policy-tool: the signed root and the proof bundles).
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=lib.sh
+. "$(dirname "$0")/lib.sh"
 sdk="$here/../../poc-sdks/java/tools"
 java="${PAZTPORT_JAVA:-java}"
 
@@ -31,6 +34,7 @@ out="$here/out"
 
 if [ -e "$out" ]; then
   if [ "$fresh" != true ]; then
+    ! stale_keys "$out" || exit 1
     echo "$out exists; the cluster's keys are in it. Use --fresh to make new ones." >&2
     exit 1
   fi

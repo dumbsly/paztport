@@ -539,20 +539,27 @@ observe_load() {
   reasons_added "$r_before" "$r_after"
 }
 
-# edge_key_needles: the edge's key from the material this run used (out/keys/edge.key, which every processor pod
-# mounts: the baseline shows it), as "<name>\t<text>" lines in each form a log could hold it: the file's text, its
-# DER in standard base64, and the private key itself (the last 32 bytes of the PKCS #8 DER) in base64url, standard
-# base64 and hex.
+# edge_key_needles [file]: the edge's key from the material this run used (out/keys/edge.key, which every processor
+# pod mounts: the baseline shows it; or the file named), as "<name>\t<text>" lines in each form a log could hold it:
+# the file's text, which is key text (the suite's name, a dot, then the PKCS #8 DER in base64url); the text after the
+# suite; that DER in standard base64; and the private key itself (the last 32 bytes of the DER) in base64url,
+# standard base64 and hex. The suite is taken off before the DER is decoded: with it the decoder either fails or,
+# where it skips the dot, gives other bytes, and the scan would then look for a key that is not the edge's. A file
+# that holds no suite gives the first two forms as one line.
 edge_key_needles() {
   python3 -c 'import base64, sys
 text = open(sys.argv[1]).read().strip()
-der = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+encoded = text.partition(".")[2] or text
+der = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
 seed = der[-32:]
-for name, value in (("the edge key file'"'"'s text", text),
-                    ("the edge key'"'"'s DER in base64", base64.b64encode(der).decode()),
-                    ("the edge key in base64url", base64.urlsafe_b64encode(seed).decode().rstrip("=")),
-                    ("the edge key in base64", base64.b64encode(seed).decode()), ("the edge key in hex", seed.hex())):
-    print("%s\t%s" % (name, value))' "$KEYS/edge.key"
+forms = [("the edge key file'"'"'s text", text)]
+if encoded != text:
+    forms.append(("the edge key text, less its suite", encoded))
+for name, value in forms + [("the edge key'"'"'s DER in base64", base64.b64encode(der).decode()),
+                            ("the edge key in base64url", base64.urlsafe_b64encode(seed).decode().rstrip("=")),
+                            ("the edge key in base64", base64.b64encode(seed).decode()),
+                            ("the edge key in hex", seed.hex())]:
+    print("%s\t%s" % (name, value))' "${1:-$KEYS/edge.key}"
 }
 
 # pod_logs_copy <namespace> <selector> <file>: every line every container of the pods the selector picks wrote, as
