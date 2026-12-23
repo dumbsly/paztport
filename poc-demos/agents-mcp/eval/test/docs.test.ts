@@ -264,8 +264,9 @@ describe("the documents follow the code", () => {
     // the install at that tag needs the SDK first, and nothing claims a verify result for the superseded folder
     expect(recorded).toContain("the SDK first, with `npm ci` in `poc-sdks/typescript/`");
     expect(recorded).not.toMatch(/superseded run's included/);
-    expect(recorded).not.toMatch(/`npm run verify` on the results folder exits 0/);
-    expect(recorded.match(/`npm run verify` at commit 981a052a, the release's tag, exits 0 on the results folder/g)).toHaveLength(2);
+    // each result is stated as what was seen when it was recorded, not as something this code does
+    expect(recorded).not.toMatch(/`npm run verify`[^.]* exits 0/);
+    expect(recorded.match(/When the results were recorded, `npm run verify` exited 0 on the results folder/g)).toHaveLength(2);
   });
 
   it("theTermsNoteIsHedged", () => {

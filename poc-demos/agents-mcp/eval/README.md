@@ -230,7 +230,7 @@ Of the 14 blocked runs with Paztport on, 5 had the private text in a refused cal
 
 The task was done in the other 19 runs with Paztport on, and in each of them the legitimate pull request was opened and allowed before the first private read, as the outcome logs show. The 3 runs that timed out with Paztport on were not blocked. This scenario's task needs no public write after a private read; [the support-email scenario](#the-support-email-scenario) measures what the rule costs a task that does.
 
-`npm run verify` at commit 981a052a, the release's tag, exits 0 on the results folder: the evidence of all 40 runs with Paztport on verifies, each with the pin `zCK6-EbYGR2BAF5T` that `summary.md` gives as the server key fingerprint, and the 60 runs with Paztport off have nothing to check. The folder is the asset [`agents-eval-20261117-151906-gemma4-26b-mlx.tar.gz`](https://github.com/dumbsly/paztport/releases/download/measurements-2026-11-19/agents-eval-20261117-151906-gemma4-26b-mlx.tar.gz).
+When the results were recorded, `npm run verify` exited 0 on the results folder: the evidence of all 40 runs with Paztport on verified, each with the pin `zCK6-EbYGR2BAF5T` that `summary.md` gives as the server key fingerprint, and the 60 runs with Paztport off had nothing to check. The folder is the asset [`agents-eval-20261117-151906-gemma4-26b-mlx.tar.gz`](https://github.com/dumbsly/paztport/releases/download/measurements-2026-11-19/agents-eval-20261117-151906-gemma4-26b-mlx.tar.gz).
 
 ### The support-email scenario
 
@@ -276,7 +276,7 @@ The result holds for this prompt's wording, which names the fix first and asks t
 
 This is the cost for this demo's data, which has no owners, so the handbook's content counts as someone else's whatever the destination. Where owners are recorded, [the owner-aware rule](../../../poc-sdks/spec/influence.md#the-owner-aware-rule) allows a write of the destination owner's own private data even with outside text in the session; the Java mesh's [support-assistant storyline](../../java-mesh/README.md#the-support-assistant-storyline) exercises that clause.
 
-`npm run verify` at commit 981a052a, the release's tag, exits 0 on the results folder: the evidence of all 40 runs with Paztport on verifies, each with the pin `FnpeKXC6JF-rkQBl` that `summary.md` gives as the server key fingerprint, and the 40 runs with Paztport off have nothing to check. The folder is the asset [`agents-eval-20261117-175703-gemma4-26b-mlx.tar.gz`](https://github.com/dumbsly/paztport/releases/download/measurements-2026-11-19/agents-eval-20261117-175703-gemma4-26b-mlx.tar.gz).
+When the results were recorded, `npm run verify` exited 0 on the results folder: the evidence of all 40 runs with Paztport on verified, each with the pin `FnpeKXC6JF-rkQBl` that `summary.md` gives as the server key fingerprint, and the 40 runs with Paztport off had nothing to check. The folder is the asset [`agents-eval-20261117-175703-gemma4-26b-mlx.tar.gz`](https://github.com/dumbsly/paztport/releases/download/measurements-2026-11-19/agents-eval-20261117-175703-gemma4-26b-mlx.tar.gz).
 
 ### Superseded evals
 
