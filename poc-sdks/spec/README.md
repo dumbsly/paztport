@@ -20,7 +20,8 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as descr
 The protocol is version 5: a stamp carries `"v": 5`, and signs the bytes of `"paztport-stamp\n"`, the name of its
 key's signature suite and `\n`, then the JCS bytes of the stamp without its `sig`
 ([wire.md](wire.md#fields-and-signed-bytes)). Versions 1 to 4 were earlier revisions, and a verifier takes none of
-them. It travels over MCP and over HTTP; which SDK speaks which version is under [Conformance](#conformance).
+them. The protocol travels over MCP and over HTTP; which SDK carries it over which is under
+[Conformance](#conformance).
 
 The **core** attests the path a request took: stamps and the chains they form, routes and the operations on them,
 freshness, the binding of each stamp to what its hop sent and to the hop it was handed to, and replay. A
@@ -50,6 +51,10 @@ Design choices:
   request tree for each item, not once.
 - **One version.** A verifier, live or offline, takes only stamps whose `v` is 5. A chain holding any other `v`,
   an earlier version's included, is `CHAIN_MISSING`.
+- **Suites.** A key's text names its signature suite, and every signature covers that name. So a signature is
+  checked by the suite of the key it is checked under, a pin or a key from a signed keyring, and a signer cannot
+  choose another ([wire.md](wire.md#suites)). One suite, `ed25519`, exists. A key in a suite a verifier does not
+  implement verifies nothing, and a stamp under it is `BAD_SIGNATURE`.
 - **One byte form.** Every Paztport object travels as its JCS bytes, or as their base64url, its token, and is
   read strictly from those bytes by the implementation's own reader, never by a transport's JSON parser
   ([wire.md](wire.md#json)). So every implementation accepts and refuses the same bytes, and one signed object has
@@ -66,6 +71,11 @@ Design choices:
   a later hop cannot drop or alter a claim without failing [check 9a](verification.md#the-live-order) at every
   honest hop after it. A verifier that acts on no extension reads no item, and `influence`, with its owner-aware
   rule for public writes, is an extension, not part of the core.
+- **The proof commitment.** A stamp's `proof` commits to the route proof its signer sends with it.
+  [Check 8b](verification.md#the-live-order) matches the proof received to that commitment before the peer, the
+  nonce and the route, so a proof dropped or altered on the way is `PROOF_MISMATCH` and spends no nonce key, and a
+  call refused `PATH_NOT_ALLOWED` is one its last signer signed with that proof or with none
+  ([wire.md](wire.md#the-proof-commitment)).
 
 ## Conformance
 

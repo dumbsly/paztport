@@ -247,10 +247,11 @@ goes to the verifier's own logs and to its [events](wire.md#events), never to th
 - **`PATH_NOT_ALLOWED` is attributable. Without a peer a call's names the last signer, and a response's names no
   one.** A call (`receiverInRoute`) reaches check 12 only with exactly the proof, or the absence of one, that its
   last stamp committed to (check 8b). So no one who carried the request, or sent a captured one again, can have
-  dropped or altered the proof: the last signer sent a route the policy does not hold, or sent it with no proof. On
-  a response the stamp that committed is not the last: over HTTP it is the caller's own request stamp, and over MCP
-  the stamp that hands to the last signer. The last signer of a response signed for no proof, so its unproven route
-  names no one. With a peer the result names that peer, as every result of checks 1 to 12 does.
+  dropped or altered the proof: the last signer signed for a route the policy does not hold, with that proof or
+  with none. Who sent this copy of the request, without a peer, the result does not say. On a response the stamp
+  that committed is not the last: over HTTP it is the caller's own request stamp, and over MCP the stamp that hands
+  to the last signer. The last signer of a response signed for no proof, so its unproven route names no one. With a
+  peer the result names that peer, as every result of checks 1 to 12 does.
 - **`PROOF_MISMATCH` is attributable, though without a peer it names no one.** The proof received is not the one
   its stamp signed for, and a proof travels beside the chain, as the blocks do: whoever carried the request, or
   sent a captured one again, could have dropped or altered it, so no signer is at fault. With a peer the transport

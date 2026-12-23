@@ -159,9 +159,10 @@ an object's members, in a table, an example or a sentence, it says which members
 its bytes hold them in JCS order ([Canonical bytes](#canonical-bytes)).
 
 `json.json` pins all of it: `wire` reads bytes as a base64url token, `file` reads them as a file, `fileFormat` holds
-one file of each kind as it is written, and a proof bundle its reader refuses, and `jcs` (the MCP profile) holds hashed content as JCS writes it. Two more
-sections pin neighbours of JSON: `base64url` the [binary values](#encodings) a token is decoded from, and `bindings`
-the [bindings](#bindings) that refuse a lone surrogate. Its `about` says how to replay each section.
+one file of each kind as it is written, and a proof bundle its reader refuses, and `jcs` (the MCP profile) holds
+hashed content as JCS writes it. Two more sections pin neighbours of JSON: `base64url` the
+[binary values](#encodings) a token is decoded from, and `bindings` the [bindings](#bindings) that refuse a lone
+surrogate. Its `about` says how to replay each section.
 
 ### Carrying an object
 
@@ -318,21 +319,16 @@ exactly sees two.
 
 ## Keys and files
 
-Every signature key, public or private, is written as its [key text](#suites), in a file as in a message:
-
-| Key | Text |
-|---|---|
-| Public key | Its suite's name, `.`, then the base64url of the public key as the suite encodes it. For [`ed25519`](#the-ed25519-suite), `ed25519.` then the SubjectPublicKeyInfo DER. |
-| Private key | Its suite's name, `.`, then the base64url of the private key as the suite encodes it. For `ed25519`, `ed25519.` then the PKCS#8 DER. |
+A signature key is written in a file as it is in a message, as its [key text](#suites).
 
 The policy tools write these files, except the pins of the other side of a session, which whoever onboards that side
 writes (in the agents demo, its setup script). A key file holds one value, and readers trim surrounding whitespace: the
 space, horizontal tab, line feed and carriage return of JSON (RFC 8259), and no other character. A key surrounded by any
 other character, a no-break space or a byte order mark included, is not that key and is refused. A key file or a pin
 whose value is not key text is malformed, and its reader refuses it and names the file; one written for an earlier
-wire version, whose key names no suite, is such a file. Each JSON file
-(`keyring.json`, `reply-cert.json`, `root.json`, `proofs-<svc>.json` and `ops-<svc>.json`) is written in the
-[file format](#files), and read as [Files](#files) says: strictly, in any member order and spacing.
+wire version, whose key names no suite, is such a file. Each JSON file (`keyring.json`, `reply-cert.json`,
+`root.json`, `proofs-<svc>.json` and `ops-<svc>.json`) is written in the [file format](#files), and read as
+[Files](#files) says: strictly, in any member order and spacing.
 
 | File | Holds | Secret |
 |---|---|---|
@@ -344,7 +340,7 @@ wire version, whose key names no suite, is such a file. Each JSON file
 | `proofs-<svc>.json` | [A proof bundle](#proof-bundles-and-who-holds-what) | no, but it reveals its own routes |
 | `ops-<svc>.json` | [An operation table](#operations), copied by the policy tool from beside `paths.yaml` | no |
 | `policy.pub` | The policy public key that a mesh's own services pin, written by the Java keygen | no |
-| `boundary.key` | An egress's boundary key, as bare base64url: it keys a MAC, not a signature, so it is not key text and names no suite. It is an extension's file, whose rules are in [influence.md](influence.md#blinded-influence) | yes |
+| `boundary.key` | An egress's boundary key, as bare base64url, not [key text](#suites). It is an extension's file, whose rules are in [influence.md](influence.md#blinded-influence) | yes |
 | `<side>-policy.pub` | A pinned policy public key (`server-policy.pub`, `client-policy.pub`) | no |
 
 **Expiry.** The policy key stays offline, so a root or keyring it once signed can't be withdrawn, only left to
@@ -397,11 +393,12 @@ signs the bytes of
 `paztport-stamp\ned25519\n{"bind":"bind-2","ext":"","inst":"pi-é","prev":"prev-2","proof":"","rcv":"local:read","rid":"rid-1","sess":"","svc":"pi","ts":1767225600000,"v":5}`,
 with each `\n` the byte `0x0A` and `é` as `c3 a9`.
 
-`v5.json` pins the signed bytes of four stamps in `signingBytes`, each under the suite its case names: this example, a
-stamp whose strings hold a quote, a newline and a `|`, and this example again under a made-up suite, `ed25519-mldsa44`,
-whose name the bytes then carry. It pins the signatures of an origin stamp, a call's stamp and a response stamp in
-`signatures`, the link that follows a signature in `prev`, one of 2,484 bytes among them, and in `keyText` which
-texts are key texts, and for each that is, its suite and whether an implementation of `ed25519` can use it.
+`v5.json` pins the signed bytes of four stamps in `signingBytes`, each under the suite its case names: a stamp
+whose strings are all non-empty, this example, a stamp whose strings hold a quote, a newline and a `|`, and this example again under a made-up
+suite, `ed25519-mldsa44`, whose name the bytes then carry. `signatures` pins the signatures of an origin stamp, a
+call's stamp and a response stamp. `prev` pins the link that follows a signature, one of 2,484 bytes among them.
+`keyText` pins which texts are key texts and, for each that is, its suite and whether an implementation of `ed25519`
+can use it.
 
 ### The proof commitment
 
@@ -420,8 +417,8 @@ its JCS bytes are exactly the bytes it travelled as.
 does not commit to it.
 
 Why: a proof travels beside the chain, as the blocks do. Without the commitment whoever carried a request could drop
-or alter its proof, and the verifier, which holds no route list, could not tell that from a signer that sent a route
-the policy does not hold. With it a receiver judges a route only on the proof, or the absence of one, that the
+or alter its proof, and the verifier, which holds no route list, could not tell that from a signer that signed for a
+route the policy does not hold. With it a receiver judges a route only on the proof, or the absence of one, that the
 signer signed for ([check 8b](verification.md#the-live-order)). A verifier compares one stamp's `proof` alone, that
 of the stamp whose `rcv` ends the route. An earlier stamp committed to the proof for a shorter route, which a later
 hop never sees and cannot check; it is there because each signer signs what it sent.
@@ -951,14 +948,14 @@ renewing: it needs a new tree, a new `rootId` and new proof bundles.
 pin: a signed root, at its `notAfter` and 1 ms after, the largest `notAfter` and a renewed root, which verify; a
 tampered `notAfter`, a `notAfter` added to a signature made over
 `utf8("paztport-root\n") ‖ utf8("ed25519") ‖ 0x0A ‖ utf8(JCS({ "root": root, "rootId": rootId }))`, the root's signed
-bytes with `notAfter` left out, a root signed by
-another policy key and a keyring signature offered as a root signature, which fail; and a root with no `notAfter`,
-one whose `notAfter` is not an integer, one of 2^53 and one whose file writes it `1798761600000.0`, which a reader
-refuses, the first though its signature is the policy key's over those same bytes and the last though
-its value is the integer its signature is over. Three more fail: a root whose signature is the policy key's over the
-bytes with no suite line, as an earlier wire version signed them; one under a pin that holds the policy key's own
-bytes in a suite no implementation builds, signed by that key over the bytes naming that suite; and the signed root
-itself under that pin, which a verifier that dropped the pin's suite name would accept.
+bytes with `notAfter` left out, a root signed by another policy key and a keyring signature offered as a root
+signature, which fail; and a root with no `notAfter`, one whose `notAfter` is not an integer, one of 2^53 and one
+whose file writes it `1798761600000.0`, which a reader refuses, the first though its signature is the policy key's
+over those same bytes and the last though its value is the integer its signature is over. Three more fail: a root
+whose signature is the policy key's over the bytes with no suite line, as an earlier wire version signed them; one
+under a pin that holds the policy key's own bytes in a suite no implementation builds, signed by that key over the
+bytes naming that suite; and the signed root itself under that pin, which a verifier that dropped the pin's suite
+name would accept.
 
 ## The signed keyring
 
@@ -995,15 +992,14 @@ current key; `notAfter` is when it stops vouching for them. A retired key needs 
 and the largest `notAfter`, which verify; a tampered service key, a tampered `notAfter`, a `notAfter` added to a
 signature made over
 `utf8("paztport-keyring\n") ‖ utf8("ed25519") ‖ 0x0A ‖ utf8(JCS({ "policy": policy, "services": services }))`, the
-keyring's signed bytes with `notAfter` left out, and a root
-signature offered as a keyring signature, which fail; and a keyring with no `notAfter`, one whose `notAfter` is not
-an integer, one of 2^53, one whose file writes it `1798761600000.0` and one that names a service `a/b`, which a
-reader refuses, the first and the last though their signatures are the policy key's over those same bytes. It pins
-the key texts too: a keyring with a service key in a suite no implementation builds, and one whose `ed25519` bytes
-are not a key, which read and verify; one with a malformed service key and one with a malformed policy key, which a
-reader refuses though the policy key signed each; one signed over the bytes with no suite line; and two under a pin
-in a suite no implementation builds, one signed over the bytes naming that suite and one over the bytes naming
-`ed25519`, which fail.
+keyring's signed bytes with `notAfter` left out, and a root signature offered as a keyring signature, which fail;
+and a keyring with no `notAfter`, one whose `notAfter` is not an integer, one of 2^53, one whose file writes it
+`1798761600000.0` and one that names a service `a/b`, which a reader refuses, the first and the last though their
+signatures are the policy key's over those same bytes. It pins the key texts too: a keyring with a service key in a
+suite no implementation builds, and one whose `ed25519` bytes are not a key, which read and verify; one with a
+malformed service key and one with a malformed policy key, which a reader refuses though the policy key signed each;
+one signed over the bytes with no suite line; and two under a pin in a suite no implementation builds, one signed
+over the bytes naming that suite and one over the bytes naming `ed25519`, which fail.
 
 The Java and TypeScript SDKs' keygens write signed keyrings, by default valid for seven days, and both their
 policy tools sign roots, by default valid for seven days. The policy tools also re-sign the keyring on every

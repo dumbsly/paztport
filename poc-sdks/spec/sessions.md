@@ -244,9 +244,10 @@ reply's own `sig` is all the pin is asked for and the reply under the server's k
 same pair again for an entry-key reply whose keyring and certificate hold the entry key in a suite no implementation
 builds, a reply whose certificate holds the bytes of the keyring's `ed25519` entry key under another suite's name and
 one whose keyring holds the bytes of the certificate's `ed25519` key under another suite's name, the keyring and the
-certificate signed by the policy key and the reply by the entry key, a server root signature of 63 bytes, a server root `sig` that is not canonical base64url, and a nonce of 15
-bytes; and the genuine reply checked against a pin that holds its `ed25519` policy key's bytes under another suite's
-name, which is `PIN_MISMATCH`, since a key is compared as text.
+certificate signed by the policy key and the reply by the entry key, a server root signature of 63 bytes, a server
+root `sig` that is not canonical base64url, and a nonce of 15 bytes; and the genuine reply checked against a pin that
+holds its `ed25519` policy key's bytes under another suite's name, which is `PIN_MISMATCH`, since a key is compared as
+text.
 
 ### Over HTTP
 
@@ -336,12 +337,10 @@ root signature of 63 bytes among its cases.
 It does not cover `clientKeyringSig` or `clientKeyringNotAfter`: it binds the keyring itself, and the server
 checks the signature, over that window, before it attests.
 
-**A root signature of the wrong length.** No part of the handshake looks at the length of a root's `sig`. The id
-exists for a signature of any length, so a client root whose `sig` is not the length its key's suite gives is
-simply a root whose signature does not verify, and by [Status](#status) the session is unsafe. That is where the
-client would end in any case: a request that opens no session sends it to its replacement, which is unsafe. The
-rule is the same whatever suite the key is in, and whether or not the server implements it. A client treats the
-server root's `sig` the same way ([its check](#the-clients-check-of-the-reply)).
+**A root signature of the wrong length.** No part of the handshake looks at the length of a root's `sig`: one of
+another length than its key's suite gives is a signature that does not verify. For the client's root that makes the
+session unsafe ([Status](#status)), and for the server's the reply fails
+[the client's check](#the-clients-check-of-the-reply).
 
 Every stamp in the session carries `sess`, so a chain made for one session fails in any other.
 
@@ -461,7 +460,9 @@ MUST:
    chain that failed in audit mode, and an origin cannot be the egress for that request.
 2. Start a new chain at the boundary with exactly one stamp, the **boundary stamp**, signed with the egress
    service's own key, a key in the sender's signed keyring:
+   - `v`: `5`;
    - `svc`: the egress service;
+   - `inst`: the egress's instance, as it reports it;
    - `rid`: the internal chain's `rid`, unchanged;
    - `ts`: the time it signs;
    - `sess`: the id of the session the sender opened with the partner;
