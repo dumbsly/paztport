@@ -42,8 +42,8 @@ an add-on uses, its row says so.
 | [wire.md: The Merkle tree](../poc-sdks/spec/wire.md#the-merkle-tree) | Salted leaves, padding, the proof object and `rootId` (check 12). | 52 |
 | [wire.md: Routes](../poc-sdks/spec/wire.md#routes) | Which route a chain proves, and the route nodes a policy may hold. | 32 |
 | [wire.md: Operations](../poc-sdks/spec/wire.md#operations) | A receiver's handlers in its route, an operation's key, and the table a caller names them from. | 116 |
-| [wire.md: The signed root](../poc-sdks/spec/wire.md#the-signed-root) | What the policy key signs over the tree, and its window. | 38 |
-| [wire.md: The signed keyring](../poc-sdks/spec/wire.md#the-signed-keyring) | What the policy key signs over the services' keys, and its window. | 46 |
+| [wire.md: The signed root](../poc-sdks/spec/wire.md#the-signed-root) | What the policy key signs over the tree, and its window. | 41 |
+| [wire.md: The signed keyring](../poc-sdks/spec/wire.md#the-signed-keyring) | What the policy key signs over the services' keys, and its window. | 49 |
 | [wire.md: Proof bundles, and who holds what](../poc-sdks/spec/wire.md#proof-bundles-and-who-holds-what) | Which service holds which proof, and which party holds which key. | 47 |
 | [verification.md: Inputs](../poc-sdks/spec/verification.md#inputs) | What a verifier takes, and that every input comes from its own configuration or its transport, never from the request. | 34 |
 | [verification.md: The live order](../poc-sdks/spec/verification.md#the-live-order) | Checks 0 to 12, why they run in this order, and what a service is handed on `OK`. | 88 |
@@ -74,7 +74,7 @@ an add-on uses, its row says so.
 | [policy/validity.ts](../poc-sdks/typescript/core/src/policy/validity.ts) | A valid `notAfter`, and `policyNotAfter` from several keyrings and roots (check 0). | 34 |
 | [policy/policy.ts](../poc-sdks/typescript/core/src/policy/policy.ts) | How the owner builds a tree: random slots, a fresh `rootId`, and each service's proof bundle. | 110 |
 | [verify/reason.ts](../poc-sdks/typescript/core/src/verify/reason.ts) | The codes as types; only the live order's belong to this sitting. | 137 |
-| **Total** | | 3,890 |
+| **Total** | | 3,896 |
 
 ## Influence and the owner-aware rule
 
@@ -114,8 +114,8 @@ call is checked against.
 
 | Read | What to look for | Lines |
 |---|---|---|
-| [sessions.md](../poc-sdks/spec/sessions.md) | The handshake over MCP and over HTTP, the session id, status and unsafe sessions, the server's decision, recorded handshakes, and the boundary between organisations. | 514 |
-| [wire.md: The reply certificate](../poc-sdks/spec/wire.md#the-reply-certificate) | The policy key's statement that an entry service's key may sign a reply. | 56 |
+| [sessions.md](../poc-sdks/spec/sessions.md) | The handshake over MCP and over HTTP, the session id, status and unsafe sessions, the server's decision, recorded handshakes, and the boundary between organisations. | 522 |
+| [wire.md: The reply certificate](../poc-sdks/spec/wire.md#the-reply-certificate) | The policy key's statement that an entry service's key may sign a reply. | 57 |
 | [session/session.ts](../poc-sdks/typescript/core/src/session/session.ts) | The request and reply, whether a request opens a session, the session id over the hash of each root signature, the reply's signature and the session's status. | 389 |
 | [session/request.ts](../poc-sdks/typescript/core/src/session/request.ts) | Reading and building a request, and the replacement request with no root. | 63 |
 | [session/reply-builder.ts](../poc-sdks/typescript/core/src/session/reply-builder.ts) | The server's reply, attested or unsafe. | 75 |
@@ -124,7 +124,7 @@ call is checked against.
 | [session/requirement.ts](../poc-sdks/typescript/core/src/session/requirement.ts) | What a client requires of the server's extensions, and whether it calls after the reply. | 50 |
 | [session/server-gate.ts](../poc-sdks/typescript/core/src/session/server-gate.ts) | The tools an unsafe session refuses. | 17 |
 | [stamp/origin.ts](../poc-sdks/typescript/core/src/stamp/origin.ts) | A run's origin stamp for one session. | 27 |
-| **Total** | | 1,333 |
+| **Total** | | 1,342 |
 
 ## The MCP binding in TypeScript
 

@@ -161,7 +161,7 @@ an object's members, in a table, an example or a sentence, it says which members
 its bytes hold them in JCS order ([Canonical bytes](#canonical-bytes)).
 
 `json.json` pins all of it: `wire` reads bytes as a base64url token, `file` reads them as a file, `fileFormat` holds
-one file of each kind as it is written, and `jcs` (the MCP profile) holds hashed content as JCS writes it. Two more
+one file of each kind as it is written, and a proof bundle its reader refuses, and `jcs` (the MCP profile) holds hashed content as JCS writes it. Two more
 sections pin neighbours of JSON: `base64url` the [binary values](#encodings) a token is decoded from, and `bindings`
 the [bindings](#bindings) that refuse a lone surrogate. Its `about` says how to replay each section.
 
@@ -951,13 +951,16 @@ renewing: it needs a new tree, a new `rootId` and new proof bundles.
 
 `v5.json` pins the signed bytes and signatures in `root`, all for the client policy under the `client-policy`
 pin: a signed root, at its `notAfter` and 1 ms after, the largest `notAfter` and a renewed root, which verify; a
-tampered `notAfter`, a `notAfter` added to a signature made over `utf8(rootId ‖ "|" ‖ root)`, a root signed by
+tampered `notAfter`, a `notAfter` added to a signature made over
+`utf8("paztport-root\n") ‖ utf8("ed25519") ‖ 0x0A ‖ utf8(JCS({ "root": root, "rootId": rootId }))`, the root's signed
+bytes with `notAfter` left out, a root signed by
 another policy key and a keyring signature offered as a root signature, which fail; and a root with no `notAfter`,
 one whose `notAfter` is not an integer, one of 2^53 and one whose file writes it `1798761600000.0`, which a reader
-refuses, the first though its signature is the policy key's over `utf8(rootId ‖ "|" ‖ root)` and the last though
-its value is the integer its signature is over. Two more fail: a root whose signature is the policy key's over the
-bytes with no suite line, as an earlier wire version signed them, and one under a pin that holds the policy key's own
-bytes in a suite no implementation builds, signed by that key over the bytes naming that suite.
+refuses, the first though its signature is the policy key's over those same bytes and the last though
+its value is the integer its signature is over. Three more fail: a root whose signature is the policy key's over the
+bytes with no suite line, as an earlier wire version signed them; one under a pin that holds the policy key's own
+bytes in a suite no implementation builds, signed by that key over the bytes naming that suite; and the signed root
+itself under that pin, which a verifier that dropped the pin's suite name would accept.
 
 ## The signed keyring
 
@@ -992,14 +995,17 @@ current key; `notAfter` is when it stops vouching for them. A retired key needs 
 
 `v5.json` pins the signed bytes and signatures in `keyring`: a signed keyring, at its `notAfter` and 1 ms after,
 and the largest `notAfter`, which verify; a tampered service key, a tampered `notAfter`, a `notAfter` added to a
-signature made over `utf8("paztport-keyring\n" ‖ JCS({ "policy": policy, "services": services }))` and a root
+signature made over
+`utf8("paztport-keyring\n") ‖ utf8("ed25519") ‖ 0x0A ‖ utf8(JCS({ "policy": policy, "services": services }))`, the
+keyring's signed bytes with `notAfter` left out, and a root
 signature offered as a keyring signature, which fail; and a keyring with no `notAfter`, one whose `notAfter` is not
 an integer, one of 2^53, one whose file writes it `1798761600000.0` and one that names a service `a/b`, which a
 reader refuses, the first and the last though their signatures are the policy key's over those same bytes. It pins
 the key texts too: a keyring with a service key in a suite no implementation builds, and one whose `ed25519` bytes
-are not a key, which read and verify; one with a malformed service key, which a reader refuses though the policy key
-signed it; one signed over the bytes with no suite line, and one under a pin in a suite no implementation builds,
-which fail.
+are not a key, which read and verify; one with a malformed service key and one with a malformed policy key, which a
+reader refuses though the policy key signed each; one signed over the bytes with no suite line; and two under a pin
+in a suite no implementation builds, one signed over the bytes naming that suite and one over the bytes naming
+`ed25519`, which fail.
 
 The Java and TypeScript SDKs' keygens write signed keyrings, by default valid for seven days, and both their
 policy tools sign roots, by default valid for seven days. The policy tools also re-sign the keyring on every
@@ -1058,8 +1064,9 @@ print only the file, the service and `notAfter`.
 `server-policy` pin, and, against the same pin, one with a tampered `notAfter`, one signed by `client-policy`,
 and one that names `client-policy`, all of which fail, one with an extra field, whose file a reader refuses, and
 one with the largest `notAfter`; a certificate for a key in a suite no implementation builds, which reads and
-verifies, one whose `key` and one whose `policy` is a malformed key text, which a reader refuses, and one under a pin
-in a suite no implementation builds, which fails.
+verifies, one whose `key` and one whose `policy` is a malformed key text, which a reader refuses, one signed over
+the bytes with no suite line, and two under a pin in a suite no implementation builds, signed over the bytes naming
+that suite and over those naming `ed25519`, which fail.
 
 ## Events
 

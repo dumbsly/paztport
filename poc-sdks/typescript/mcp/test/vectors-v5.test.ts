@@ -35,6 +35,9 @@ const committed: Record<Sections, any[]> & {
 
 /** The verify case whose blocks token does not read, the one blocks token that is not its value's JCS bytes. */
 const UNREADABLE_BLOCKS_CASE = "a blocks token that does not read";
+/** The two verify cases whose proof token is not the JCS bytes of its readable value. */
+const UNSORTED_PROOF_CASE = "a proof token whose members are not in JCS order";
+const NOT_BASE64URL_PROOF_CASE = "a proof token that is not base64url";
 /** The response attestation case whose token is not the JCS bytes of its readable value. */
 const UNSORTED_ATTESTATION_CASE = "an attestation whose members are not in JCS order";
 
@@ -123,6 +126,11 @@ function replayLive(v: any, c: any) {
   expect(pinnedNotAfter(live.keyrings, live.roots), "policyNotAfter").toBe(c.policyNotAfter);
   const peers = Object.hasOwn(c, "peers") ? c.peers : Array.from({ length: c.uses }, () => c.peer);
   expect(peers.length, "a peer per use").toBe(c.uses);
+  if (Object.hasOwn(c, "proofRoutes")) {
+    expect(c.proofRoutes.length, "a proof route per use").toBe(c.uses);
+    expect(c.proofRoutes[c.uses - 1], "the last proof route is the case's").toBe(c.proofRoute);
+    expect(Object.hasOwn(c, "proofToken"), "proof routes, or one proof token").toBe(false);
+  }
   let result: ChainVerification | undefined;
   peers.forEach((peer: any, i: number) => {
     const route = Object.hasOwn(c, "proofRoutes") ? c.proofRoutes[i] : undefined;
@@ -165,7 +173,7 @@ function replayHandshake(v: any, c: any) {
 function replayRecordedCalls(v: any, c: any) {
   const sessions = c.handshakes.map((h: any) =>
     recordedSession({
-      request: h.requestToken, reply: h.replyToken, pin: v.keys[h.pin].pub, serverEntry: h.serverEntry,
+      request: h.requestToken, reply: h.replyToken, pin: keyOf(v, h.pin), serverEntry: h.serverEntry,
     }),
   );
   const records = newRecordSet();
@@ -471,7 +479,16 @@ describe("known-answer vectors, version 5", () => {
         tokens += 2;
         // a proof received in place of a policy's: its token beside its readable value
         expect(Object.hasOwn(c, "proofToken"), c.name).toBe(Object.hasOwn(c, "proof"));
-        if (Object.hasOwn(c, "proof")) {
+        if (c.name === UNSORTED_PROOF_CASE) {
+          // the proof's own members, in another order than JCS writes them
+          const text = Buffer.from(decode(c.proofToken)).toString("utf8");
+          expect(JSON.parse(text), c.name).toEqual(c.proof);
+          expect(text, c.name).not.toBe(canonicalize(c.proof));
+          expect(text.startsWith('{"rootId":'), c.name).toBe(true);
+        } else if (c.name === NOT_BASE64URL_PROOF_CASE) {
+          expect(c.proof, c.name).toBeNull();
+          expect(() => decode(c.proofToken), c.name).toThrow();
+        } else if (Object.hasOwn(c, "proof")) {
           expect(c.proofToken, c.name).toBe(encode(utf8(canonicalize(c.proof))));
           tokens += 1;
         }
@@ -674,6 +691,27 @@ describe("known-answer vectors, version 5", () => {
     ["verify", "a response's unproven route, no peer"],
     ["verify", "a proof that does not read, its stamp committing to its bytes"],
     ["verify", "a proof with a salt of 15 bytes, which its stamp commits to"],
+    ["verify", "a signer whose only key holds its bytes under another suite, its stamp signed as ed25519"],
+    ["verify", "a sig of 63 bytes"],
+    ["verify", "an empty sig"],
+    ["verify", "the genuine sig with the group order added to S"],
+    ["verify", UNSORTED_PROOF_CASE],
+    ["verify", NOT_BASE64URL_PROOF_CASE],
+    ["verify", "a proof with a fifth member, its stamp committing to the four"],
+    ["verify", "a response chain of three stamps, only the second committing"],
+    ["verify", "a response chain of three stamps, only the first committing"],
+    ["keyring", "under a pin in a suite no implementation builds, signed as ed25519"],
+    ["keyring", "a malformed policy key"],
+    ["root", "the signed root, under a pin in a suite no implementation builds"],
+    ["replyCert", "under a pin in a suite no implementation builds, signed as ed25519"],
+    ["replyCert", "a signature over version 4's bytes, with no suite line"],
+    ["sessionReply", "under a pin in a suite no implementation builds, signed as ed25519"],
+    ["sessionReply", "a nonce of 15 bytes"],
+    ["sessionStatus", "a pinned client policy key in a suite no implementation builds, signed as ed25519"],
+    ["sessionStatus", "a pinned client policy key whose ed25519 bytes are not a key"],
+    ["sessionRequest", "an empty client root sig"],
+    ["recordedLocalStep", "listed but not proven, its rules hash not the client's"],
+    ["keyText", "an ed25519 key whose 32 bytes are a point of small order"],
     ["offline", "recorded with no proof, its stamp committing to one"],
     ["responseAttestation", "the response stamp committing, the entry stamp's proof empty"],
     ["responseAttestation", "a proof that does not read"],
@@ -750,10 +788,10 @@ describe("known-answer vectors, version 5", () => {
     const root = readRootFile(utf8(c.serverRootFile));
     const pinned = c.pinned.map((n: string) => keyOf(committed, n));
     const request = readSessionRequest(c.requestToken);
-    const status = sessionStatus(request, root, ring.notAfter, committed.keys[c.serverPolicyKey].pub, pinned, c.now);
+    const status = sessionStatus(request, root, ring.notAfter, keyOf(committed, c.serverPolicyKey), pinned, c.now);
     expect(status).toBe(c.expected);
     // the server's own keyring is the one it signed
-    expect(verifyKeyring(ring, committed.keys[c.serverPolicyKey].pub)).toBe(true);
+    expect(verifyKeyring(ring, keyOf(committed, c.serverPolicyKey))).toBe(true);
   });
 
   // A configured entry named like an Object.prototype member must not find a key in a keyring that lacks it. Here

@@ -69,7 +69,8 @@ is missing, `null`, empty or a number, one with no `clientKeyringNotAfter`, one 
 `notAfter` and one whose signed keyring names a service that is not a route node, each malformed; a malformed
 `clientPolicyKey` and a malformed `clientKeyring` value, each malformed, and each of them in a suite no implementation
 builds, which reads; a nonce of 15 bytes and a client root `sig` that is not canonical base64url, which read and open
-no session (`NO_SESSION`); and a client root signature of 63 bytes, which reads and opens one.
+no session (`NO_SESSION`); and a client root signature of 63 bytes and an empty one, each canonical base64url, which
+read and open one.
 
 ### The reply
 
@@ -234,7 +235,12 @@ reply without `extensions`, each given the outcome of an earlier step, not `EXTE
 pins what a client that requires extensions may do afterwards: after each outcome of the check, after a JSON-RPC
 error or a timeout, and after a Method not found answer, with and without its switch, whether it makes calls and the
 `requires` its calls carry; and that a client with no requirement makes calls after a failed handshake and after an
-unsafe reply.
+unsafe reply. `sessionReply` pins the key texts and suites too: a malformed `serverPolicyKey`, a malformed
+`serverKeyring` value and a certificate whose `key` or `policy` is malformed, each `MALFORMED_REPLY`; a keyring value
+in a suite no implementation builds, which is attested; and, each `BAD_SIGNATURE`, a reply signed over the bytes with
+no suite line, a reply under a pin in a suite no implementation builds, signed with its root over the bytes naming
+that suite and again over those naming `ed25519`, a server root signature of 63 bytes, a server root `sig` that is
+not canonical base64url, and a nonce of 15 bytes.
 
 ### Over HTTP
 
@@ -366,8 +372,10 @@ once that expires ([verification.md](verification.md#the-live-order)).
 `v5.json` pins this in `sessionStatus`, each case a request, the server's own root and keyring, its policy key, the
 client keys it pinned and `now`: attested; an unpinned client key; the client's root and keyring each at its
 `notAfter`, expired, and expired with its window moved past `now`; the server's root and keyring at their
-`notAfter`; each expired; a client root signature of 63 bytes; and a pinned client policy key in a suite no
-implementation builds, whose bytes are the key that signed the root and the keyring. The last two are unsafe.
+`notAfter`; each expired; a client root signature of 63 bytes; a pinned client policy key in a suite no
+implementation builds, whose bytes are the key that signed the root and the keyring, once over the bytes naming that
+suite and once over those naming `ed25519`; and a pinned client policy key whose `ed25519` bytes are not a key. The
+last four are unsafe.
 
 ## Unsafe sessions
 

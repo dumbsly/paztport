@@ -11,7 +11,12 @@ import { describe, expect, it } from "vitest";
 import { decode } from "../src/encoding/b64url.ts";
 import { canonicalize, writeWire } from "../src/encoding/jcs.ts";
 import { printFile } from "../src/encoding/json-file.ts";
+import { readKeyringFile } from "../src/policy/keyring.ts";
+import { readLocalRulesFile } from "../src/policy/local-rules.ts";
 import { leafHash } from "../src/policy/merkle.ts";
+import { readProofBundleFile } from "../src/policy/policy.ts";
+import { readRootFile } from "../src/policy/root.ts";
+import { readReplyCertFile } from "../src/session/reply-cert.ts";
 import { bindResponse } from "../src/session/attestation.ts";
 import { bindLocalTool, bindPrompt, bindResult } from "../src/stamp/binding.ts";
 import { readFile, readToken, type JsonValue } from "../src/encoding/json.ts";
@@ -21,7 +26,7 @@ import { vectorsJsonText } from "./vectors-json-export.ts";
 type Build = { head: string; repeat: string; times: number; tail: string };
 type Input = { utf8: string } | { hex: string } | { build: Build };
 type ReadCase = { name: string } & Input & { expected: "OK" | "REFUSED"; value?: unknown; step?: string };
-type FileFormatCase = { name: string; kind: string | null; value: unknown; file: string };
+type FileFormatCase = { name: string; kind: string | null; kindReader?: "REFUSED"; value: unknown; file: string };
 type Base64UrlCase = { name: string; text: string; expected: string | null };
 type BindingCase = { name: string; binding: string; inputs: Record<string, any>; expected: null };
 type JcsCase = { name: string } & ({ binary64: string } | { value: unknown }) & { expected: string | null };
@@ -114,6 +119,20 @@ describe("json.json", () => {
     it.each(v.fileFormat as FileFormatCase[])("$name", (c) => {
       expect(printFile(c.value as JsonValue)).toBe(c.file);
       expect(readFile(new Uint8Array(Buffer.from(c.file, "utf8")))).toEqual(c.value);
+    });
+    // Each kind's own reader takes its file, but for a case that says the reader refuses it.
+    const KIND_READERS: Record<string, (bytes: Uint8Array) => unknown> = {
+      keyring: readKeyringFile, root: readRootFile, replyCert: readReplyCertFile, proofs: readProofBundleFile, rules: readLocalRulesFile,
+    };
+    it.each((v.fileFormat as FileFormatCase[]).filter((c) => c.kind !== null))("$name, by its kind's reader", (c) => {
+      const read = () => KIND_READERS[c.kind!]!(new Uint8Array(Buffer.from(c.file, "utf8")));
+      if (c.kindReader === "REFUSED") expect(read).toThrow();
+      else expect(read).not.toThrow();
+    });
+    it("a proof bundle whose proof has a salt of 15 bytes is refused naming the member", () => {
+      const c = (v.fileFormat as FileFormatCase[]).find((x) => x.kindReader === "REFUSED" && x.kind === "proofs")!;
+      expect(() => readProofBundleFile(new Uint8Array(Buffer.from(c.file, "utf8")))).toThrow(new Error("member leafSalt is not 16 bytes of base64url"));
+      expect(Object.keys(KIND_READERS).sort()).toEqual([...new Set((v.fileFormat as FileFormatCase[]).map((x) => x.kind).filter((k) => k !== null))].sort());
     });
   });
 

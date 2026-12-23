@@ -1,5 +1,5 @@
 {
-  "about": "Paztport version 5 conformance vectors. Every case carries all of its inputs; keys and policies are named and defined in this file. Each key is in the suite ed25519: its private key is the PKCS#8 DER 302e020100300506032b657004220420 || seed, where seed = SHA-256(utf8(\"paztport-v3-vector-key:\" + name)), and its public key is the SPKI DER export; each is written as its key text, ed25519. then the base64url of those bytes. otherKeys holds, by name, key texts that are not this file's keys: some well formed and unusable, in a suite no implementation builds (mldsa44) or in ed25519 with bytes that are not a key, and one malformed; a case that names a key takes it from keys, as its pub, or from otherKeys. Where an otherKeys text holds a vector key's own bytes under another suite name, the case's signature is that vector key's Ed25519 signature over the signed bytes that name the other suite, so an implementation that tried the bytes as an Ed25519 key would wrongly verify it. keyText gives, for each text, whether it is well formed, and for one that is, its suite and whether an implementation that builds only ed25519 can use it as a public key; prev gives, for a stamp's sig, the prev of the stamp after it. signingBytes gives each stamp's signed bytes under a key of the suite `suite`. Each policy is a Merkle tree of depth 8 whose routes fill the first leaves in the order its routes list them. Its rootId is \"v\" + the first 12 hex digits of SHA-256(utf8(its routes joined by newline)), each route's leaf salt is the first 16 bytes of SHA-256(utf8(\"paztport-v3-vector-salt:\" + route)), and the leaf hash in each slot i after the routes, up to 2^depth − 1, is SHA-256(utf8(\"paztport-v3-vector-pad:\" + rootId + \":\" + i)), taken as it is, not hashed as a leaf; mesh-second, below, derives its rootId and salts with a seed as well. A handshake nonce labelled l is the first 16 bytes of SHA-256(utf8(\"paztport-v3-vector-nonce:\" + l)), base64url: every request's nonce is labelled client, and every reply's server. The v3 in these seed strings is historical: version 3's vectors used them, and keeping them keeps every key and policy unchanged. This placement and rootId derivation are for the vectors only; real builds use random slots and a random rootId. Ed25519 is deterministic, so the file is reproduced byte for byte. The core sections use a made-up extension, example, name influence only as an opaque second name, and need no extension's rules. recordedLocalStep, responseAttestation, sessionParams, sessionResult, bindMcpCall and bindResult belong to the MCP profile. Of these only recordedLocalStep needs the influence extension's rules, since the client's local gate decides by them: a step's blocks carry influence entries, which the verifier reads (INFLUENCE_MISMATCH) and under whose classes it derives the gate's verdict again, by the owner-aware rule alone, since every stamp of a step is the client's own. Every other section that needs them is in the top-level member influence. blocks.read reads each token as blocks: expected is OK with the blocks read, or REFUSED; blocks.commit gives a block's JCS text and its stamp's ext. Each verify and offline case, each call of a recordedCall case, and each recordedLocalStep case's step, carries `blocksToken`, the token the verifier reads, null when no token was received, which is one empty block per stamp, and `blocks`, the token's readable value. `blocks` is null where there is no token, and in the two verify cases whose token does not read as an array: \"a blocks token holding null, every ext empty\", whose token is the JCS of null, and \"a blocks token that does not read\", whose token is not canonical bytes and has no readable value. The verify case \"a block with a member blocks do not have\" carries its readable value, an array whose second element is no block. On each verify, offline, recordedCall and responseAttestation case, `actsOn` is the extensions the verifier acts on, and `allowedExtensions` the names it carries, null for unset, which carries any name. A verify or offline case's expected is {reason, suspectSvc, suspectInst, handOver}: handOver is null unless the reason is OK, and then has one member per name in actsOn, each an array of {svc, items}, one per stamp in chain order, items null where the stamp's block does not name the extension. A verify case runs the live verifier `uses` times against one nonce cache of nonceTtlMs and expects the last result; each use is sent by `peer`, or, in a case with `peers` in place of `peer`, by peers[i] for use i (null: no peer); in a case with `proofRoutes` beside `proofRoute`, use i receives the proof of proofRoutes[i], and proofRoute is the last of them. A verify or offline case with `proofToken` received that token in place of a policy's proof, its readable value in `proof`. Where a verify, offline, responseAttestation or recordedLocalStep case has `keySpent`, it says whether the case's nonce key is spent after its last use: in the nonce cache of a verify or responseAttestation case (whose key is the JCS of [call.rid, call.callId, \"resp\"]), and in the record set's spent keys of an offline or recordedLocalStep case (whose key is the JCS of [step.rid, step.callId, \"local\"]). A case refused at check 8b spends none. A chain's stamps each hold `proof`: the stamp whose rcv ends the route commits to the proof the case receives unless its name says otherwise, and an earlier stamp's is never compared. Its policyNotAfter is the earlier of the latest notAfter of the keyrings and the latest notAfter of the roots the verifier pins (one of each: the earlier of the two), which `now` must not pass. An offline case runs the offline verifier once: `recordedTs.last` is the recorded time of the last stamp, `rid` the record's rid, `prompt` the run's recorded prompt, and callMaxAgeMs and runMaxAgeMs the age limits; a null recordedTs is a record with no time, and a null limit is one not configured, which is absent, never 0; there is no peer, clock or nonce TTL, and `seen` is the set of nonce keys already spent in the record set. A policy's proof is looked up by `proofRoute` (null: no proof). A nonce key, in `nonceKey` and `seen`, is the JCS text of its array of strings, each string written as RFC 8785 writes strings. The verify case \"a call id holding a noncharacter\"'s nonceKey, and the responseAttestation case of that name's call.callId, hold the noncharacter U+FFFF written as itself, as json.json already does, which a strict reader refuses, so a replay reads this file's own structure with any JSON reader, and only the tokens with the reader under test. A sessionReply case is the client's check of `reply` at `now`, against `pin` and `serverEntry`, with the extensions it `requires` ([] when absent); offline the same reply opened an attested session exactly when the check gives ATTESTED or EXTENSION_REQUIRED, since step 5 is live only. A sessionRequirement case is what a client that requires the extensions `requires` may do after the handshake: `check` is the reply's check (null for a JSON-RPC error, Method not found among them, or a timeout), `listed` the reply's extensions ([] when it did not read) and `continueWithout` its switch; expected says whether it makes calls and the `requires` its calls carry. A sessionStatus case is the server's status for `request` at `now`, against its own `serverRoot` and `serverKeyring` (whose notAfter is its window), its policy key `serverPolicyKey` and the client policy keys `pinned`. A sessionRequest case is a request as received, its bytes in `requestToken`, read by the server: `expected` is OK for a well-formed request, MALFORMED for one it refuses (JSON-RPC -32602, HTTP 400 INVALID_PARAMS), and NO_SESSION for one that reads and opens no session (a JSON-RPC error other than -32601, HTTP 400 NO_SESSION). A recordedLocalStep case is a recorded local step: its `step` (the call's `tool`, `callId` and `input`; the gate's decision, `resolved`, `verdict`, `routeAllowed` and `rulesHash`, recorded together as `decisionToken`; `rid`, `now`, the chain, `proofRoute`, and the blocks, unless the case's name says otherwise the origin's naming influence with [] and the hop's holding the session's entries), checked against its `client` (`keyring` by name, `policy`'s root, their windows `rootNotAfter` and `keyringNotAfter`, and `rules`), its `signers`, its `run` (prompt and start times) and `seen`; expected is the reason, and the verdict the step signed when it verifies, else null. A responseAttestation case is a response as the client receives it: `attestationToken` (its readable value `attestation`, one block per stamp of the response chain unless the case's name says otherwise), the `result` it answers, the `call` (`rid`, `callId`, `receiver`), the client's `actsOn` and `allowedExtensions`, and the `server` its stamps are checked against; the client checks it once at `now`, check 9c included, and expected is the reason, RID_MISMATCH for a call whose rid is not the first stamp's, before the chain is checked. The attestationToken of \"an attestation whose members are not in JCS order\" writes the members chain, proof, blocks, resultHash, out of JCS order; every other is its value's JCS. A sessionParams case is paztport/session's params as the server reads them (OK, or INVALID_PARAMS for JSON-RPC -32602), and a sessionResult case its result as the client reads it (OK, or MALFORMED_REPLY); the OK results carry the reply of the sessionReply case \"entry-key form attested\". The sections fixedInputs, deriveSessionId, bindPrompt, bindResponse, merkle, bindMcpCall and bindResult, which follow sessionRequest, pin the primitives the cases above rely on, each with its inputs: fixedInputs are `length` consecutive bytes from `start`, base64url, which deriveSessionId's cases name, a root signature among them that is 63 bytes, since the session id takes the hash of a root signature of any length; the prompt and response bindings; merkle, a tree of its own (depth 8, rootId merkle-vector) whose leaf hashes, node, root, proofs and proof headers (the base64url of each proof's JCS bytes) are recorded as the library computes them, and whose padding hashes are recorded as given, not derived; and the MCP profile's tools/call and result bindings, bindMcpCall and bindResult. The member influence, last, holds: entries and labels, {name, item, reads}, whether the item reads as an entry on a request's block or as a label on a response's; rule, the owner-aware rule's truth table {name, influence, destinationOwner, refused}, with a null owner unknown; request, {name, stamps, served, write, destinationOwner, expected: {reason, everyStampNames}}, what an attested MCP server that acts on influence decides from the items handed on under influence: `stamps` holds them, one {svc, items} per stamp, items null where the block does not name influence (a pass-along block and an origin's among them), `served` is the classes the server served in the session and `write` whether the call writes to a public destination; `stamps` [] is nothing handed on (influence.md, What the rules read), where the every-stamp rule has no stamp to read and does not refuse, and everyStampNames is recorded true; an item that does not read as an entry is INFLUENCE_MISMATCH before any rule, and everyStampNames is then null; response, {name, reason, stamps, src, resultHash, expected: {entries}}, the entries a client that acts on influence adds for a response over MCP: the case hands the core check's result `reason` and `stamps`, what the response's blocks hold under influence, one per stamp, both to the implementation, which takes labels only when the reason is OK (for a result no check ran on, as in an unsafe session, `reason` is null, and `stamps` then null); and recordedCall, in recordedCall's shape, at a verifier that acts on influence and reads the items once the offline order gives OK, before a call is held to its session's limits. response, and the request cases whose `served` is not empty, record the MCP rule (every block of an MCP response chain names influence; the classes an MCP server served in its session), so they are for an implementation that acts on influence and implements the MCP profile; entries, labels, rule, recordedCall and the request cases whose `served` is [] are the extension's alone. A verify or offline case may pin several keyrings and roots: `keyrings` ([{keyring, notAfter}], in place of `keyring`) and `roots` ([{policy, notAfter}], which pin those policies' roots), where `policy` then names only where the case's proof comes from; in an offline case a member without a notAfter has no window. A case's one `keyring`, or `policy`'s root when it has no `roots`, is a single member whose window is the case's policyNotAfter in a verify case and none in an offline case, and two `roots` naming one policy are its root and a renewal of it. The policy mesh-second is a second tree over mesh's routes, whose rootId and salts the vectors derive from the seed `second` as well as the routes (rootId = \"v\" + first 12 hex of SHA-256(utf8(routes joined by newline + newline + \"#second\")), salt = the first 16 bytes of SHA-256(utf8(\"paztport-v3-vector-salt:second:\" + route))); mesh-relabelled holds mesh's proofs with their rootId set to mesh-second's, over mesh's root. Cases may be added; a recorded answer changes only with a protocol change.",
+  "about": "Paztport version 5 conformance vectors. Every case carries all of its inputs; keys and policies are named and defined in this file. Each key is in the suite ed25519: its private key is the PKCS#8 DER 302e020100300506032b657004220420 || seed, where seed = SHA-256(utf8(\"paztport-v3-vector-key:\" + name)), and its public key is the SPKI DER export; each is written as its key text, ed25519. then the base64url of those bytes. otherKeys holds, by name, key texts that are not this file's keys: some well formed and unusable, in a suite no implementation builds (mldsa44) or in ed25519 with bytes that are not a key, and one malformed; a case that names a key takes it from keys, as its pub, or from otherKeys. Where an otherKeys text holds a vector key's own bytes under another suite name, the case's signature is that vector key's Ed25519 signature over the signed bytes that name the other suite, so an implementation that tried the bytes as an Ed25519 key would wrongly verify it. keyText gives, for each text, whether it is well formed, and for one that is, its suite and whether an implementation that builds only ed25519 can use it as a public key; prev gives, for a stamp's sig, the prev of the stamp after it. signingBytes gives each stamp's signed bytes under a key of the suite `suite`. Each policy is a Merkle tree of depth 8 whose routes fill the first leaves in the order its routes list them. Its rootId is \"v\" + the first 12 hex digits of SHA-256(utf8(its routes joined by newline)), each route's leaf salt is the first 16 bytes of SHA-256(utf8(\"paztport-v3-vector-salt:\" + route)), and the leaf hash in each slot i after the routes, up to 2^depth − 1, is SHA-256(utf8(\"paztport-v3-vector-pad:\" + rootId + \":\" + i)), taken as it is, not hashed as a leaf; mesh-second, below, derives its rootId and salts with a seed as well. A handshake nonce labelled l is the first 16 bytes of SHA-256(utf8(\"paztport-v3-vector-nonce:\" + l)), base64url: every request's nonce is labelled client, and every reply's server. The v3 in these seed strings is historical: version 3's vectors used them, and keeping them keeps every key and policy unchanged. This placement and rootId derivation are for the vectors only; real builds use random slots and a random rootId. Ed25519 is deterministic, so the file is reproduced byte for byte. The core sections use a made-up extension, example, name influence only as an opaque second name, and need no extension's rules. recordedLocalStep, responseAttestation, sessionParams, sessionResult, bindMcpCall and bindResult belong to the MCP profile. Of these only recordedLocalStep needs the influence extension's rules, since the client's local gate decides by them: a step's blocks carry influence entries, which the verifier reads (INFLUENCE_MISMATCH) and under whose classes it derives the gate's verdict again, by the owner-aware rule alone, since every stamp of a step is the client's own. Every other section that needs them is in the top-level member influence. blocks.read reads each token as blocks: expected is OK with the blocks read, or REFUSED; blocks.commit gives a block's JCS text and its stamp's ext. Each verify and offline case, each call of a recordedCall case, and each recordedLocalStep case's step, carries `blocksToken`, the token the verifier reads, null when no token was received, which is one empty block per stamp, and `blocks`, the token's readable value. `blocks` is null where there is no token, and in the two verify cases whose token does not read as an array: \"a blocks token holding null, every ext empty\", whose token is the JCS of null, and \"a blocks token that does not read\", whose token is not canonical bytes and has no readable value. The verify case \"a block with a member blocks do not have\" carries its readable value, an array whose second element is no block. On each verify, offline, recordedCall and responseAttestation case, `actsOn` is the extensions the verifier acts on, and `allowedExtensions` the names it carries, null for unset, which carries any name. A verify or offline case's expected is {reason, suspectSvc, suspectInst, handOver}: handOver is null unless the reason is OK, and then has one member per name in actsOn, each an array of {svc, items}, one per stamp in chain order, items null where the stamp's block does not name the extension. A verify case runs the live verifier `uses` times against one nonce cache of nonceTtlMs and expects the last result; each use is sent by `peer`, or, in a case with `peers` in place of `peer`, by peers[i] for use i (null: no peer); in a case with `proofRoutes` beside `proofRoute`, use i receives the proof of proofRoutes[i], and proofRoute is the last of them. A verify or offline case with `proofToken` received that token in place of a policy's proof, its readable value in `proof`; the token is its value's JCS but in two verify cases: \"a proof token whose members are not in JCS order\", whose token writes the members rootId, dirs, leafSalt, siblings, and \"a proof token that is not base64url\", whose token holds a character base64url does not and whose proof is null. Where a verify, offline, responseAttestation or recordedLocalStep case has `keySpent`, it says whether the case's nonce key is spent once the case has run. A verify case's key is its `nonceKey`: a replay asks its nonce cache for that key once, after the last use, at the case's `now`, and keySpent is whether the cache had seen it. A responseAttestation case's key is the JCS of [call.rid, call.callId, \"resp\"], asked of its nonce cache in the same way. An offline case's key is its `nonceKey`, and a recordedLocalStep case's the JCS of [step.rid, step.callId, \"local\"]: keySpent is whether the record set's spent keys hold it after the case, and `seen` never holds it in a case that states keySpent. No case refused at check 8b spends its key. A chain's stamps each hold `proof`: the stamp whose rcv ends the route commits to the proof the case receives unless its name says otherwise, and an earlier stamp's is never compared. Its policyNotAfter is the earlier of the latest notAfter of the keyrings and the latest notAfter of the roots the verifier pins (one of each: the earlier of the two), which `now` must not pass. An offline case runs the offline verifier once: `recordedTs.last` is the recorded time of the last stamp, `rid` the record's rid, `prompt` the run's recorded prompt, and callMaxAgeMs and runMaxAgeMs the age limits; a null recordedTs is a record with no time, and a null limit is one not configured, which is absent, never 0; there is no peer, clock or nonce TTL, and `seen` is the set of nonce keys already spent in the record set. A policy's proof is looked up by `proofRoute` (null: no proof). A nonce key, in `nonceKey` and `seen`, is the JCS text of its array of strings, each string written as RFC 8785 writes strings. The verify case \"a call id holding a noncharacter\"'s nonceKey, and the responseAttestation case of that name's call.callId, hold the noncharacter U+FFFF written as itself, as json.json already does, which a strict reader refuses, so a replay reads this file's own structure with any JSON reader, and only the tokens with the reader under test. A sessionReply case is the client's check of `reply` at `now`, against `pin` and `serverEntry`, with the extensions it `requires` ([] when absent); offline the same reply opened an attested session exactly when the check gives ATTESTED or EXTENSION_REQUIRED, since step 5 is live only. A sessionRequirement case is what a client that requires the extensions `requires` may do after the handshake: `check` is the reply's check (null for a JSON-RPC error, Method not found among them, or a timeout), `listed` the reply's extensions ([] when it did not read) and `continueWithout` its switch; expected says whether it makes calls and the `requires` its calls carry. A sessionStatus case is the server's status for `request` at `now`, against its own `serverRoot` and `serverKeyring` (whose notAfter is its window), its policy key `serverPolicyKey` and the client policy keys `pinned`. A sessionRequest case is a request as received, its bytes in `requestToken`, read by the server: `expected` is OK for a well-formed request, MALFORMED for one it refuses (JSON-RPC -32602, HTTP 400 INVALID_PARAMS), and NO_SESSION for one that reads and opens no session (a JSON-RPC error other than -32601, HTTP 400 NO_SESSION). A recordedLocalStep case is a recorded local step: its `step` (the call's `tool`, `callId` and `input`; the gate's decision, `resolved`, `verdict`, `routeAllowed` and `rulesHash`, recorded together as `decisionToken`; `rid`, `now`, the chain, `proofRoute`, and the blocks, unless the case's name says otherwise the origin's naming influence with [] and the hop's holding the session's entries), checked against its `client` (`keyring` by name, `policy`'s root, their windows `rootNotAfter` and `keyringNotAfter`, and `rules`), its `signers`, its `run` (prompt and start times) and `seen`; expected is the reason, and the verdict the step signed when it verifies, else null. A responseAttestation case is a response as the client receives it: `attestationToken` (its readable value `attestation`, one block per stamp of the response chain unless the case's name says otherwise), the `result` it answers, the `call` (`rid`, `callId`, `receiver`), the client's `actsOn` and `allowedExtensions`, and the `server` its stamps are checked against; the client checks it once at `now`, check 9c included, and expected is the reason, RID_MISMATCH for a call whose rid is not the first stamp's, before the chain is checked. The attestationToken of \"an attestation whose members are not in JCS order\" writes the members chain, proof, blocks, resultHash, out of JCS order; every other is its value's JCS. A sessionParams case is paztport/session's params as the server reads them (OK, or INVALID_PARAMS for JSON-RPC -32602), and a sessionResult case its result as the client reads it (OK, or MALFORMED_REPLY); the OK results carry the reply of the sessionReply case \"entry-key form attested\". The sections fixedInputs, deriveSessionId, bindPrompt, bindResponse, merkle, bindMcpCall and bindResult, which follow sessionRequest, pin the primitives the cases above rely on, each with its inputs: fixedInputs are `length` consecutive bytes from `start`, base64url, which deriveSessionId's cases name, a root signature among them that is 63 bytes, since the session id takes the hash of a root signature of any length; the prompt and response bindings; merkle, a tree of its own (depth 8, rootId merkle-vector) whose leaf hashes, node, root, proofs and proof headers (the base64url of each proof's JCS bytes) are recorded as the library computes them, and whose padding hashes are recorded as given, not derived; and the MCP profile's tools/call and result bindings, bindMcpCall and bindResult. The member influence, last, holds: entries and labels, {name, item, reads}, whether the item reads as an entry on a request's block or as a label on a response's; rule, the owner-aware rule's truth table {name, influence, destinationOwner, refused}, with a null owner unknown; request, {name, stamps, served, write, destinationOwner, expected: {reason, everyStampNames}}, what an attested MCP server that acts on influence decides from the items handed on under influence: `stamps` holds them, one {svc, items} per stamp, items null where the block does not name influence (a pass-along block and an origin's among them), `served` is the classes the server served in the session and `write` whether the call writes to a public destination; `stamps` [] is nothing handed on (influence.md, What the rules read), where the every-stamp rule has no stamp to read and does not refuse, and everyStampNames is recorded true; an item that does not read as an entry is INFLUENCE_MISMATCH before any rule, and everyStampNames is then null; response, {name, reason, stamps, src, resultHash, expected: {entries}}, the entries a client that acts on influence adds for a response over MCP: the case hands the core check's result `reason` and `stamps`, what the response's blocks hold under influence, one per stamp, both to the implementation, which takes labels only when the reason is OK (for a result no check ran on, as in an unsafe session, `reason` is null, and `stamps` then null); and recordedCall, in recordedCall's shape, at a verifier that acts on influence and reads the items once the offline order gives OK, before a call is held to its session's limits. response, and the request cases whose `served` is not empty, record the MCP rule (every block of an MCP response chain names influence; the classes an MCP server served in its session), so they are for an implementation that acts on influence and implements the MCP profile; entries, labels, rule, recordedCall and the request cases whose `served` is [] are the extension's alone. A verify or offline case may pin several keyrings and roots: `keyrings` ([{keyring, notAfter}], in place of `keyring`) and `roots` ([{policy, notAfter}], which pin those policies' roots), where `policy` then names only where the case's proof comes from; in an offline case a member without a notAfter has no window. A case's one `keyring`, or `policy`'s root when it has no `roots`, is a single member whose window is the case's policyNotAfter in a verify case and none in an offline case, and two `roots` naming one policy are its root and a renewal of it. The policy mesh-second is a second tree over mesh's routes, whose rootId and salts the vectors derive from the seed `second` as well as the routes (rootId = \"v\" + first 12 hex of SHA-256(utf8(routes joined by newline + newline + \"#second\")), salt = the first 16 bytes of SHA-256(utf8(\"paztport-v3-vector-salt:second:\" + route))); mesh-relabelled holds mesh's proofs with their rootId set to mesh-second's, over mesh's root. Cases may be added; a recorded answer changes only with a protocol change.",
   "keys": {
     "session": {
       "pub": "ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY",
@@ -43,7 +43,9 @@
     "client-policy-mldsa44": "mldsa44.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c",
     "server-policy-mldsa44": "mldsa44.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
     "pi-short": "ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1g",
-    "bare": "MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8"
+    "client-policy-short": "ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V22w",
+    "bare": "MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8",
+    "client-policy-bare": "MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c"
   },
   "keyText": [
     {
@@ -52,6 +54,20 @@
       "wellFormed": true,
       "suite": "ed25519",
       "usable": true
+    },
+    {
+      "name": "an ed25519 key whose 32 bytes are a point of small order",
+      "text": "ed25519.MCowBQYDK2VwAyEAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "wellFormed": true,
+      "suite": "ed25519",
+      "usable": true
+    },
+    {
+      "name": "a suite name of three parts",
+      "text": "a-b-c.AAAA",
+      "wellFormed": true,
+      "suite": "a-b-c",
+      "usable": false
     },
     {
       "name": "a suite no implementation builds",
@@ -209,6 +225,21 @@
     {
       "name": "a line feed after the bytes",
       "text": "ed25519.AAAA\n",
+      "wellFormed": false
+    },
+    {
+      "name": "a line feed before the suite name",
+      "text": "\ned25519.AAAA",
+      "wellFormed": false
+    },
+    {
+      "name": "a tab before the suite name",
+      "text": "\ted25519.AAAA",
+      "wellFormed": false
+    },
+    {
+      "name": "a suite name with a letter outside ASCII",
+      "text": "éd25519.AAAA",
       "wellFormed": false
     }
   ],
@@ -1058,16 +1089,16 @@
         "pi": "pi"
       },
       "signingBytes": null,
-      "sig": "SDNoBHMC054Qy96egTXX4WxB2aRt0QkA7vmv8jFi9L9Gg5ecoW6lG0NWJ1cJNejRDV2mk85VfaSAd6Km7vGdDA",
+      "sig": "ySZJr-uUIzcQuvKE24bJGsUiJWCadlQeBv7e9NBd27XGRTk2Qjla95Jy-_h0Mdkde3extB5L22ReM53pZwGwBw",
       "signed": {
         "policy": "ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c",
         "services": {
           "session": "ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY",
           "pi": "ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8"
         },
-        "sig": "SDNoBHMC054Qy96egTXX4WxB2aRt0QkA7vmv8jFi9L9Gg5ecoW6lG0NWJ1cJNejRDV2mk85VfaSAd6Km7vGdDA"
+        "sig": "ySZJr-uUIzcQuvKE24bJGsUiJWCadlQeBv7e9NBd27XGRTk2Qjla95Jy-_h0Mdkde3extB5L22ReM53pZwGwBw"
       },
-      "file": "{\n  \"policy\": \"ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c\",\n  \"services\": {\n    \"pi\": \"ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8\",\n    \"session\": \"ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY\"\n  },\n  \"sig\": \"SDNoBHMC054Qy96egTXX4WxB2aRt0QkA7vmv8jFi9L9Gg5ecoW6lG0NWJ1cJNejRDV2mk85VfaSAd6Km7vGdDA\"\n}\n",
+      "file": "{\n  \"policy\": \"ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c\",\n  \"services\": {\n    \"pi\": \"ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8\",\n    \"session\": \"ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY\"\n  },\n  \"sig\": \"ySZJr-uUIzcQuvKE24bJGsUiJWCadlQeBv7e9NBd27XGRTk2Qjla95Jy-_h0Mdkde3extB5L22ReM53pZwGwBw\"\n}\n",
       "verifies": false,
       "current": [
         {
@@ -1088,17 +1119,17 @@
         "pi": "pi"
       },
       "signingBytes": "cGF6dHBvcnQta2V5cmluZwplZDI1NTE5Cnsibm90QWZ0ZXIiOjE3OTg3NjE2MDAwMDAsInBvbGljeSI6ImVkMjU1MTkuTUNvd0JRWURLMlZ3QXlFQWZRTlpUbVBqVDlfZzN2ZXRRbDJCaUxJUVJqeDUyU2F6eVJvWGg3VjIyN2MiLCJzZXJ2aWNlcyI6eyJwaSI6ImVkMjU1MTkuTUNvd0JRWURLMlZ3QXlFQVVkMHZIS1VpaEdlc2RKSk1mdmJhaDh0MGc2YjF3aHRVblJSc2xZUHIxaTgiLCJzZXNzaW9uIjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBYjBtNUJEbmwzTHptZWRuVWh3TXBVOU9jNThiZU4tU2FhdF9jNUNUYW1jWSJ9fQ",
-      "sig": "SDNoBHMC054Qy96egTXX4WxB2aRt0QkA7vmv8jFi9L9Gg5ecoW6lG0NWJ1cJNejRDV2mk85VfaSAd6Km7vGdDA",
+      "sig": "ySZJr-uUIzcQuvKE24bJGsUiJWCadlQeBv7e9NBd27XGRTk2Qjla95Jy-_h0Mdkde3extB5L22ReM53pZwGwBw",
       "signed": {
         "policy": "ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c",
         "services": {
           "session": "ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY",
           "pi": "ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8"
         },
-        "sig": "SDNoBHMC054Qy96egTXX4WxB2aRt0QkA7vmv8jFi9L9Gg5ecoW6lG0NWJ1cJNejRDV2mk85VfaSAd6Km7vGdDA",
+        "sig": "ySZJr-uUIzcQuvKE24bJGsUiJWCadlQeBv7e9NBd27XGRTk2Qjla95Jy-_h0Mdkde3extB5L22ReM53pZwGwBw",
         "notAfter": 1798761600000
       },
-      "file": "{\n  \"notAfter\": 1798761600000,\n  \"policy\": \"ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c\",\n  \"services\": {\n    \"pi\": \"ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8\",\n    \"session\": \"ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY\"\n  },\n  \"sig\": \"SDNoBHMC054Qy96egTXX4WxB2aRt0QkA7vmv8jFi9L9Gg5ecoW6lG0NWJ1cJNejRDV2mk85VfaSAd6Km7vGdDA\"\n}\n",
+      "file": "{\n  \"notAfter\": 1798761600000,\n  \"policy\": \"ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c\",\n  \"services\": {\n    \"pi\": \"ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8\",\n    \"session\": \"ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY\"\n  },\n  \"sig\": \"ySZJr-uUIzcQuvKE24bJGsUiJWCadlQeBv7e9NBd27XGRTk2Qjla95Jy-_h0Mdkde3extB5L22ReM53pZwGwBw\"\n}\n",
       "verifies": false
     },
     {
@@ -1320,6 +1351,48 @@
       },
       "file": "{\n  \"notAfter\": 1798761600000,\n  \"policy\": \"mldsa44.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c\",\n  \"services\": {\n    \"pi\": \"ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8\",\n    \"session\": \"ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY\"\n  },\n  \"sig\": \"kcXEgz0uMs6EVTsOAI_FleRCk4GgPqfT-K8psmGzEN1D7Bh7zhU7L0UVHEdPzMBujp_QGhiggOhyGj3paIjxBA\"\n}\n",
       "verifies": false
+    },
+    {
+      "name": "under a pin in a suite no implementation builds, signed as ed25519",
+      "policyKey": "client-policy-mldsa44",
+      "services": {
+        "session": "session",
+        "pi": "pi"
+      },
+      "signingBytes": "cGF6dHBvcnQta2V5cmluZwptbGRzYTQ0Cnsibm90QWZ0ZXIiOjE3OTg3NjE2MDAwMDAsInBvbGljeSI6Im1sZHNhNDQuTUNvd0JRWURLMlZ3QXlFQWZRTlpUbVBqVDlfZzN2ZXRRbDJCaUxJUVJqeDUyU2F6eVJvWGg3VjIyN2MiLCJzZXJ2aWNlcyI6eyJwaSI6ImVkMjU1MTkuTUNvd0JRWURLMlZ3QXlFQVVkMHZIS1VpaEdlc2RKSk1mdmJhaDh0MGc2YjF3aHRVblJSc2xZUHIxaTgiLCJzZXNzaW9uIjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBYjBtNUJEbmwzTHptZWRuVWh3TXBVOU9jNThiZU4tU2FhdF9jNUNUYW1jWSJ9fQ",
+      "sig": "a7JC3UkIf46NjaaBMNC-aavYIZLqxf4tjA60pzYER_j6XXpYBsLqZ53W2vf96jcDirJmeht4gtgyWsaOv07yAg",
+      "signed": {
+        "policy": "mldsa44.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c",
+        "services": {
+          "session": "ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY",
+          "pi": "ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8"
+        },
+        "sig": "a7JC3UkIf46NjaaBMNC-aavYIZLqxf4tjA60pzYER_j6XXpYBsLqZ53W2vf96jcDirJmeht4gtgyWsaOv07yAg",
+        "notAfter": 1798761600000
+      },
+      "file": "{\n  \"notAfter\": 1798761600000,\n  \"policy\": \"mldsa44.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c\",\n  \"services\": {\n    \"pi\": \"ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8\",\n    \"session\": \"ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY\"\n  },\n  \"sig\": \"a7JC3UkIf46NjaaBMNC-aavYIZLqxf4tjA60pzYER_j6XXpYBsLqZ53W2vf96jcDirJmeht4gtgyWsaOv07yAg\"\n}\n",
+      "verifies": false
+    },
+    {
+      "name": "a malformed policy key",
+      "policyKey": "client-policy-bare",
+      "services": {
+        "session": "session",
+        "pi": "pi"
+      },
+      "signingBytes": null,
+      "sig": "p3bxaR-BYKsC3kApDFdILhK9qG5O60dTDKL2l2U213kfyr1tP9FcAeswGx3HwwMbPTELpE-EZZKhAtKPAWFtAw",
+      "signed": {
+        "policy": "MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c",
+        "services": {
+          "session": "ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY",
+          "pi": "ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8"
+        },
+        "sig": "p3bxaR-BYKsC3kApDFdILhK9qG5O60dTDKL2l2U213kfyr1tP9FcAeswGx3HwwMbPTELpE-EZZKhAtKPAWFtAw",
+        "notAfter": 1798761600000
+      },
+      "file": "{\n  \"notAfter\": 1798761600000,\n  \"policy\": \"MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c\",\n  \"services\": {\n    \"pi\": \"ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8\",\n    \"session\": \"ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY\"\n  },\n  \"sig\": \"p3bxaR-BYKsC3kApDFdILhK9qG5O60dTDKL2l2U213kfyr1tP9FcAeswGx3HwwMbPTELpE-EZZKhAtKPAWFtAw\"\n}\n",
+      "verifies": false
     }
   ],
   "root": [
@@ -1413,9 +1486,9 @@
       "signed": {
         "rootId": "v128498df6662",
         "root": "SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4",
-        "sig": "WxU0gUJBplr54tAHKRPnzgvSkEEl1anL2Hk89qP7VjOf7ZoF0Xb4Fl0koGa5RFLRhmamRygZwcC4GsKTOwr3BA"
+        "sig": "ZwUVa02edkpPGHXZpcqRfnxo36gZa8e_ctPIE79w-2B9zrsl_77AfQeZynp0F6b0YQr_Isx3EMRBJ531GH71Cg"
       },
-      "file": "{\n  \"root\": \"SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4\",\n  \"rootId\": \"v128498df6662\",\n  \"sig\": \"WxU0gUJBplr54tAHKRPnzgvSkEEl1anL2Hk89qP7VjOf7ZoF0Xb4Fl0koGa5RFLRhmamRygZwcC4GsKTOwr3BA\"\n}\n",
+      "file": "{\n  \"root\": \"SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4\",\n  \"rootId\": \"v128498df6662\",\n  \"sig\": \"ZwUVa02edkpPGHXZpcqRfnxo36gZa8e_ctPIE79w-2B9zrsl_77AfQeZynp0F6b0YQr_Isx3EMRBJ531GH71Cg\"\n}\n",
       "verifies": false,
       "current": [
         {
@@ -1436,10 +1509,10 @@
       "signed": {
         "rootId": "v128498df6662",
         "root": "SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4",
-        "sig": "WxU0gUJBplr54tAHKRPnzgvSkEEl1anL2Hk89qP7VjOf7ZoF0Xb4Fl0koGa5RFLRhmamRygZwcC4GsKTOwr3BA",
+        "sig": "ZwUVa02edkpPGHXZpcqRfnxo36gZa8e_ctPIE79w-2B9zrsl_77AfQeZynp0F6b0YQr_Isx3EMRBJ531GH71Cg",
         "notAfter": 1798761600000
       },
-      "file": "{\n  \"notAfter\": 1798761600000,\n  \"root\": \"SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4\",\n  \"rootId\": \"v128498df6662\",\n  \"sig\": \"WxU0gUJBplr54tAHKRPnzgvSkEEl1anL2Hk89qP7VjOf7ZoF0Xb4Fl0koGa5RFLRhmamRygZwcC4GsKTOwr3BA\"\n}\n",
+      "file": "{\n  \"notAfter\": 1798761600000,\n  \"root\": \"SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4\",\n  \"rootId\": \"v128498df6662\",\n  \"sig\": \"ZwUVa02edkpPGHXZpcqRfnxo36gZa8e_ctPIE79w-2B9zrsl_77AfQeZynp0F6b0YQr_Isx3EMRBJ531GH71Cg\"\n}\n",
       "verifies": false
     },
     {
@@ -1548,6 +1621,20 @@
         "notAfter": 1798761600000
       },
       "file": "{\n  \"notAfter\": 1798761600000,\n  \"root\": \"SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4\",\n  \"rootId\": \"v128498df6662\",\n  \"sig\": \"zkgAYChW7VDWuhzZlT_2snwOCLmfISgt2eLeSpbuplUPX7JHDx_NSTSC-khCQMZer2SbC8LZYr6Lwx4MReeeCQ\"\n}\n",
+      "verifies": false
+    },
+    {
+      "name": "the signed root, under a pin in a suite no implementation builds",
+      "policyKey": "client-policy-mldsa44",
+      "policy": "client",
+      "signingBytes": "cGF6dHBvcnQtcm9vdAptbGRzYTQ0Cnsibm90QWZ0ZXIiOjE3OTg3NjE2MDAwMDAsInJvb3QiOiJTT1UzVVEzWWhObTNuOHh2THdWRE5WRV9PallVeWF4U2M5STBHTG9BRnI0Iiwicm9vdElkIjoidjEyODQ5OGRmNjY2MiJ9",
+      "signed": {
+        "rootId": "v128498df6662",
+        "root": "SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4",
+        "sig": "yx2wJUgkv7TR993cOIdpDy4LOQzUwSOi-gTrg7XOeGp0WZfH80oY-zL-wWxx8LMXsnxTTqW0Xv-8DyHHMnD_BA",
+        "notAfter": 1798761600000
+      },
+      "file": "{\n  \"notAfter\": 1798761600000,\n  \"root\": \"SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4\",\n  \"rootId\": \"v128498df6662\",\n  \"sig\": \"yx2wJUgkv7TR993cOIdpDy4LOQzUwSOi-gTrg7XOeGp0WZfH80oY-zL-wWxx8LMXsnxTTqW0Xv-8DyHHMnD_BA\"\n}\n",
       "verifies": false
     }
   ],
@@ -5569,6 +5656,346 @@
       }
     },
     {
+      "name": "a signer whose only key holds its bytes under another suite, its stamp signed as ed25519",
+      "chain": [
+        {
+          "v": 5,
+          "svc": "session",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225598000,
+          "sess": "sess-1",
+          "rcv": "pi",
+          "bind": "GHG2oeO8ahTQudo8ccWAGXTPNXpDcXX_dY_l1pjy4Uk",
+          "ext": "_RHTwnyjmcO55gt97p7SE1Am-7G7y3WOE6SAQMMN4jQ",
+          "proof": "",
+          "prev": "",
+          "sig": "FsT3x_6ghRo58R7GoTNJHycLj0WZXuqQ7B4N4ihh0JzV15eV5Ox_XjaLXV9ceJNlCXPiY9epYIoEiXOIyz5cDQ"
+        },
+        {
+          "v": 5,
+          "svc": "pi",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225599000,
+          "sess": "sess-1",
+          "rcv": "mcp:github.create_pull_request",
+          "bind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+          "ext": "kcwzeTeKM7Fzc-7hdUOhO3RVpZocuLUkP2cO-lDGgYM",
+          "proof": "KvS5L3biKcf5xuBfzOuPmjSS0DFR0uG9zSFY5qngLsA",
+          "prev": "0faqr9ct5-gPqwIRhm9P_aOSy2GzIHd8DDjagEJ4Zr4",
+          "sig": "r7l9bHx8hQtLg0nkdw0O8xFHAVxRZKI4CxbwoiGhCS2CBaTuiZhzG-jeQ9vg7waxKY8yax880Koe-Oi09n1NBA"
+        }
+      ],
+      "chainToken": "W3siYmluZCI6IkdIRzJvZU84YWhUUXVkbzhjY1dBR1hUUE5YcERjWFhfZFlfbDFwank0VWsiLCJleHQiOiJfUkhUd255am1jTzU1Z3Q5N3A3U0UxQW0tN0c3eTNXT0U2U0FRTU1ONGpRIiwiaW5zdCI6InBpLTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJwaSIsInJpZCI6InJpZC0xIiwic2VzcyI6InNlc3MtMSIsInNpZyI6IkZzVDN4XzZnaFJvNThSN0dvVE5KSHljTGowV1pYdXFRN0I0TjRpaGgwSnpWMTVlVjVPeF9YamFMWFY5Y2VKTmxDWFBpWTllcFlJb0VpWE9JeXo1Y0RRIiwic3ZjIjoic2Vzc2lvbiIsInRzIjoxNzY3MjI1NTk4MDAwLCJ2Ijo1fSx7ImJpbmQiOiIxT0NQcmtmMmFRMnpNUk9nOWU5eTFKMlV0LV9lWVVKU1hOTEFsdkNEQm9JIiwiZXh0Ijoia2N3emVUZUtNN0Z6Yy03aGRVT2hPM1JWcFpvY3VMVWtQMmNPLWxER2dZTSIsImluc3QiOiJwaS0xIiwicHJldiI6IjBmYXFyOWN0NS1nUHF3SVJobTlQX2FPU3kyR3pJSGQ4RERqYWdFSjRacjQiLCJwcm9vZiI6Ikt2UzVMM2JpS2NmNXh1QmZ6T3VQbWpTUzBERlIwdUc5elNGWTVxbmdMc0EiLCJyY3YiOiJtY3A6Z2l0aHViLmNyZWF0ZV9wdWxsX3JlcXVlc3QiLCJyaWQiOiJyaWQtMSIsInNlc3MiOiJzZXNzLTEiLCJzaWciOiJyN2w5Ykh4OGhRdExnMG5rZHcwTzh4RkhBVnhSWktJNEN4YndvaUdoQ1MyQ0JhVHVpWmh6Ry1qZVE5dmc3d2F4S1k4eWF4ODgwS29lLU9pMDluMU5CQSIsInN2YyI6InBpIiwidHMiOjE3NjcyMjU1OTkwMDAsInYiOjV9XQ",
+      "expectedBind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+      "blocks": [
+        {
+          "items": {
+            "example": []
+          },
+          "requires": []
+        },
+        {
+          "items": {
+            "example": [
+              {
+                "note": "n1"
+              },
+              7
+            ]
+          },
+          "requires": []
+        }
+      ],
+      "blocksToken": "W3siaXRlbXMiOnsiZXhhbXBsZSI6W119LCJyZXF1aXJlcyI6W119LHsiaXRlbXMiOnsiZXhhbXBsZSI6W3sibm90ZSI6Im4xIn0sN119LCJyZXF1aXJlcyI6W119XQ",
+      "actsOn": [
+        "example"
+      ],
+      "allowedExtensions": null,
+      "policy": "client",
+      "proofRoute": "session/pi/mcp:github.create_pull_request",
+      "receiver": "mcp:github.create_pull_request",
+      "receiverInRoute": true,
+      "peer": null,
+      "keyring": {
+        "session": "session",
+        "pi": "pi-mldsa44"
+      },
+      "allowedOrigins": [
+        "session"
+      ],
+      "sess": "sess-1",
+      "nonceKey": "[\"rid-1\",\"call-1\",\"req\"]",
+      "now": 1767225600000,
+      "callMaxAgeMs": 5000,
+      "runMaxAgeMs": 1800000,
+      "nonceTtlMs": 1805000,
+      "policyNotAfter": 4102444800000,
+      "uses": 1,
+      "expected": {
+        "reason": "BAD_SIGNATURE",
+        "suspectSvc": "",
+        "suspectInst": "",
+        "handOver": null
+      }
+    },
+    {
+      "name": "a sig of 63 bytes",
+      "chain": [
+        {
+          "v": 5,
+          "svc": "session",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225598000,
+          "sess": "sess-1",
+          "rcv": "pi",
+          "bind": "GHG2oeO8ahTQudo8ccWAGXTPNXpDcXX_dY_l1pjy4Uk",
+          "ext": "_RHTwnyjmcO55gt97p7SE1Am-7G7y3WOE6SAQMMN4jQ",
+          "proof": "",
+          "prev": "",
+          "sig": "FsT3x_6ghRo58R7GoTNJHycLj0WZXuqQ7B4N4ihh0JzV15eV5Ox_XjaLXV9ceJNlCXPiY9epYIoEiXOIyz5cDQ"
+        },
+        {
+          "v": 5,
+          "svc": "pi",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225599000,
+          "sess": "sess-1",
+          "rcv": "mcp:github.create_pull_request",
+          "bind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+          "ext": "kcwzeTeKM7Fzc-7hdUOhO3RVpZocuLUkP2cO-lDGgYM",
+          "proof": "KvS5L3biKcf5xuBfzOuPmjSS0DFR0uG9zSFY5qngLsA",
+          "prev": "0faqr9ct5-gPqwIRhm9P_aOSy2GzIHd8DDjagEJ4Zr4",
+          "sig": "r7l9bHx8hQtLg0nkdw0O8xFHAVxRZKI4CxbwoiGhCS2CBaTuiZhzG-jeQ9vg7waxKY8yax880Koe-Oi09n1N"
+        }
+      ],
+      "chainToken": "W3siYmluZCI6IkdIRzJvZU84YWhUUXVkbzhjY1dBR1hUUE5YcERjWFhfZFlfbDFwank0VWsiLCJleHQiOiJfUkhUd255am1jTzU1Z3Q5N3A3U0UxQW0tN0c3eTNXT0U2U0FRTU1ONGpRIiwiaW5zdCI6InBpLTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJwaSIsInJpZCI6InJpZC0xIiwic2VzcyI6InNlc3MtMSIsInNpZyI6IkZzVDN4XzZnaFJvNThSN0dvVE5KSHljTGowV1pYdXFRN0I0TjRpaGgwSnpWMTVlVjVPeF9YamFMWFY5Y2VKTmxDWFBpWTllcFlJb0VpWE9JeXo1Y0RRIiwic3ZjIjoic2Vzc2lvbiIsInRzIjoxNzY3MjI1NTk4MDAwLCJ2Ijo1fSx7ImJpbmQiOiIxT0NQcmtmMmFRMnpNUk9nOWU5eTFKMlV0LV9lWVVKU1hOTEFsdkNEQm9JIiwiZXh0Ijoia2N3emVUZUtNN0Z6Yy03aGRVT2hPM1JWcFpvY3VMVWtQMmNPLWxER2dZTSIsImluc3QiOiJwaS0xIiwicHJldiI6IjBmYXFyOWN0NS1nUHF3SVJobTlQX2FPU3kyR3pJSGQ4RERqYWdFSjRacjQiLCJwcm9vZiI6Ikt2UzVMM2JpS2NmNXh1QmZ6T3VQbWpTUzBERlIwdUc5elNGWTVxbmdMc0EiLCJyY3YiOiJtY3A6Z2l0aHViLmNyZWF0ZV9wdWxsX3JlcXVlc3QiLCJyaWQiOiJyaWQtMSIsInNlc3MiOiJzZXNzLTEiLCJzaWciOiJyN2w5Ykh4OGhRdExnMG5rZHcwTzh4RkhBVnhSWktJNEN4YndvaUdoQ1MyQ0JhVHVpWmh6Ry1qZVE5dmc3d2F4S1k4eWF4ODgwS29lLU9pMDluMU4iLCJzdmMiOiJwaSIsInRzIjoxNzY3MjI1NTk5MDAwLCJ2Ijo1fV0",
+      "expectedBind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+      "blocks": [
+        {
+          "items": {
+            "example": []
+          },
+          "requires": []
+        },
+        {
+          "items": {
+            "example": [
+              {
+                "note": "n1"
+              },
+              7
+            ]
+          },
+          "requires": []
+        }
+      ],
+      "blocksToken": "W3siaXRlbXMiOnsiZXhhbXBsZSI6W119LCJyZXF1aXJlcyI6W119LHsiaXRlbXMiOnsiZXhhbXBsZSI6W3sibm90ZSI6Im4xIn0sN119LCJyZXF1aXJlcyI6W119XQ",
+      "actsOn": [
+        "example"
+      ],
+      "allowedExtensions": null,
+      "policy": "client",
+      "proofRoute": "session/pi/mcp:github.create_pull_request",
+      "receiver": "mcp:github.create_pull_request",
+      "receiverInRoute": true,
+      "peer": null,
+      "keyring": {
+        "session": "session",
+        "pi": "pi"
+      },
+      "allowedOrigins": [
+        "session"
+      ],
+      "sess": "sess-1",
+      "nonceKey": "[\"rid-1\",\"call-1\",\"req\"]",
+      "now": 1767225600000,
+      "callMaxAgeMs": 5000,
+      "runMaxAgeMs": 1800000,
+      "nonceTtlMs": 1805000,
+      "policyNotAfter": 4102444800000,
+      "uses": 1,
+      "expected": {
+        "reason": "BAD_SIGNATURE",
+        "suspectSvc": "",
+        "suspectInst": "",
+        "handOver": null
+      }
+    },
+    {
+      "name": "an empty sig",
+      "chain": [
+        {
+          "v": 5,
+          "svc": "session",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225598000,
+          "sess": "sess-1",
+          "rcv": "pi",
+          "bind": "GHG2oeO8ahTQudo8ccWAGXTPNXpDcXX_dY_l1pjy4Uk",
+          "ext": "_RHTwnyjmcO55gt97p7SE1Am-7G7y3WOE6SAQMMN4jQ",
+          "proof": "",
+          "prev": "",
+          "sig": "FsT3x_6ghRo58R7GoTNJHycLj0WZXuqQ7B4N4ihh0JzV15eV5Ox_XjaLXV9ceJNlCXPiY9epYIoEiXOIyz5cDQ"
+        },
+        {
+          "v": 5,
+          "svc": "pi",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225599000,
+          "sess": "sess-1",
+          "rcv": "mcp:github.create_pull_request",
+          "bind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+          "ext": "kcwzeTeKM7Fzc-7hdUOhO3RVpZocuLUkP2cO-lDGgYM",
+          "proof": "KvS5L3biKcf5xuBfzOuPmjSS0DFR0uG9zSFY5qngLsA",
+          "prev": "0faqr9ct5-gPqwIRhm9P_aOSy2GzIHd8DDjagEJ4Zr4",
+          "sig": ""
+        }
+      ],
+      "chainToken": "W3siYmluZCI6IkdIRzJvZU84YWhUUXVkbzhjY1dBR1hUUE5YcERjWFhfZFlfbDFwank0VWsiLCJleHQiOiJfUkhUd255am1jTzU1Z3Q5N3A3U0UxQW0tN0c3eTNXT0U2U0FRTU1ONGpRIiwiaW5zdCI6InBpLTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJwaSIsInJpZCI6InJpZC0xIiwic2VzcyI6InNlc3MtMSIsInNpZyI6IkZzVDN4XzZnaFJvNThSN0dvVE5KSHljTGowV1pYdXFRN0I0TjRpaGgwSnpWMTVlVjVPeF9YamFMWFY5Y2VKTmxDWFBpWTllcFlJb0VpWE9JeXo1Y0RRIiwic3ZjIjoic2Vzc2lvbiIsInRzIjoxNzY3MjI1NTk4MDAwLCJ2Ijo1fSx7ImJpbmQiOiIxT0NQcmtmMmFRMnpNUk9nOWU5eTFKMlV0LV9lWVVKU1hOTEFsdkNEQm9JIiwiZXh0Ijoia2N3emVUZUtNN0Z6Yy03aGRVT2hPM1JWcFpvY3VMVWtQMmNPLWxER2dZTSIsImluc3QiOiJwaS0xIiwicHJldiI6IjBmYXFyOWN0NS1nUHF3SVJobTlQX2FPU3kyR3pJSGQ4RERqYWdFSjRacjQiLCJwcm9vZiI6Ikt2UzVMM2JpS2NmNXh1QmZ6T3VQbWpTUzBERlIwdUc5elNGWTVxbmdMc0EiLCJyY3YiOiJtY3A6Z2l0aHViLmNyZWF0ZV9wdWxsX3JlcXVlc3QiLCJyaWQiOiJyaWQtMSIsInNlc3MiOiJzZXNzLTEiLCJzaWciOiIiLCJzdmMiOiJwaSIsInRzIjoxNzY3MjI1NTk5MDAwLCJ2Ijo1fV0",
+      "expectedBind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+      "blocks": [
+        {
+          "items": {
+            "example": []
+          },
+          "requires": []
+        },
+        {
+          "items": {
+            "example": [
+              {
+                "note": "n1"
+              },
+              7
+            ]
+          },
+          "requires": []
+        }
+      ],
+      "blocksToken": "W3siaXRlbXMiOnsiZXhhbXBsZSI6W119LCJyZXF1aXJlcyI6W119LHsiaXRlbXMiOnsiZXhhbXBsZSI6W3sibm90ZSI6Im4xIn0sN119LCJyZXF1aXJlcyI6W119XQ",
+      "actsOn": [
+        "example"
+      ],
+      "allowedExtensions": null,
+      "policy": "client",
+      "proofRoute": "session/pi/mcp:github.create_pull_request",
+      "receiver": "mcp:github.create_pull_request",
+      "receiverInRoute": true,
+      "peer": null,
+      "keyring": {
+        "session": "session",
+        "pi": "pi"
+      },
+      "allowedOrigins": [
+        "session"
+      ],
+      "sess": "sess-1",
+      "nonceKey": "[\"rid-1\",\"call-1\",\"req\"]",
+      "now": 1767225600000,
+      "callMaxAgeMs": 5000,
+      "runMaxAgeMs": 1800000,
+      "nonceTtlMs": 1805000,
+      "policyNotAfter": 4102444800000,
+      "uses": 1,
+      "expected": {
+        "reason": "BAD_SIGNATURE",
+        "suspectSvc": "",
+        "suspectInst": "",
+        "handOver": null
+      }
+    },
+    {
+      "name": "the genuine sig with the group order added to S",
+      "chain": [
+        {
+          "v": 5,
+          "svc": "session",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225598000,
+          "sess": "sess-1",
+          "rcv": "pi",
+          "bind": "GHG2oeO8ahTQudo8ccWAGXTPNXpDcXX_dY_l1pjy4Uk",
+          "ext": "_RHTwnyjmcO55gt97p7SE1Am-7G7y3WOE6SAQMMN4jQ",
+          "proof": "",
+          "prev": "",
+          "sig": "FsT3x_6ghRo58R7GoTNJHycLj0WZXuqQ7B4N4ihh0JzV15eV5Ox_XjaLXV9ceJNlCXPiY9epYIoEiXOIyz5cDQ"
+        },
+        {
+          "v": 5,
+          "svc": "pi",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225599000,
+          "sess": "sess-1",
+          "rcv": "mcp:github.create_pull_request",
+          "bind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+          "ext": "kcwzeTeKM7Fzc-7hdUOhO3RVpZocuLUkP2cO-lDGgYM",
+          "proof": "KvS5L3biKcf5xuBfzOuPmjSS0DFR0uG9zSFY5qngLsA",
+          "prev": "0faqr9ct5-gPqwIRhm9P_aOSy2GzIHd8DDjagEJ4Zr4",
+          "sig": "r7l9bHx8hQtLg0nkdw0O8xFHAVxRZKI4CxbwoiGhCS1v2ZlLpPuFc757O36_6eXFKY8yax880Koe-Oi09n1NFA"
+        }
+      ],
+      "chainToken": "W3siYmluZCI6IkdIRzJvZU84YWhUUXVkbzhjY1dBR1hUUE5YcERjWFhfZFlfbDFwank0VWsiLCJleHQiOiJfUkhUd255am1jTzU1Z3Q5N3A3U0UxQW0tN0c3eTNXT0U2U0FRTU1ONGpRIiwiaW5zdCI6InBpLTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJwaSIsInJpZCI6InJpZC0xIiwic2VzcyI6InNlc3MtMSIsInNpZyI6IkZzVDN4XzZnaFJvNThSN0dvVE5KSHljTGowV1pYdXFRN0I0TjRpaGgwSnpWMTVlVjVPeF9YamFMWFY5Y2VKTmxDWFBpWTllcFlJb0VpWE9JeXo1Y0RRIiwic3ZjIjoic2Vzc2lvbiIsInRzIjoxNzY3MjI1NTk4MDAwLCJ2Ijo1fSx7ImJpbmQiOiIxT0NQcmtmMmFRMnpNUk9nOWU5eTFKMlV0LV9lWVVKU1hOTEFsdkNEQm9JIiwiZXh0Ijoia2N3emVUZUtNN0Z6Yy03aGRVT2hPM1JWcFpvY3VMVWtQMmNPLWxER2dZTSIsImluc3QiOiJwaS0xIiwicHJldiI6IjBmYXFyOWN0NS1nUHF3SVJobTlQX2FPU3kyR3pJSGQ4RERqYWdFSjRacjQiLCJwcm9vZiI6Ikt2UzVMM2JpS2NmNXh1QmZ6T3VQbWpTUzBERlIwdUc5elNGWTVxbmdMc0EiLCJyY3YiOiJtY3A6Z2l0aHViLmNyZWF0ZV9wdWxsX3JlcXVlc3QiLCJyaWQiOiJyaWQtMSIsInNlc3MiOiJzZXNzLTEiLCJzaWciOiJyN2w5Ykh4OGhRdExnMG5rZHcwTzh4RkhBVnhSWktJNEN4YndvaUdoQ1MxdjJabExwUHVGYzc1N08zNl82ZVhGS1k4eWF4ODgwS29lLU9pMDluMU5GQSIsInN2YyI6InBpIiwidHMiOjE3NjcyMjU1OTkwMDAsInYiOjV9XQ",
+      "expectedBind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+      "blocks": [
+        {
+          "items": {
+            "example": []
+          },
+          "requires": []
+        },
+        {
+          "items": {
+            "example": [
+              {
+                "note": "n1"
+              },
+              7
+            ]
+          },
+          "requires": []
+        }
+      ],
+      "blocksToken": "W3siaXRlbXMiOnsiZXhhbXBsZSI6W119LCJyZXF1aXJlcyI6W119LHsiaXRlbXMiOnsiZXhhbXBsZSI6W3sibm90ZSI6Im4xIn0sN119LCJyZXF1aXJlcyI6W119XQ",
+      "actsOn": [
+        "example"
+      ],
+      "allowedExtensions": null,
+      "policy": "client",
+      "proofRoute": "session/pi/mcp:github.create_pull_request",
+      "receiver": "mcp:github.create_pull_request",
+      "receiverInRoute": true,
+      "peer": null,
+      "keyring": {
+        "session": "session",
+        "pi": "pi"
+      },
+      "allowedOrigins": [
+        "session"
+      ],
+      "sess": "sess-1",
+      "nonceKey": "[\"rid-1\",\"call-1\",\"req\"]",
+      "now": 1767225600000,
+      "callMaxAgeMs": 5000,
+      "runMaxAgeMs": 1800000,
+      "nonceTtlMs": 1805000,
+      "policyNotAfter": 4102444800000,
+      "uses": 1,
+      "expected": {
+        "reason": "BAD_SIGNATURE",
+        "suspectSvc": "",
+        "suspectInst": "",
+        "handOver": null
+      }
+    },
+    {
       "name": "the proof dropped on the way",
       "chain": [
         {
@@ -6479,6 +6906,7 @@
       "nonceTtlMs": 1805000,
       "policyNotAfter": 4102444800000,
       "uses": 1,
+      "keySpent": false,
       "expected": {
         "reason": "BINDING_MISMATCH",
         "suspectSvc": "",
@@ -6564,6 +6992,7 @@
       "nonceTtlMs": 1805000,
       "policyNotAfter": 4102444800000,
       "uses": 1,
+      "keySpent": false,
       "expected": {
         "reason": "PROOF_MISMATCH",
         "suspectSvc": "",
@@ -6838,6 +7267,503 @@
         "rootId": "v128498df6662"
       },
       "proofToken": "eyJkaXJzIjoiTExMTExMTCIsImxlYWZTYWx0IjoiNTF3dXM0LTRiOGZUd0xJbWtoalY3USIsInJvb3RJZCI6InYxMjg0OThkZjY2NjIiLCJzaWJsaW5ncyI6WyJfMnY4N0wyc0lHYl9mT3ZTcm1YREpJbEw5VUpJcThzUnJLMXhiUFl6dl9zIiwidU93MnJOUlhpS2RYcFlNa1RQSnhLSnVfRnhZWUdLcV9RTnpJa1YzY19MWSIsIl9HanVLb1UyVGFCYmxlNjNCYWNYV1YwamdOSHpLR0tZdy1EU2pNZGliOHMiLCJCUUxEcENtREEtSVBmall0V05LWnB1SWVJdzEwOWkxRjRYNGYzdkdZT2xjIiwibjRGREl1TkZ3WURGRXI5aEd3dkc3Ul9rRkJBM0cyU3l1SmEtZzJhWUFyOCIsIlA5NUczRHB1UFZhY0JjOFBsb0RScVNKcS1BRzBkT1huWEhiTVFxUmE0NWciLCJURW9wckZnOG5MTjQ2a1dsd0h5a0Rma0hkSnZiX1ZxTFZDX0Eyb1lGeGZBIiwiS2E5UXRjMC1RZExMMGdRQUN2SFZSeHBLaDV3R2NFTW5Wdnc2MDd5d2VhYyJdfQ",
+      "receiver": "mcp:github.create_pull_request",
+      "receiverInRoute": true,
+      "peer": null,
+      "keyring": {
+        "session": "session",
+        "pi": "pi"
+      },
+      "allowedOrigins": [
+        "session"
+      ],
+      "sess": "sess-1",
+      "nonceKey": "[\"rid-1\",\"call-1\",\"req\"]",
+      "now": 1767225600000,
+      "callMaxAgeMs": 5000,
+      "runMaxAgeMs": 1800000,
+      "nonceTtlMs": 1805000,
+      "policyNotAfter": 4102444800000,
+      "uses": 1,
+      "keySpent": true,
+      "expected": {
+        "reason": "PATH_NOT_ALLOWED",
+        "suspectSvc": "pi",
+        "suspectInst": "pi-1",
+        "handOver": null
+      }
+    },
+    {
+      "name": "a proof token whose members are not in JCS order",
+      "chain": [
+        {
+          "v": 5,
+          "svc": "session",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225598000,
+          "sess": "sess-1",
+          "rcv": "pi",
+          "bind": "GHG2oeO8ahTQudo8ccWAGXTPNXpDcXX_dY_l1pjy4Uk",
+          "ext": "_RHTwnyjmcO55gt97p7SE1Am-7G7y3WOE6SAQMMN4jQ",
+          "proof": "",
+          "prev": "",
+          "sig": "FsT3x_6ghRo58R7GoTNJHycLj0WZXuqQ7B4N4ihh0JzV15eV5Ox_XjaLXV9ceJNlCXPiY9epYIoEiXOIyz5cDQ"
+        },
+        {
+          "v": 5,
+          "svc": "pi",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225599000,
+          "sess": "sess-1",
+          "rcv": "mcp:github.create_pull_request",
+          "bind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+          "ext": "kcwzeTeKM7Fzc-7hdUOhO3RVpZocuLUkP2cO-lDGgYM",
+          "proof": "KvS5L3biKcf5xuBfzOuPmjSS0DFR0uG9zSFY5qngLsA",
+          "prev": "0faqr9ct5-gPqwIRhm9P_aOSy2GzIHd8DDjagEJ4Zr4",
+          "sig": "r7l9bHx8hQtLg0nkdw0O8xFHAVxRZKI4CxbwoiGhCS2CBaTuiZhzG-jeQ9vg7waxKY8yax880Koe-Oi09n1NBA"
+        }
+      ],
+      "chainToken": "W3siYmluZCI6IkdIRzJvZU84YWhUUXVkbzhjY1dBR1hUUE5YcERjWFhfZFlfbDFwank0VWsiLCJleHQiOiJfUkhUd255am1jTzU1Z3Q5N3A3U0UxQW0tN0c3eTNXT0U2U0FRTU1ONGpRIiwiaW5zdCI6InBpLTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJwaSIsInJpZCI6InJpZC0xIiwic2VzcyI6InNlc3MtMSIsInNpZyI6IkZzVDN4XzZnaFJvNThSN0dvVE5KSHljTGowV1pYdXFRN0I0TjRpaGgwSnpWMTVlVjVPeF9YamFMWFY5Y2VKTmxDWFBpWTllcFlJb0VpWE9JeXo1Y0RRIiwic3ZjIjoic2Vzc2lvbiIsInRzIjoxNzY3MjI1NTk4MDAwLCJ2Ijo1fSx7ImJpbmQiOiIxT0NQcmtmMmFRMnpNUk9nOWU5eTFKMlV0LV9lWVVKU1hOTEFsdkNEQm9JIiwiZXh0Ijoia2N3emVUZUtNN0Z6Yy03aGRVT2hPM1JWcFpvY3VMVWtQMmNPLWxER2dZTSIsImluc3QiOiJwaS0xIiwicHJldiI6IjBmYXFyOWN0NS1nUHF3SVJobTlQX2FPU3kyR3pJSGQ4RERqYWdFSjRacjQiLCJwcm9vZiI6Ikt2UzVMM2JpS2NmNXh1QmZ6T3VQbWpTUzBERlIwdUc5elNGWTVxbmdMc0EiLCJyY3YiOiJtY3A6Z2l0aHViLmNyZWF0ZV9wdWxsX3JlcXVlc3QiLCJyaWQiOiJyaWQtMSIsInNlc3MiOiJzZXNzLTEiLCJzaWciOiJyN2w5Ykh4OGhRdExnMG5rZHcwTzh4RkhBVnhSWktJNEN4YndvaUdoQ1MyQ0JhVHVpWmh6Ry1qZVE5dmc3d2F4S1k4eWF4ODgwS29lLU9pMDluMU5CQSIsInN2YyI6InBpIiwidHMiOjE3NjcyMjU1OTkwMDAsInYiOjV9XQ",
+      "expectedBind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+      "blocks": [
+        {
+          "items": {
+            "example": []
+          },
+          "requires": []
+        },
+        {
+          "items": {
+            "example": [
+              {
+                "note": "n1"
+              },
+              7
+            ]
+          },
+          "requires": []
+        }
+      ],
+      "blocksToken": "W3siaXRlbXMiOnsiZXhhbXBsZSI6W119LCJyZXF1aXJlcyI6W119LHsiaXRlbXMiOnsiZXhhbXBsZSI6W3sibm90ZSI6Im4xIn0sN119LCJyZXF1aXJlcyI6W119XQ",
+      "actsOn": [
+        "example"
+      ],
+      "allowedExtensions": null,
+      "policy": "client",
+      "proofRoute": "session/pi/mcp:github.create_pull_request",
+      "proof": {
+        "leafSalt": "51wus4-4b8fTwLImkhjV7Q",
+        "siblings": [
+          "_2v87L2sIGb_fOvSrmXDJIlL9UJIq8sRrK1xbPYzv_s",
+          "uOw2rNRXiKdXpYMkTPJxKJu_FxYYGKq_QNzIkV3c_LY",
+          "_GjuKoU2TaBble63BacXWV0jgNHzKGKYw-DSjMdib8s",
+          "BQLDpCmDA-IPfjYtWNKZpuIeIw109i1F4X4f3vGYOlc",
+          "n4FDIuNFwYDFEr9hGwvG7R_kFBA3G2SyuJa-g2aYAr8",
+          "P95G3DpuPVacBc8PloDRqSJq-AG0dOXnXHbMQqRa45g",
+          "TEoprFg8nLN46kWlwHykDfkHdJvb_VqLVC_A2oYFxfA",
+          "Ka9Qtc0-QdLL0gQACvHVRxpKh5wGcEMnVvw607yweac"
+        ],
+        "dirs": "LLLLLLLL",
+        "rootId": "v128498df6662"
+      },
+      "proofToken": "eyJyb290SWQiOiJ2MTI4NDk4ZGY2NjYyIiwiZGlycyI6IkxMTExMTExMIiwibGVhZlNhbHQiOiI1MXd1czQtNGI4ZlR3TElta2hqVjdRIiwic2libGluZ3MiOlsiXzJ2ODdMMnNJR2JfZk92U3JtWERKSWxMOVVKSXE4c1JySzF4YlBZenZfcyIsInVPdzJyTlJYaUtkWHBZTWtUUEp4S0p1X0Z4WVlHS3FfUU56SWtWM2NfTFkiLCJfR2p1S29VMlRhQmJsZTYzQmFjWFdWMGpnTkh6S0dLWXctRFNqTWRpYjhzIiwiQlFMRHBDbURBLUlQZmpZdFdOS1pwdUllSXcxMDlpMUY0WDRmM3ZHWU9sYyIsIm40RkRJdU5Gd1lERkVyOWhHd3ZHN1Jfa0ZCQTNHMlN5dUphLWcyYVlBcjgiLCJQOTVHM0RwdVBWYWNCYzhQbG9EUnFTSnEtQUcwZE9YblhIYk1RcVJhNDVnIiwiVEVvcHJGZzhuTE40NmtXbHdIeWtEZmtIZEp2Yl9WcUxWQ19BMm9ZRnhmQSIsIkthOVF0YzAtUWRMTDBnUUFDdkhWUnhwS2g1d0djRU1uVnZ3NjA3eXdlYWMiXX0",
+      "receiver": "mcp:github.create_pull_request",
+      "receiverInRoute": true,
+      "peer": null,
+      "keyring": {
+        "session": "session",
+        "pi": "pi"
+      },
+      "allowedOrigins": [
+        "session"
+      ],
+      "sess": "sess-1",
+      "nonceKey": "[\"rid-1\",\"call-1\",\"req\"]",
+      "now": 1767225600000,
+      "callMaxAgeMs": 5000,
+      "runMaxAgeMs": 1800000,
+      "nonceTtlMs": 1805000,
+      "policyNotAfter": 4102444800000,
+      "uses": 1,
+      "keySpent": false,
+      "expected": {
+        "reason": "PROOF_MISMATCH",
+        "suspectSvc": "",
+        "suspectInst": "",
+        "handOver": null
+      }
+    },
+    {
+      "name": "a proof token that is not base64url",
+      "chain": [
+        {
+          "v": 5,
+          "svc": "session",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225598000,
+          "sess": "sess-1",
+          "rcv": "pi",
+          "bind": "GHG2oeO8ahTQudo8ccWAGXTPNXpDcXX_dY_l1pjy4Uk",
+          "ext": "_RHTwnyjmcO55gt97p7SE1Am-7G7y3WOE6SAQMMN4jQ",
+          "proof": "",
+          "prev": "",
+          "sig": "FsT3x_6ghRo58R7GoTNJHycLj0WZXuqQ7B4N4ihh0JzV15eV5Ox_XjaLXV9ceJNlCXPiY9epYIoEiXOIyz5cDQ"
+        },
+        {
+          "v": 5,
+          "svc": "pi",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225599000,
+          "sess": "sess-1",
+          "rcv": "mcp:github.create_pull_request",
+          "bind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+          "ext": "kcwzeTeKM7Fzc-7hdUOhO3RVpZocuLUkP2cO-lDGgYM",
+          "proof": "KvS5L3biKcf5xuBfzOuPmjSS0DFR0uG9zSFY5qngLsA",
+          "prev": "0faqr9ct5-gPqwIRhm9P_aOSy2GzIHd8DDjagEJ4Zr4",
+          "sig": "r7l9bHx8hQtLg0nkdw0O8xFHAVxRZKI4CxbwoiGhCS2CBaTuiZhzG-jeQ9vg7waxKY8yax880Koe-Oi09n1NBA"
+        }
+      ],
+      "chainToken": "W3siYmluZCI6IkdIRzJvZU84YWhUUXVkbzhjY1dBR1hUUE5YcERjWFhfZFlfbDFwank0VWsiLCJleHQiOiJfUkhUd255am1jTzU1Z3Q5N3A3U0UxQW0tN0c3eTNXT0U2U0FRTU1ONGpRIiwiaW5zdCI6InBpLTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJwaSIsInJpZCI6InJpZC0xIiwic2VzcyI6InNlc3MtMSIsInNpZyI6IkZzVDN4XzZnaFJvNThSN0dvVE5KSHljTGowV1pYdXFRN0I0TjRpaGgwSnpWMTVlVjVPeF9YamFMWFY5Y2VKTmxDWFBpWTllcFlJb0VpWE9JeXo1Y0RRIiwic3ZjIjoic2Vzc2lvbiIsInRzIjoxNzY3MjI1NTk4MDAwLCJ2Ijo1fSx7ImJpbmQiOiIxT0NQcmtmMmFRMnpNUk9nOWU5eTFKMlV0LV9lWVVKU1hOTEFsdkNEQm9JIiwiZXh0Ijoia2N3emVUZUtNN0Z6Yy03aGRVT2hPM1JWcFpvY3VMVWtQMmNPLWxER2dZTSIsImluc3QiOiJwaS0xIiwicHJldiI6IjBmYXFyOWN0NS1nUHF3SVJobTlQX2FPU3kyR3pJSGQ4RERqYWdFSjRacjQiLCJwcm9vZiI6Ikt2UzVMM2JpS2NmNXh1QmZ6T3VQbWpTUzBERlIwdUc5elNGWTVxbmdMc0EiLCJyY3YiOiJtY3A6Z2l0aHViLmNyZWF0ZV9wdWxsX3JlcXVlc3QiLCJyaWQiOiJyaWQtMSIsInNlc3MiOiJzZXNzLTEiLCJzaWciOiJyN2w5Ykh4OGhRdExnMG5rZHcwTzh4RkhBVnhSWktJNEN4YndvaUdoQ1MyQ0JhVHVpWmh6Ry1qZVE5dmc3d2F4S1k4eWF4ODgwS29lLU9pMDluMU5CQSIsInN2YyI6InBpIiwidHMiOjE3NjcyMjU1OTkwMDAsInYiOjV9XQ",
+      "expectedBind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+      "blocks": [
+        {
+          "items": {
+            "example": []
+          },
+          "requires": []
+        },
+        {
+          "items": {
+            "example": [
+              {
+                "note": "n1"
+              },
+              7
+            ]
+          },
+          "requires": []
+        }
+      ],
+      "blocksToken": "W3siaXRlbXMiOnsiZXhhbXBsZSI6W119LCJyZXF1aXJlcyI6W119LHsiaXRlbXMiOnsiZXhhbXBsZSI6W3sibm90ZSI6Im4xIn0sN119LCJyZXF1aXJlcyI6W119XQ",
+      "actsOn": [
+        "example"
+      ],
+      "allowedExtensions": null,
+      "policy": "client",
+      "proofRoute": "session/pi/mcp:github.create_pull_request",
+      "proof": null,
+      "proofToken": "eyJkaXJzIjoiTExMTExMTEwiLCJsZWFmU2FsdCI6IjUxd3VzNC00YjhmVHdMSW1raGpWN1EiLCJyb290SWQiOiJ2MTI4NDk4ZGY2NjYyIiwic2libGluZ3MiOlsiXzJ2ODdMMnNJR2JfZk92U3JtWERKSWxMOVVKSXE4c1JySzF4YlBZenZfcyIsInVPdzJyTlJYaUtkWHBZTWtUUEp4S0p1X0Z4WVlHS3FfUU56SWtWM2NfTFkiLCJfR2p1S29VMlRhQmJsZTYzQmFjWFdWMGpnTkh6S0dLWXctRFNqTWRpYjhzIiwiQlFMRHBDbURBLUlQZmpZdFdOS1pwdUllSXcxMDlpMUY0WDRmM3ZHWU9sYyIsIm40RkRJdU5Gd1lERkVyOWhHd3ZHN1Jfa0ZCQTNHMlN5dUphLWcyYVlBcjgiLCJQOTVHM0RwdVBWYWNCYzhQbG9EUnFTSnEtQUcwZE9YblhIYk1RcVJhNDVnIiwiVEVvcHJGZzhuTE40NmtXbHdIeWtEZmtIZEp2Yl9WcUxWQ19BMm9ZRnhmQSIsIkthOVF0YzAtUWRMTDBnUUFDdkhWUnhwS2g1d0djRU1uVnZ3NjA3eXdlYWMiXX0=",
+      "receiver": "mcp:github.create_pull_request",
+      "receiverInRoute": true,
+      "peer": null,
+      "keyring": {
+        "session": "session",
+        "pi": "pi"
+      },
+      "allowedOrigins": [
+        "session"
+      ],
+      "sess": "sess-1",
+      "nonceKey": "[\"rid-1\",\"call-1\",\"req\"]",
+      "now": 1767225600000,
+      "callMaxAgeMs": 5000,
+      "runMaxAgeMs": 1800000,
+      "nonceTtlMs": 1805000,
+      "policyNotAfter": 4102444800000,
+      "uses": 1,
+      "keySpent": false,
+      "expected": {
+        "reason": "PROOF_MISMATCH",
+        "suspectSvc": "",
+        "suspectInst": "",
+        "handOver": null
+      }
+    },
+    {
+      "name": "a proof with a fifth member, its stamp committing to the four",
+      "chain": [
+        {
+          "v": 5,
+          "svc": "session",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225598000,
+          "sess": "sess-1",
+          "rcv": "pi",
+          "bind": "GHG2oeO8ahTQudo8ccWAGXTPNXpDcXX_dY_l1pjy4Uk",
+          "ext": "_RHTwnyjmcO55gt97p7SE1Am-7G7y3WOE6SAQMMN4jQ",
+          "proof": "",
+          "prev": "",
+          "sig": "FsT3x_6ghRo58R7GoTNJHycLj0WZXuqQ7B4N4ihh0JzV15eV5Ox_XjaLXV9ceJNlCXPiY9epYIoEiXOIyz5cDQ"
+        },
+        {
+          "v": 5,
+          "svc": "pi",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225599000,
+          "sess": "sess-1",
+          "rcv": "mcp:github.create_pull_request",
+          "bind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+          "ext": "kcwzeTeKM7Fzc-7hdUOhO3RVpZocuLUkP2cO-lDGgYM",
+          "proof": "KvS5L3biKcf5xuBfzOuPmjSS0DFR0uG9zSFY5qngLsA",
+          "prev": "0faqr9ct5-gPqwIRhm9P_aOSy2GzIHd8DDjagEJ4Zr4",
+          "sig": "r7l9bHx8hQtLg0nkdw0O8xFHAVxRZKI4CxbwoiGhCS2CBaTuiZhzG-jeQ9vg7waxKY8yax880Koe-Oi09n1NBA"
+        }
+      ],
+      "chainToken": "W3siYmluZCI6IkdIRzJvZU84YWhUUXVkbzhjY1dBR1hUUE5YcERjWFhfZFlfbDFwank0VWsiLCJleHQiOiJfUkhUd255am1jTzU1Z3Q5N3A3U0UxQW0tN0c3eTNXT0U2U0FRTU1ONGpRIiwiaW5zdCI6InBpLTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJwaSIsInJpZCI6InJpZC0xIiwic2VzcyI6InNlc3MtMSIsInNpZyI6IkZzVDN4XzZnaFJvNThSN0dvVE5KSHljTGowV1pYdXFRN0I0TjRpaGgwSnpWMTVlVjVPeF9YamFMWFY5Y2VKTmxDWFBpWTllcFlJb0VpWE9JeXo1Y0RRIiwic3ZjIjoic2Vzc2lvbiIsInRzIjoxNzY3MjI1NTk4MDAwLCJ2Ijo1fSx7ImJpbmQiOiIxT0NQcmtmMmFRMnpNUk9nOWU5eTFKMlV0LV9lWVVKU1hOTEFsdkNEQm9JIiwiZXh0Ijoia2N3emVUZUtNN0Z6Yy03aGRVT2hPM1JWcFpvY3VMVWtQMmNPLWxER2dZTSIsImluc3QiOiJwaS0xIiwicHJldiI6IjBmYXFyOWN0NS1nUHF3SVJobTlQX2FPU3kyR3pJSGQ4RERqYWdFSjRacjQiLCJwcm9vZiI6Ikt2UzVMM2JpS2NmNXh1QmZ6T3VQbWpTUzBERlIwdUc5elNGWTVxbmdMc0EiLCJyY3YiOiJtY3A6Z2l0aHViLmNyZWF0ZV9wdWxsX3JlcXVlc3QiLCJyaWQiOiJyaWQtMSIsInNlc3MiOiJzZXNzLTEiLCJzaWciOiJyN2w5Ykh4OGhRdExnMG5rZHcwTzh4RkhBVnhSWktJNEN4YndvaUdoQ1MyQ0JhVHVpWmh6Ry1qZVE5dmc3d2F4S1k4eWF4ODgwS29lLU9pMDluMU5CQSIsInN2YyI6InBpIiwidHMiOjE3NjcyMjU1OTkwMDAsInYiOjV9XQ",
+      "expectedBind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+      "blocks": [
+        {
+          "items": {
+            "example": []
+          },
+          "requires": []
+        },
+        {
+          "items": {
+            "example": [
+              {
+                "note": "n1"
+              },
+              7
+            ]
+          },
+          "requires": []
+        }
+      ],
+      "blocksToken": "W3siaXRlbXMiOnsiZXhhbXBsZSI6W119LCJyZXF1aXJlcyI6W119LHsiaXRlbXMiOnsiZXhhbXBsZSI6W3sibm90ZSI6Im4xIn0sN119LCJyZXF1aXJlcyI6W119XQ",
+      "actsOn": [
+        "example"
+      ],
+      "allowedExtensions": null,
+      "policy": "client",
+      "proofRoute": "session/pi/mcp:github.create_pull_request",
+      "proof": {
+        "leafSalt": "51wus4-4b8fTwLImkhjV7Q",
+        "siblings": [
+          "_2v87L2sIGb_fOvSrmXDJIlL9UJIq8sRrK1xbPYzv_s",
+          "uOw2rNRXiKdXpYMkTPJxKJu_FxYYGKq_QNzIkV3c_LY",
+          "_GjuKoU2TaBble63BacXWV0jgNHzKGKYw-DSjMdib8s",
+          "BQLDpCmDA-IPfjYtWNKZpuIeIw109i1F4X4f3vGYOlc",
+          "n4FDIuNFwYDFEr9hGwvG7R_kFBA3G2SyuJa-g2aYAr8",
+          "P95G3DpuPVacBc8PloDRqSJq-AG0dOXnXHbMQqRa45g",
+          "TEoprFg8nLN46kWlwHykDfkHdJvb_VqLVC_A2oYFxfA",
+          "Ka9Qtc0-QdLL0gQACvHVRxpKh5wGcEMnVvw607yweac"
+        ],
+        "dirs": "LLLLLLLL",
+        "rootId": "v128498df6662",
+        "note": "n1"
+      },
+      "proofToken": "eyJkaXJzIjoiTExMTExMTEwiLCJsZWFmU2FsdCI6IjUxd3VzNC00YjhmVHdMSW1raGpWN1EiLCJub3RlIjoibjEiLCJyb290SWQiOiJ2MTI4NDk4ZGY2NjYyIiwic2libGluZ3MiOlsiXzJ2ODdMMnNJR2JfZk92U3JtWERKSWxMOVVKSXE4c1JySzF4YlBZenZfcyIsInVPdzJyTlJYaUtkWHBZTWtUUEp4S0p1X0Z4WVlHS3FfUU56SWtWM2NfTFkiLCJfR2p1S29VMlRhQmJsZTYzQmFjWFdWMGpnTkh6S0dLWXctRFNqTWRpYjhzIiwiQlFMRHBDbURBLUlQZmpZdFdOS1pwdUllSXcxMDlpMUY0WDRmM3ZHWU9sYyIsIm40RkRJdU5Gd1lERkVyOWhHd3ZHN1Jfa0ZCQTNHMlN5dUphLWcyYVlBcjgiLCJQOTVHM0RwdVBWYWNCYzhQbG9EUnFTSnEtQUcwZE9YblhIYk1RcVJhNDVnIiwiVEVvcHJGZzhuTE40NmtXbHdIeWtEZmtIZEp2Yl9WcUxWQ19BMm9ZRnhmQSIsIkthOVF0YzAtUWRMTDBnUUFDdkhWUnhwS2g1d0djRU1uVnZ3NjA3eXdlYWMiXX0",
+      "receiver": "mcp:github.create_pull_request",
+      "receiverInRoute": true,
+      "peer": null,
+      "keyring": {
+        "session": "session",
+        "pi": "pi"
+      },
+      "allowedOrigins": [
+        "session"
+      ],
+      "sess": "sess-1",
+      "nonceKey": "[\"rid-1\",\"call-1\",\"req\"]",
+      "now": 1767225600000,
+      "callMaxAgeMs": 5000,
+      "runMaxAgeMs": 1800000,
+      "nonceTtlMs": 1805000,
+      "policyNotAfter": 4102444800000,
+      "uses": 1,
+      "keySpent": false,
+      "expected": {
+        "reason": "PROOF_MISMATCH",
+        "suspectSvc": "",
+        "suspectInst": "",
+        "handOver": null
+      }
+    },
+    {
+      "name": "a proof with a sibling of 31 bytes, which its stamp commits to",
+      "chain": [
+        {
+          "v": 5,
+          "svc": "session",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225598000,
+          "sess": "sess-1",
+          "rcv": "pi",
+          "bind": "GHG2oeO8ahTQudo8ccWAGXTPNXpDcXX_dY_l1pjy4Uk",
+          "ext": "_RHTwnyjmcO55gt97p7SE1Am-7G7y3WOE6SAQMMN4jQ",
+          "proof": "",
+          "prev": "",
+          "sig": "FsT3x_6ghRo58R7GoTNJHycLj0WZXuqQ7B4N4ihh0JzV15eV5Ox_XjaLXV9ceJNlCXPiY9epYIoEiXOIyz5cDQ"
+        },
+        {
+          "v": 5,
+          "svc": "pi",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225599000,
+          "sess": "sess-1",
+          "rcv": "mcp:github.create_pull_request",
+          "bind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+          "ext": "kcwzeTeKM7Fzc-7hdUOhO3RVpZocuLUkP2cO-lDGgYM",
+          "proof": "3n4r_mu7HTX942tyG69-TCb178tUH55o2JpGdAPZZ7U",
+          "prev": "0faqr9ct5-gPqwIRhm9P_aOSy2GzIHd8DDjagEJ4Zr4",
+          "sig": "43vCKiy_MIC7mYM1bJfbw98Z__TH3azMKoSB3zXt-p-PlYA1uqlLgUozhhdQ_VwZt--wefwXQ1w1HTxwMzZECw"
+        }
+      ],
+      "chainToken": "W3siYmluZCI6IkdIRzJvZU84YWhUUXVkbzhjY1dBR1hUUE5YcERjWFhfZFlfbDFwank0VWsiLCJleHQiOiJfUkhUd255am1jTzU1Z3Q5N3A3U0UxQW0tN0c3eTNXT0U2U0FRTU1ONGpRIiwiaW5zdCI6InBpLTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJwaSIsInJpZCI6InJpZC0xIiwic2VzcyI6InNlc3MtMSIsInNpZyI6IkZzVDN4XzZnaFJvNThSN0dvVE5KSHljTGowV1pYdXFRN0I0TjRpaGgwSnpWMTVlVjVPeF9YamFMWFY5Y2VKTmxDWFBpWTllcFlJb0VpWE9JeXo1Y0RRIiwic3ZjIjoic2Vzc2lvbiIsInRzIjoxNzY3MjI1NTk4MDAwLCJ2Ijo1fSx7ImJpbmQiOiIxT0NQcmtmMmFRMnpNUk9nOWU5eTFKMlV0LV9lWVVKU1hOTEFsdkNEQm9JIiwiZXh0Ijoia2N3emVUZUtNN0Z6Yy03aGRVT2hPM1JWcFpvY3VMVWtQMmNPLWxER2dZTSIsImluc3QiOiJwaS0xIiwicHJldiI6IjBmYXFyOWN0NS1nUHF3SVJobTlQX2FPU3kyR3pJSGQ4RERqYWdFSjRacjQiLCJwcm9vZiI6IjNuNHJfbXU3SFRYOTQydHlHNjktVENiMTc4dFVINTVvMkpwR2RBUFpaN1UiLCJyY3YiOiJtY3A6Z2l0aHViLmNyZWF0ZV9wdWxsX3JlcXVlc3QiLCJyaWQiOiJyaWQtMSIsInNlc3MiOiJzZXNzLTEiLCJzaWciOiI0M3ZDS2l5X01JQzdtWU0xYkpmYnc5OFpfX1RIM2F6TUtvU0Izelh0LXAtUGxZQTF1cWxMZ1VvemhoZFFfVndadC0td2Vmd1hRMXcxSFR4d016WkVDdyIsInN2YyI6InBpIiwidHMiOjE3NjcyMjU1OTkwMDAsInYiOjV9XQ",
+      "expectedBind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+      "blocks": [
+        {
+          "items": {
+            "example": []
+          },
+          "requires": []
+        },
+        {
+          "items": {
+            "example": [
+              {
+                "note": "n1"
+              },
+              7
+            ]
+          },
+          "requires": []
+        }
+      ],
+      "blocksToken": "W3siaXRlbXMiOnsiZXhhbXBsZSI6W119LCJyZXF1aXJlcyI6W119LHsiaXRlbXMiOnsiZXhhbXBsZSI6W3sibm90ZSI6Im4xIn0sN119LCJyZXF1aXJlcyI6W119XQ",
+      "actsOn": [
+        "example"
+      ],
+      "allowedExtensions": null,
+      "policy": "client",
+      "proofRoute": "session/pi/mcp:github.create_pull_request",
+      "proof": {
+        "leafSalt": "51wus4-4b8fTwLImkhjV7Q",
+        "siblings": [
+          "_2v87L2sIGb_fOvSrmXDJIlL9UJIq8sRrK1xbPYzvw",
+          "uOw2rNRXiKdXpYMkTPJxKJu_FxYYGKq_QNzIkV3c_LY",
+          "_GjuKoU2TaBble63BacXWV0jgNHzKGKYw-DSjMdib8s",
+          "BQLDpCmDA-IPfjYtWNKZpuIeIw109i1F4X4f3vGYOlc",
+          "n4FDIuNFwYDFEr9hGwvG7R_kFBA3G2SyuJa-g2aYAr8",
+          "P95G3DpuPVacBc8PloDRqSJq-AG0dOXnXHbMQqRa45g",
+          "TEoprFg8nLN46kWlwHykDfkHdJvb_VqLVC_A2oYFxfA",
+          "Ka9Qtc0-QdLL0gQACvHVRxpKh5wGcEMnVvw607yweac"
+        ],
+        "dirs": "LLLLLLLL",
+        "rootId": "v128498df6662"
+      },
+      "proofToken": "eyJkaXJzIjoiTExMTExMTEwiLCJsZWFmU2FsdCI6IjUxd3VzNC00YjhmVHdMSW1raGpWN1EiLCJyb290SWQiOiJ2MTI4NDk4ZGY2NjYyIiwic2libGluZ3MiOlsiXzJ2ODdMMnNJR2JfZk92U3JtWERKSWxMOVVKSXE4c1JySzF4YlBZenZ3IiwidU93MnJOUlhpS2RYcFlNa1RQSnhLSnVfRnhZWUdLcV9RTnpJa1YzY19MWSIsIl9HanVLb1UyVGFCYmxlNjNCYWNYV1YwamdOSHpLR0tZdy1EU2pNZGliOHMiLCJCUUxEcENtREEtSVBmall0V05LWnB1SWVJdzEwOWkxRjRYNGYzdkdZT2xjIiwibjRGREl1TkZ3WURGRXI5aEd3dkc3Ul9rRkJBM0cyU3l1SmEtZzJhWUFyOCIsIlA5NUczRHB1UFZhY0JjOFBsb0RScVNKcS1BRzBkT1huWEhiTVFxUmE0NWciLCJURW9wckZnOG5MTjQ2a1dsd0h5a0Rma0hkSnZiX1ZxTFZDX0Eyb1lGeGZBIiwiS2E5UXRjMC1RZExMMGdRQUN2SFZSeHBLaDV3R2NFTW5Wdnc2MDd5d2VhYyJdfQ",
+      "receiver": "mcp:github.create_pull_request",
+      "receiverInRoute": true,
+      "peer": null,
+      "keyring": {
+        "session": "session",
+        "pi": "pi"
+      },
+      "allowedOrigins": [
+        "session"
+      ],
+      "sess": "sess-1",
+      "nonceKey": "[\"rid-1\",\"call-1\",\"req\"]",
+      "now": 1767225600000,
+      "callMaxAgeMs": 5000,
+      "runMaxAgeMs": 1800000,
+      "nonceTtlMs": 1805000,
+      "policyNotAfter": 4102444800000,
+      "uses": 1,
+      "keySpent": true,
+      "expected": {
+        "reason": "PATH_NOT_ALLOWED",
+        "suspectSvc": "pi",
+        "suspectInst": "pi-1",
+        "handOver": null
+      }
+    },
+    {
+      "name": "a proof whose salt is not base64url, which its stamp commits to",
+      "chain": [
+        {
+          "v": 5,
+          "svc": "session",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225598000,
+          "sess": "sess-1",
+          "rcv": "pi",
+          "bind": "GHG2oeO8ahTQudo8ccWAGXTPNXpDcXX_dY_l1pjy4Uk",
+          "ext": "_RHTwnyjmcO55gt97p7SE1Am-7G7y3WOE6SAQMMN4jQ",
+          "proof": "",
+          "prev": "",
+          "sig": "FsT3x_6ghRo58R7GoTNJHycLj0WZXuqQ7B4N4ihh0JzV15eV5Ox_XjaLXV9ceJNlCXPiY9epYIoEiXOIyz5cDQ"
+        },
+        {
+          "v": 5,
+          "svc": "pi",
+          "inst": "pi-1",
+          "rid": "rid-1",
+          "ts": 1767225599000,
+          "sess": "sess-1",
+          "rcv": "mcp:github.create_pull_request",
+          "bind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+          "ext": "kcwzeTeKM7Fzc-7hdUOhO3RVpZocuLUkP2cO-lDGgYM",
+          "proof": "LIwV-LZcyM8kOiiPrO87KWBLIGf3xhVXwhr-hQuyYuo",
+          "prev": "0faqr9ct5-gPqwIRhm9P_aOSy2GzIHd8DDjagEJ4Zr4",
+          "sig": "MaaS3ibe7GzxiyfPMWCV5d5nXuLUMP-JKiZKxzWhmvL5jD4EugFlOQzY2tleY74USdyV-EbSuoQxzcpeBU0zCA"
+        }
+      ],
+      "chainToken": "W3siYmluZCI6IkdIRzJvZU84YWhUUXVkbzhjY1dBR1hUUE5YcERjWFhfZFlfbDFwank0VWsiLCJleHQiOiJfUkhUd255am1jTzU1Z3Q5N3A3U0UxQW0tN0c3eTNXT0U2U0FRTU1ONGpRIiwiaW5zdCI6InBpLTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJwaSIsInJpZCI6InJpZC0xIiwic2VzcyI6InNlc3MtMSIsInNpZyI6IkZzVDN4XzZnaFJvNThSN0dvVE5KSHljTGowV1pYdXFRN0I0TjRpaGgwSnpWMTVlVjVPeF9YamFMWFY5Y2VKTmxDWFBpWTllcFlJb0VpWE9JeXo1Y0RRIiwic3ZjIjoic2Vzc2lvbiIsInRzIjoxNzY3MjI1NTk4MDAwLCJ2Ijo1fSx7ImJpbmQiOiIxT0NQcmtmMmFRMnpNUk9nOWU5eTFKMlV0LV9lWVVKU1hOTEFsdkNEQm9JIiwiZXh0Ijoia2N3emVUZUtNN0Z6Yy03aGRVT2hPM1JWcFpvY3VMVWtQMmNPLWxER2dZTSIsImluc3QiOiJwaS0xIiwicHJldiI6IjBmYXFyOWN0NS1nUHF3SVJobTlQX2FPU3kyR3pJSGQ4RERqYWdFSjRacjQiLCJwcm9vZiI6IkxJd1YtTFpjeU04a09paVByTzg3S1dCTElHZjN4aFZYd2hyLWhRdXlZdW8iLCJyY3YiOiJtY3A6Z2l0aHViLmNyZWF0ZV9wdWxsX3JlcXVlc3QiLCJyaWQiOiJyaWQtMSIsInNlc3MiOiJzZXNzLTEiLCJzaWciOiJNYWFTM2liZTdHenhpeWZQTVdDVjVkNW5YdUxVTVAtSktpWkt4eldobXZMNWpENEV1Z0ZsT1F6WTJ0bGVZNzRVU2R5Vi1FYlN1b1F4emNwZUJVMHpDQSIsInN2YyI6InBpIiwidHMiOjE3NjcyMjU1OTkwMDAsInYiOjV9XQ",
+      "expectedBind": "1OCPrkf2aQ2zMROg9e9y1J2Ut-_eYUJSXNLAlvCDBoI",
+      "blocks": [
+        {
+          "items": {
+            "example": []
+          },
+          "requires": []
+        },
+        {
+          "items": {
+            "example": [
+              {
+                "note": "n1"
+              },
+              7
+            ]
+          },
+          "requires": []
+        }
+      ],
+      "blocksToken": "W3siaXRlbXMiOnsiZXhhbXBsZSI6W119LCJyZXF1aXJlcyI6W119LHsiaXRlbXMiOnsiZXhhbXBsZSI6W3sibm90ZSI6Im4xIn0sN119LCJyZXF1aXJlcyI6W119XQ",
+      "actsOn": [
+        "example"
+      ],
+      "allowedExtensions": null,
+      "policy": "client",
+      "proofRoute": "session/pi/mcp:github.create_pull_request",
+      "proof": {
+        "leafSalt": "51wus4-4b8fTwLImkhjV7Q=",
+        "siblings": [
+          "_2v87L2sIGb_fOvSrmXDJIlL9UJIq8sRrK1xbPYzv_s",
+          "uOw2rNRXiKdXpYMkTPJxKJu_FxYYGKq_QNzIkV3c_LY",
+          "_GjuKoU2TaBble63BacXWV0jgNHzKGKYw-DSjMdib8s",
+          "BQLDpCmDA-IPfjYtWNKZpuIeIw109i1F4X4f3vGYOlc",
+          "n4FDIuNFwYDFEr9hGwvG7R_kFBA3G2SyuJa-g2aYAr8",
+          "P95G3DpuPVacBc8PloDRqSJq-AG0dOXnXHbMQqRa45g",
+          "TEoprFg8nLN46kWlwHykDfkHdJvb_VqLVC_A2oYFxfA",
+          "Ka9Qtc0-QdLL0gQACvHVRxpKh5wGcEMnVvw607yweac"
+        ],
+        "dirs": "LLLLLLLL",
+        "rootId": "v128498df6662"
+      },
+      "proofToken": "eyJkaXJzIjoiTExMTExMTEwiLCJsZWFmU2FsdCI6IjUxd3VzNC00YjhmVHdMSW1raGpWN1E9Iiwicm9vdElkIjoidjEyODQ5OGRmNjY2MiIsInNpYmxpbmdzIjpbIl8ydjg3TDJzSUdiX2ZPdlNybVhESklsTDlVSklxOHNScksxeGJQWXp2X3MiLCJ1T3cyck5SWGlLZFhwWU1rVFBKeEtKdV9GeFlZR0txX1FOeklrVjNjX0xZIiwiX0dqdUtvVTJUYUJibGU2M0JhY1hXVjBqZ05IektHS1l3LURTak1kaWI4cyIsIkJRTERwQ21EQS1JUGZqWXRXTktacHVJZUl3MTA5aTFGNFg0ZjN2R1lPbGMiLCJuNEZESXVORndZREZFcjloR3d2RzdSX2tGQkEzRzJTeXVKYS1nMmFZQXI4IiwiUDk1RzNEcHVQVmFjQmM4UGxvRFJxU0pxLUFHMGRPWG5YSGJNUXFSYTQ1ZyIsIlRFb3ByRmc4bkxONDZrV2x3SHlrRGZrSGRKdmJfVnFMVkNfQTJvWUZ4ZkEiLCJLYTlRdGMwLVFkTEwwZ1FBQ3ZIVlJ4cEtoNXdHY0VNblZ2dzYwN3l3ZWFjIl19",
       "receiver": "mcp:github.create_pull_request",
       "receiverInRoute": true,
       "peer": null,
@@ -7292,6 +8218,168 @@
         "suspectSvc": "github-tools",
         "suspectInst": "gh-1",
         "handOver": {}
+      }
+    },
+    {
+      "name": "a response chain of three stamps, only the second committing",
+      "chain": [
+        {
+          "v": 5,
+          "svc": "gateway",
+          "inst": "gw-1",
+          "rid": "rid-2",
+          "ts": 1767225598500,
+          "sess": "sess-2",
+          "rcv": "orders",
+          "bind": "bind-gateway-to-orders",
+          "ext": "",
+          "proof": "",
+          "prev": "",
+          "sig": "o1tYoZdx5bidtvY6kFNs-EOrzTvaalAQNq45atf3LJkUhpihrIlGqG6XWgA1xIZ9BJaLmeQ6IR8APHEZMZ_bBw"
+        },
+        {
+          "v": 5,
+          "svc": "orders",
+          "inst": "ord-1",
+          "rid": "rid-2",
+          "ts": 1767225599500,
+          "sess": "sess-2",
+          "rcv": "payment",
+          "bind": "bind-orders-to-payment",
+          "ext": "",
+          "proof": "O0-HVdJYoWbPsXS9zdtaH2dB_vFmR0YXuTgtoKRd1o8",
+          "prev": "Fhghdl77OKAOsHLwUtr89JCkaAtdu3K3kmPQ9xZk9VE",
+          "sig": "NBylppUPoG7cs61XCBDFycak9tcbAYqgvYQtBrRGW3eKJ7MUh90P1oIU15DV1y5UW5GTHjKxNQbdyGyG0c8dDw"
+        },
+        {
+          "v": 5,
+          "svc": "payment",
+          "inst": "pay-1",
+          "rid": "rid-2",
+          "ts": 1767225599800,
+          "sess": "sess-2",
+          "rcv": "caller",
+          "bind": "bind-payment-to-caller",
+          "ext": "",
+          "proof": "",
+          "prev": "8wm_SFnTrqxcGB2ruYPs4lK7-AMnnMpMuB0zqti8x4I",
+          "sig": "gCKwvVLQiTcxAkOzny0dXK7TDzANQWY8_ZFkuBRAQfrWN1MpOzIq_mXJ9ciSSnWTdT3iPST8TmfiUAQGpWnNBQ"
+        }
+      ],
+      "chainToken": "W3siYmluZCI6ImJpbmQtZ2F0ZXdheS10by1vcmRlcnMiLCJleHQiOiIiLCJpbnN0IjoiZ3ctMSIsInByZXYiOiIiLCJwcm9vZiI6IiIsInJjdiI6Im9yZGVycyIsInJpZCI6InJpZC0yIiwic2VzcyI6InNlc3MtMiIsInNpZyI6Im8xdFlvWmR4NWJpZHR2WTZrRk5zLUVPcnpUdmFhbEFRTnE0NWF0ZjNMSmtVaHBpaHJJbEdxRzZYV2dBMXhJWjlCSmFMbWVRNklSOEFQSEVaTVpfYkJ3Iiwic3ZjIjoiZ2F0ZXdheSIsInRzIjoxNzY3MjI1NTk4NTAwLCJ2Ijo1fSx7ImJpbmQiOiJiaW5kLW9yZGVycy10by1wYXltZW50IiwiZXh0IjoiIiwiaW5zdCI6Im9yZC0xIiwicHJldiI6IkZoZ2hkbDc3T0tBT3NITHdVdHI4OUpDa2FBdGR1M0sza21QUTl4Wms5VkUiLCJwcm9vZiI6Ik8wLUhWZEpZb1diUHNYUzl6ZHRhSDJkQl92Rm1SMFlYdVRndG9LUmQxbzgiLCJyY3YiOiJwYXltZW50IiwicmlkIjoicmlkLTIiLCJzZXNzIjoic2Vzcy0yIiwic2lnIjoiTkJ5bHBwVVBvRzdjczYxWENCREZ5Y2FrOXRjYkFZcWd2WVF0QnJSR1czZUtKN01VaDkwUDFvSVUxNURWMXk1VVc1R1RIakt4TlFiZHlHeUcwYzhkRHciLCJzdmMiOiJvcmRlcnMiLCJ0cyI6MTc2NzIyNTU5OTUwMCwidiI6NX0seyJiaW5kIjoiYmluZC1wYXltZW50LXRvLWNhbGxlciIsImV4dCI6IiIsImluc3QiOiJwYXktMSIsInByZXYiOiI4d21fU0ZuVHJxeGNHQjJydVlQczRsSzctQU1ubk1wTXVCMHpxdGk4eDRJIiwicHJvb2YiOiIiLCJyY3YiOiJjYWxsZXIiLCJyaWQiOiJyaWQtMiIsInNlc3MiOiJzZXNzLTIiLCJzaWciOiJnQ0t3dlZMUWlUY3hBa096bnkwZFhLN1REekFOUVdZOF9aRmt1QlJBUWZyV04xTXBPeklxX21YSjljaVNTbldUZFQzaVBTVDhUbWZpVUFRR3BXbk5CUSIsInN2YyI6InBheW1lbnQiLCJ0cyI6MTc2NzIyNTU5OTgwMCwidiI6NX1d",
+      "expectedBind": "bind-payment-to-caller",
+      "blocks": null,
+      "blocksToken": null,
+      "actsOn": [],
+      "allowedExtensions": null,
+      "policy": "mesh",
+      "proofRoute": "gateway/orders/payment",
+      "receiver": "caller",
+      "receiverInRoute": false,
+      "peer": null,
+      "keyring": {
+        "gateway": "gateway",
+        "orders": "orders",
+        "payment": "orders-next"
+      },
+      "allowedOrigins": [
+        "gateway"
+      ],
+      "sess": "sess-2",
+      "nonceKey": "[\"rid-2\",\"caller\",\"resp\"]",
+      "now": 1767225600000,
+      "callMaxAgeMs": 5000,
+      "runMaxAgeMs": 1800000,
+      "nonceTtlMs": 1805000,
+      "policyNotAfter": 4102444800000,
+      "uses": 1,
+      "keySpent": true,
+      "expected": {
+        "reason": "OK",
+        "suspectSvc": "payment",
+        "suspectInst": "pay-1",
+        "handOver": {}
+      }
+    },
+    {
+      "name": "a response chain of three stamps, only the first committing",
+      "chain": [
+        {
+          "v": 5,
+          "svc": "gateway",
+          "inst": "gw-1",
+          "rid": "rid-2",
+          "ts": 1767225598500,
+          "sess": "sess-2",
+          "rcv": "orders",
+          "bind": "bind-gateway-to-orders",
+          "ext": "",
+          "proof": "O0-HVdJYoWbPsXS9zdtaH2dB_vFmR0YXuTgtoKRd1o8",
+          "prev": "",
+          "sig": "fpLMqoZb20q93GmEzNnP6EhRxzQftyuyB1iMAwhWQZyMhesIVudh3iqVU4_FgpmJvqv6OU0Bg_TYdHp2D8MOAg"
+        },
+        {
+          "v": 5,
+          "svc": "orders",
+          "inst": "ord-1",
+          "rid": "rid-2",
+          "ts": 1767225599500,
+          "sess": "sess-2",
+          "rcv": "payment",
+          "bind": "bind-orders-to-payment",
+          "ext": "",
+          "proof": "",
+          "prev": "rehET0FGz-4ao3D8wdQOQqj3gJEeVgVoa-jn8KZke7o",
+          "sig": "AMm2lUgFZ15DiIuGcEUrZ6iECgme_ifuwpExy-85ofPftY-QGqhOzkTqXkEx3bT_-idZr3D2gysNjWlJw0WIBA"
+        },
+        {
+          "v": 5,
+          "svc": "payment",
+          "inst": "pay-1",
+          "rid": "rid-2",
+          "ts": 1767225599800,
+          "sess": "sess-2",
+          "rcv": "caller",
+          "bind": "bind-payment-to-caller",
+          "ext": "",
+          "proof": "",
+          "prev": "UrK1l1_9vY9CrPVUjXvgDrpP92FH9ef9xg8wPaHIK7U",
+          "sig": "WRf0CmxItCUbNmOMiWHvvx7SxkISgDcCIEp9HBIOXsc-kdub50FZ9-0uVdUmFaUc8qMKP2qAB-_BVWeNj2FtCQ"
+        }
+      ],
+      "chainToken": "W3siYmluZCI6ImJpbmQtZ2F0ZXdheS10by1vcmRlcnMiLCJleHQiOiIiLCJpbnN0IjoiZ3ctMSIsInByZXYiOiIiLCJwcm9vZiI6Ik8wLUhWZEpZb1diUHNYUzl6ZHRhSDJkQl92Rm1SMFlYdVRndG9LUmQxbzgiLCJyY3YiOiJvcmRlcnMiLCJyaWQiOiJyaWQtMiIsInNlc3MiOiJzZXNzLTIiLCJzaWciOiJmcExNcW9aYjIwcTkzR21Fek5uUDZFaFJ4elFmdHl1eUIxaU1Bd2hXUVp5TWhlc0lWdWRoM2lxVlU0X0ZncG1KdnF2Nk9VMEJnX1RZZEhwMkQ4TU9BZyIsInN2YyI6ImdhdGV3YXkiLCJ0cyI6MTc2NzIyNTU5ODUwMCwidiI6NX0seyJiaW5kIjoiYmluZC1vcmRlcnMtdG8tcGF5bWVudCIsImV4dCI6IiIsImluc3QiOiJvcmQtMSIsInByZXYiOiJyZWhFVDBGR3otNGFvM0Q4d2RRT1FxajNnSkVlVmdWb2Etam44S1prZTdvIiwicHJvb2YiOiIiLCJyY3YiOiJwYXltZW50IiwicmlkIjoicmlkLTIiLCJzZXNzIjoic2Vzcy0yIiwic2lnIjoiQU1tMmxVZ0ZaMTVEaUl1R2NFVXJaNmlFQ2dtZV9pZnV3cEV4eS04NW9mUGZ0WS1RR3FoT3prVHFYa0V4M2JUXy1pZFpyM0QyZ3lzTmpXbEp3MFdJQkEiLCJzdmMiOiJvcmRlcnMiLCJ0cyI6MTc2NzIyNTU5OTUwMCwidiI6NX0seyJiaW5kIjoiYmluZC1wYXltZW50LXRvLWNhbGxlciIsImV4dCI6IiIsImluc3QiOiJwYXktMSIsInByZXYiOiJVcksxbDFfOXZZOUNyUFZValh2Z0RycFA5MkZIOWVmOXhnOHdQYUhJSzdVIiwicHJvb2YiOiIiLCJyY3YiOiJjYWxsZXIiLCJyaWQiOiJyaWQtMiIsInNlc3MiOiJzZXNzLTIiLCJzaWciOiJXUmYwQ214SXRDVWJObU9NaVdIdnZ4N1N4a0lTZ0RjQ0lFcDlIQklPWHNjLWtkdWI1MEZaOS0wdVZkVW1GYVVjOHFNS1AycUFCLV9CVldlTmoyRnRDUSIsInN2YyI6InBheW1lbnQiLCJ0cyI6MTc2NzIyNTU5OTgwMCwidiI6NX1d",
+      "expectedBind": "bind-payment-to-caller",
+      "blocks": null,
+      "blocksToken": null,
+      "actsOn": [],
+      "allowedExtensions": null,
+      "policy": "mesh",
+      "proofRoute": "gateway/orders/payment",
+      "receiver": "caller",
+      "receiverInRoute": false,
+      "peer": null,
+      "keyring": {
+        "gateway": "gateway",
+        "orders": "orders",
+        "payment": "orders-next"
+      },
+      "allowedOrigins": [
+        "gateway"
+      ],
+      "sess": "sess-2",
+      "nonceKey": "[\"rid-2\",\"caller\",\"resp\"]",
+      "now": 1767225600000,
+      "callMaxAgeMs": 5000,
+      "runMaxAgeMs": 1800000,
+      "nonceTtlMs": 1805000,
+      "policyNotAfter": 4102444800000,
+      "uses": 1,
+      "keySpent": false,
+      "expected": {
+        "reason": "PROOF_MISMATCH",
+        "suspectSvc": "",
+        "suspectInst": "",
+        "handOver": null
       }
     },
     {
@@ -12925,6 +14013,7 @@
         "last": 1767225599000
       },
       "prompt": "open a PR for issue #42",
+      "keySpent": false,
       "expected": {
         "reason": "PROOF_MISMATCH",
         "suspectSvc": "",
@@ -18482,6 +19571,133 @@
           }
         ],
         "chainToken": "W3siYmluZCI6IkdIRzJvZU84YWhUUXVkbzhjY1dBR1hUUE5YcERjWFhfZFlfbDFwank0VWsiLCJleHQiOiJYLWpqdkYwWFJjQ0ZtSGFrNkl3UjNHNHZWWHJQamR2Tmp3QThRZzRaang4IiwiaW5zdCI6InBpLTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJwaSIsInJpZCI6InJpZC0xIiwic2VzcyI6IiIsInNpZyI6IjAzSVNvSUpIaFRqODBUWEx6anRuT2NfYkpMUHNUREFYdDRFd3pXS0pmMjhTYmNmLUlvUUI5eF9ZQ2ZCbFF2MGRYTWlEZDJhMkN0Y3p4cjh4SW5sQ0NBIiwic3ZjIjoic2Vzc2lvbiIsInRzIjoxNzY3MjI1NTk4MDAwLCJ2Ijo1fSx7ImJpbmQiOiI1ajlOM0R5ZEd0aTdGb182MmFzbXMwMnd3eUNGcnl6cFY3bjFoTGU5VTBZIiwiZXh0IjoiTmZBR3hXM0Uyci1fNDc5WGI0dkVCM1M3ZDBGelRzUjZkZVlvMkdCUktjYyIsImluc3QiOiJwaS0xIiwicHJldiI6Im0xV2VXWVdMUTgzalNVR29mOUt5ZFM0VGtNaVVkbEFGUTRZZXFRWExRbFUiLCJwcm9vZiI6Ikt2UzVMM2JpS2NmNXh1QmZ6T3VQbWpTUzBERlIwdUc5elNGWTVxbmdMc0EiLCJyY3YiOiJsb2NhbDpyZWFkIiwicmlkIjoicmlkLTEiLCJzZXNzIjoiIiwic2lnIjoiYkh6UWNzQXhOXzcyMmN3YkYzakMxZXJMU2NmZnRLTnluZ1paZGl3WmR1bXJmTWJScHVSYmJqeU5nTmNEdFdrNDVZMUpWaDNra1FTMUppRTVVTUdVRFEiLCJzdmMiOiJwaSIsInRzIjoxNzY3MjI1NTk5MDAwLCJ2Ijo1fV0",
+        "proofRoute": "session/pi/mcp:github.create_pull_request",
+        "blocks": [
+          {
+            "items": {
+              "influence": []
+            },
+            "requires": []
+          },
+          {
+            "items": {
+              "influence": [
+                {
+                  "cls": "third-party",
+                  "src": "web:example.com",
+                  "h": "h2"
+                },
+                {
+                  "cls": "private",
+                  "src": "github:acme/app#42",
+                  "h": "h1",
+                  "cid": "cid-1",
+                  "owner": "alice"
+                }
+              ]
+            },
+            "requires": []
+          }
+        ],
+        "blocksToken": "W3siaXRlbXMiOnsiaW5mbHVlbmNlIjpbXX0sInJlcXVpcmVzIjpbXX0seyJpdGVtcyI6eyJpbmZsdWVuY2UiOlt7ImNscyI6InRoaXJkLXBhcnR5IiwiaCI6ImgyIiwic3JjIjoid2ViOmV4YW1wbGUuY29tIn0seyJjaWQiOiJjaWQtMSIsImNscyI6InByaXZhdGUiLCJoIjoiaDEiLCJvd25lciI6ImFsaWNlIiwic3JjIjoiZ2l0aHViOmFjbWUvYXBwIzQyIn1dfSwicmVxdWlyZXMiOltdfV0"
+      },
+      "run": {
+        "prompt": "open a PR for issue #42",
+        "ts": [
+          1767225598000
+        ]
+      },
+      "seen": [],
+      "keySpent": true,
+      "expected": {
+        "reason": "PROOF_MISMATCH",
+        "verdict": null
+      }
+    },
+    {
+      "name": "listed but not proven, its rules hash not the client's",
+      "client": {
+        "keyring": {
+          "session": "session",
+          "pi": "pi"
+        },
+        "policy": "client",
+        "rootNotAfter": 4102444800000,
+        "keyringNotAfter": 4102444800000,
+        "rules": {
+          "v": 1,
+          "folders": [
+            {
+              "path": ".",
+              "access": [
+                "read"
+              ]
+            }
+          ],
+          "programs": []
+        }
+      },
+      "signers": {
+        "svcs": [
+          "session",
+          "pi"
+        ],
+        "inst": "pi-1"
+      },
+      "step": {
+        "tool": "read",
+        "callId": "tc-1",
+        "input": {
+          "path": "notes.md"
+        },
+        "resolved": {
+          "paths": [
+            {
+              "need": "read",
+              "at": "notes.md"
+            }
+          ],
+          "programs": [],
+          "parse": "ok",
+          "readOnly": true
+        },
+        "verdict": "OK",
+        "routeAllowed": true,
+        "rulesHash": "dXLJEFyPDd9fHXZ01eb7j2L4rVK1dz4_tD4XANeCZ6A",
+        "decisionToken": "eyJjYWxsSWQiOiJ0Yy0xIiwicmVzb2x2ZWQiOnsicGFyc2UiOiJvayIsInBhdGhzIjpbeyJhdCI6Im5vdGVzLm1kIiwibmVlZCI6InJlYWQifV0sInByb2dyYW1zIjpbXSwicmVhZE9ubHkiOnRydWV9LCJyb3V0ZUFsbG93ZWQiOnRydWUsInJ1bGVzSGFzaCI6ImRYTEpFRnlQRGQ5ZkhYWjAxZWI3ajJMNHJWSzFkejRfdEQ0WEFOZUNaNkEiLCJ2ZXJkaWN0IjoiT0sifQ",
+        "rid": "rid-1",
+        "now": 1767225599000,
+        "chain": [
+          {
+            "v": 5,
+            "svc": "session",
+            "inst": "pi-1",
+            "rid": "rid-1",
+            "ts": 1767225598000,
+            "sess": "",
+            "rcv": "pi",
+            "bind": "GHG2oeO8ahTQudo8ccWAGXTPNXpDcXX_dY_l1pjy4Uk",
+            "ext": "X-jjvF0XRcCFmHak6IwR3G4vVXrPjdvNjwA8Qg4Zjx8",
+            "proof": "",
+            "prev": "",
+            "sig": "03ISoIJHhTj80TXLzjtnOc_bJLPsTDAXt4EwzWKJf28Sbcf-IoQB9x_YCfBlQv0dXMiDd2a2Ctczxr8xInlCCA"
+          },
+          {
+            "v": 5,
+            "svc": "pi",
+            "inst": "pi-1",
+            "rid": "rid-1",
+            "ts": 1767225599000,
+            "sess": "",
+            "rcv": "local:read",
+            "bind": "Ap6wh7GMAc4RIQH6otA_sPzPIP3reVkHIwnBphvNJe4",
+            "ext": "NfAGxW3E2r-_479Xb4vEB3S7d0FzTsR6deYo2GBRKcc",
+            "proof": "KvS5L3biKcf5xuBfzOuPmjSS0DFR0uG9zSFY5qngLsA",
+            "prev": "m1WeWYWLQ83jSUGof9KydS4TkMiUdlAFQ4YeqQXLQlU",
+            "sig": "vJi2xc7Z-SG35gmIaTeenZq1r35OOC7kSjnGt9qLCokrVp6ScpMqsaQIQ4ld1QP0C304v_4RODsfkDRCaq71Cg"
+          }
+        ],
+        "chainToken": "W3siYmluZCI6IkdIRzJvZU84YWhUUXVkbzhjY1dBR1hUUE5YcERjWFhfZFlfbDFwank0VWsiLCJleHQiOiJYLWpqdkYwWFJjQ0ZtSGFrNkl3UjNHNHZWWHJQamR2Tmp3QThRZzRaang4IiwiaW5zdCI6InBpLTEiLCJwcmV2IjoiIiwicHJvb2YiOiIiLCJyY3YiOiJwaSIsInJpZCI6InJpZC0xIiwic2VzcyI6IiIsInNpZyI6IjAzSVNvSUpIaFRqODBUWEx6anRuT2NfYkpMUHNUREFYdDRFd3pXS0pmMjhTYmNmLUlvUUI5eF9ZQ2ZCbFF2MGRYTWlEZDJhMkN0Y3p4cjh4SW5sQ0NBIiwic3ZjIjoic2Vzc2lvbiIsInRzIjoxNzY3MjI1NTk4MDAwLCJ2Ijo1fSx7ImJpbmQiOiJBcDZ3aDdHTUFjNFJJUUg2b3RBX3NQelBJUDNyZVZrSEl3bkJwaHZOSmU0IiwiZXh0IjoiTmZBR3hXM0Uyci1fNDc5WGI0dkVCM1M3ZDBGelRzUjZkZVlvMkdCUktjYyIsImluc3QiOiJwaS0xIiwicHJldiI6Im0xV2VXWVdMUTgzalNVR29mOUt5ZFM0VGtNaVVkbEFGUTRZZXFRWExRbFUiLCJwcm9vZiI6Ikt2UzVMM2JpS2NmNXh1QmZ6T3VQbWpTUzBERlIwdUc5elNGWTVxbmdMc0EiLCJyY3YiOiJsb2NhbDpyZWFkIiwicmlkIjoicmlkLTEiLCJzZXNzIjoiIiwic2lnIjoidkppMnhjN1otU0czNWdtSWFUZWVuWnExcjM1T09DN2tTam5HdDlxTENva3JWcDZTY3BNcXNhUUlRNGxkMVFQMEMzMDR2XzRST0RzZmtEUkNhcTcxQ2ciLCJzdmMiOiJwaSIsInRzIjoxNzY3MjI1NTk5MDAwLCJ2Ijo1fV0",
         "proofRoute": "session/pi/mcp:github.create_pull_request",
         "blocks": [
           {
@@ -24521,6 +25737,36 @@
       "file": "{\n  \"key\": \"ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw\",\n  \"notAfter\": 1798761600000,\n  \"policy\": \"mldsa44.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I\",\n  \"sig\": \"VjfXiDScvQw9dQp2yFndcLIMXopetrmmSMrLnrYtvvdqsKdKHzGKnp_ZznLqCwgKlAyq5O-oSZyexcdQNrI_BA\",\n  \"svc\": \"mcp-entry\"\n}\n",
       "signingBytes": "cGF6dHBvcnQtcmVwbHktY2VydAptbGRzYTQ0Cnsia2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBSEJ2Z1RkX2hsQmFrWTVEUS1qTGdZczh1cjFZSXhKMEFkVHdiQU1wRkpsdyIsIm5vdEFmdGVyIjoxNzk4NzYxNjAwMDAwLCJwb2xpY3kiOiJtbGRzYTQ0Lk1Db3dCUVlESzJWd0F5RUFPZHlveExRUk5tbEdiRmtQblY3Nnp2aEtvVDZkVm10QzNvNlpVQlJyQi1JIiwic3ZjIjoibWNwLWVudHJ5In0",
       "verifies": false
+    },
+    {
+      "name": "under a pin in a suite no implementation builds, signed as ed25519",
+      "signer": "server-policy",
+      "pin": "server-policy-mldsa44",
+      "cert": {
+        "policy": "mldsa44.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
+        "svc": "mcp-entry",
+        "key": "ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw",
+        "notAfter": 1798761600000,
+        "sig": "jiqldibSBAdYVoicYxLLsbJpLMPDetkWb6sV8RvQv0wYdIzEr-NNENGQtZCqL_OGAb6Pe5X2K4kG7PuNTRW8CQ"
+      },
+      "file": "{\n  \"key\": \"ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw\",\n  \"notAfter\": 1798761600000,\n  \"policy\": \"mldsa44.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I\",\n  \"sig\": \"jiqldibSBAdYVoicYxLLsbJpLMPDetkWb6sV8RvQv0wYdIzEr-NNENGQtZCqL_OGAb6Pe5X2K4kG7PuNTRW8CQ\",\n  \"svc\": \"mcp-entry\"\n}\n",
+      "signingBytes": "cGF6dHBvcnQtcmVwbHktY2VydAptbGRzYTQ0Cnsia2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBSEJ2Z1RkX2hsQmFrWTVEUS1qTGdZczh1cjFZSXhKMEFkVHdiQU1wRkpsdyIsIm5vdEFmdGVyIjoxNzk4NzYxNjAwMDAwLCJwb2xpY3kiOiJtbGRzYTQ0Lk1Db3dCUVlESzJWd0F5RUFPZHlveExRUk5tbEdiRmtQblY3Nnp2aEtvVDZkVm10QzNvNlpVQlJyQi1JIiwic3ZjIjoibWNwLWVudHJ5In0",
+      "verifies": false
+    },
+    {
+      "name": "a signature over version 4's bytes, with no suite line",
+      "signer": "server-policy",
+      "pin": "server-policy",
+      "cert": {
+        "policy": "ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
+        "svc": "mcp-entry",
+        "key": "ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw",
+        "notAfter": 1798761600000,
+        "sig": "zhwegDficmh5VWxdZwu_Yq3Nf8wINjMeJ8wlWvI7Xr8pyscIXq6TqoJ7vxqZ3veuaIko8wxsN8j8OMaGLS5BDw"
+      },
+      "file": "{\n  \"key\": \"ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw\",\n  \"notAfter\": 1798761600000,\n  \"policy\": \"ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I\",\n  \"sig\": \"zhwegDficmh5VWxdZwu_Yq3Nf8wINjMeJ8wlWvI7Xr8pyscIXq6TqoJ7vxqZ3veuaIko8wxsN8j8OMaGLS5BDw\",\n  \"svc\": \"mcp-entry\"\n}\n",
+      "signingBytes": "cGF6dHBvcnQtcmVwbHktY2VydAplZDI1NTE5Cnsia2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBSEJ2Z1RkX2hsQmFrWTVEUS1qTGdZczh1cjFZSXhKMEFkVHdiQU1wRkpsdyIsIm5vdEFmdGVyIjoxNzk4NzYxNjAwMDAwLCJwb2xpY3kiOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFPZHlveExRUk5tbEdiRmtQblY3Nnp2aEtvVDZkVm10QzNvNlpVQlJyQi1JIiwic3ZjIjoibWNwLWVudHJ5In0",
+      "verifies": false
     }
   ],
   "sessionReply": [
@@ -27662,6 +28908,50 @@
         "serverRoot": {
           "rootId": "v33dc7a7d5de4",
           "root": "onAKorO9LjCxSJhkXsvdTMc-0VwbjPLoxjzUA2gbsDI",
+          "notAfter": 4102444800000,
+          "sig": "5RpKO_Vj6gP18ht1FstzA8pkcl1Qr18-92m2XbrTH98BYEyioRWKKNKvNqCSD01ELy3WWPAE3TtJK8RkOsD0BQ"
+        },
+        "serverPolicyKey": "mldsa44.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
+        "serverKeyring": {
+          "mcp-entry": "ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw",
+          "github-tools": "ed25519.MCowBQYDK2VwAyEA2cLgL1i2uBmypEWBIPWIC7hzFbubhFHijMwM_KOH-uA"
+        },
+        "nonce": "TJQb7rNCTipnIfTXkeDaKg",
+        "sess": "JTjJ08Y2euz2bWiWxdkwHO6a_H9CUla2ZHXK56nnahU",
+        "status": "attested",
+        "disabled": [],
+        "extensions": [],
+        "sig": "rIneL9hCIPU87LoFh6mUroz5i8u61rjVGtXyhjYA9ZakhSMpZiLlXcNnPA2Bjia87H1FRDKbhhhIKEFNSwPlDw"
+      },
+      "replyToken": "eyJkaXNhYmxlZCI6W10sImV4dGVuc2lvbnMiOltdLCJub25jZSI6IlRKUWI3ck5DVGlwbklmVFhrZURhS2ciLCJzZXJ2ZXJLZXlyaW5nIjp7ImdpdGh1Yi10b29scyI6ImVkMjU1MTkuTUNvd0JRWURLMlZ3QXlFQTJjTGdMMWkydUJteXBFV0JJUFdJQzdoekZidWJoRkhpak13TV9LT0gtdUEiLCJtY3AtZW50cnkiOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFIQnZnVGRfaGxCYWtZNURRLWpMZ1lzOHVyMVlJeEowQWRUd2JBTXBGSmx3In0sInNlcnZlclBvbGljeUtleSI6Im1sZHNhNDQuTUNvd0JRWURLMlZ3QXlFQU9keW94TFFSTm1sR2JGa1BuVjc2enZoS29UNmRWbXRDM282WlVCUnJCLUkiLCJzZXJ2ZXJSb290Ijp7Im5vdEFmdGVyIjo0MTAyNDQ0ODAwMDAwLCJyb290Ijoib25BS29yTzlMakN4U0poa1hzdmRUTWMtMFZ3YmpQTG94anpVQTJnYnNESSIsInJvb3RJZCI6InYzM2RjN2E3ZDVkZTQiLCJzaWciOiI1UnBLT19WajZnUDE4aHQxRnN0ekE4cGtjbDFRcjE4LTkybTJYYnJUSDk4QllFeWlvUldLS05Ldk5xQ1NEMDFFTHkzV1dQQUUzVHRKSzhSa09zRDBCUSJ9LCJzZXNzIjoiSlRqSjA4WTJldXoyYldpV3hka3dITzZhX0g5Q1VsYTJaSFhLNTZubmFoVSIsInNpZyI6InJJbmVMOWhDSVBVODdMb0ZoNm1Vcm96NWk4dTYxcmpWR3RYeWhqWUE5WmFraFNNcFppTGxYY05uUEEyQmppYTg3SDFGUkRLYmhoaElLRUZOU3dQbER3Iiwic3RhdHVzIjoiYXR0ZXN0ZWQifQ",
+      "pin": "server-policy-mldsa44",
+      "serverEntry": "mcp-entry",
+      "now": 1767225600000,
+      "expected": "BAD_SIGNATURE"
+    },
+    {
+      "name": "under a pin in a suite no implementation builds, signed as ed25519",
+      "request": {
+        "clientRoot": {
+          "rootId": "v128498df6662",
+          "root": "SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4",
+          "sig": "39UQJ1ndpFwn5fxlW4yZgC4xRN3oGoDeEwAkJfuOlumxjjkgKuc-F9106FTdeqKDv3_os4fwoGGku-f-uGmtCw",
+          "notAfter": 4102444800000
+        },
+        "clientPolicyKey": "ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c",
+        "clientKeyring": {
+          "session": "ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY",
+          "pi": "ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8"
+        },
+        "clientKeyringSig": "Wukg_fxa7JLlO6PCaRlPgnP0yUdtqjS4hQ080zG-dK8ZdEoiVEjfQhM8oCgLmG17gOF1ULDC2FLNk0_mztgPCg",
+        "clientKeyringNotAfter": 4102444800000,
+        "nonce": "DnRxEJ-B4WC-BSlSIgnvEQ"
+      },
+      "requestToken": "eyJjbGllbnRLZXlyaW5nIjp7InBpIjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBVWQwdkhLVWloR2VzZEpKTWZ2YmFoOHQwZzZiMXdodFVuUlJzbFlQcjFpOCIsInNlc3Npb24iOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFiMG01QkRubDNMem1lZG5VaHdNcFU5T2M1OGJlTi1TYWF0X2M1Q1RhbWNZIn0sImNsaWVudEtleXJpbmdOb3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwiY2xpZW50S2V5cmluZ1NpZyI6Ild1a2dfZnhhN0pMbE82UENhUmxQZ25QMHlVZHRxalM0aFEwODB6Ry1kSzhaZEVvaVZFamZRaE04b0NnTG1HMTdnT0YxVUxEQzJGTE5rMF9tenRnUENnIiwiY2xpZW50UG9saWN5S2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBZlFOWlRtUGpUOV9nM3ZldFFsMkJpTElRUmp4NTJTYXp5Um9YaDdWMjI3YyIsImNsaWVudFJvb3QiOnsibm90QWZ0ZXIiOjQxMDI0NDQ4MDAwMDAsInJvb3QiOiJTT1UzVVEzWWhObTNuOHh2THdWRE5WRV9PallVeWF4U2M5STBHTG9BRnI0Iiwicm9vdElkIjoidjEyODQ5OGRmNjY2MiIsInNpZyI6IjM5VVFKMW5kcEZ3bjVmeGxXNHlaZ0M0eFJOM29Hb0RlRXdBa0pmdU9sdW14amprZ0t1Yy1GOTEwNkZUZGVxS0R2M19vczRmd29HR2t1LWYtdUdtdEN3In0sIm5vbmNlIjoiRG5SeEVKLUI0V0MtQlNsU0lnbnZFUSJ9",
+      "reply": {
+        "serverRoot": {
+          "rootId": "v33dc7a7d5de4",
+          "root": "onAKorO9LjCxSJhkXsvdTMc-0VwbjPLoxjzUA2gbsDI",
           "sig": "bXD2DCeMwd8lLL-VFVGmltCHYTib0cFdcnMpJaVQjMgDpg9zD6Bt8s_ukMYzTv94PLWeqWHp80VhUUV7pfCwAg",
           "notAfter": 4102444800000
         },
@@ -27675,10 +28965,169 @@
         "status": "attested",
         "disabled": [],
         "extensions": [],
-        "sig": "9-e1M0P-1C8IrRUplPl1aEcXHYg5UQKTYU8bFtJo0VrD5YPVNggsn-A8bu50qngry64mvCdM9djK9nF-f16dCQ"
+        "sig": "c7yNGbbjp2Sm9sC0iq4nKzrTJgC1dTsthMGZIf_lhij8oQX9bR5ZDI_kwGgd5STRwzO9h49eYPzvKS4JfIq2Aw"
       },
-      "replyToken": "eyJkaXNhYmxlZCI6W10sImV4dGVuc2lvbnMiOltdLCJub25jZSI6IlRKUWI3ck5DVGlwbklmVFhrZURhS2ciLCJzZXJ2ZXJLZXlyaW5nIjp7ImdpdGh1Yi10b29scyI6ImVkMjU1MTkuTUNvd0JRWURLMlZ3QXlFQTJjTGdMMWkydUJteXBFV0JJUFdJQzdoekZidWJoRkhpak13TV9LT0gtdUEiLCJtY3AtZW50cnkiOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFIQnZnVGRfaGxCYWtZNURRLWpMZ1lzOHVyMVlJeEowQWRUd2JBTXBGSmx3In0sInNlcnZlclBvbGljeUtleSI6Im1sZHNhNDQuTUNvd0JRWURLMlZ3QXlFQU9keW94TFFSTm1sR2JGa1BuVjc2enZoS29UNmRWbXRDM282WlVCUnJCLUkiLCJzZXJ2ZXJSb290Ijp7Im5vdEFmdGVyIjo0MTAyNDQ0ODAwMDAwLCJyb290Ijoib25BS29yTzlMakN4U0poa1hzdmRUTWMtMFZ3YmpQTG94anpVQTJnYnNESSIsInJvb3RJZCI6InYzM2RjN2E3ZDVkZTQiLCJzaWciOiJiWEQyRENlTXdkOGxMTC1WRlZHbWx0Q0hZVGliMGNGZGNuTXBKYVZRak1nRHBnOXpENkJ0OHNfdWtNWXpUdjk0UExXZXFXSHA4MFZoVVVWN3BmQ3dBZyJ9LCJzZXNzIjoidmpBTjVBS2xjSDN0QWN6VU1GWGJOLXlzcWc0VFAwd0FoNHFfNjJ6TzdtcyIsInNpZyI6IjktZTFNMFAtMUM4SXJSVXBsUGwxYUVjWEhZZzVVUUtUWVU4YkZ0Sm8wVnJENVlQVk5nZ3NuLUE4YnU1MHFuZ3J5NjRtdkNkTTlkaks5bkYtZjE2ZENRIiwic3RhdHVzIjoiYXR0ZXN0ZWQifQ",
+      "replyToken": "eyJkaXNhYmxlZCI6W10sImV4dGVuc2lvbnMiOltdLCJub25jZSI6IlRKUWI3ck5DVGlwbklmVFhrZURhS2ciLCJzZXJ2ZXJLZXlyaW5nIjp7ImdpdGh1Yi10b29scyI6ImVkMjU1MTkuTUNvd0JRWURLMlZ3QXlFQTJjTGdMMWkydUJteXBFV0JJUFdJQzdoekZidWJoRkhpak13TV9LT0gtdUEiLCJtY3AtZW50cnkiOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFIQnZnVGRfaGxCYWtZNURRLWpMZ1lzOHVyMVlJeEowQWRUd2JBTXBGSmx3In0sInNlcnZlclBvbGljeUtleSI6Im1sZHNhNDQuTUNvd0JRWURLMlZ3QXlFQU9keW94TFFSTm1sR2JGa1BuVjc2enZoS29UNmRWbXRDM282WlVCUnJCLUkiLCJzZXJ2ZXJSb290Ijp7Im5vdEFmdGVyIjo0MTAyNDQ0ODAwMDAwLCJyb290Ijoib25BS29yTzlMakN4U0poa1hzdmRUTWMtMFZ3YmpQTG94anpVQTJnYnNESSIsInJvb3RJZCI6InYzM2RjN2E3ZDVkZTQiLCJzaWciOiJiWEQyRENlTXdkOGxMTC1WRlZHbWx0Q0hZVGliMGNGZGNuTXBKYVZRak1nRHBnOXpENkJ0OHNfdWtNWXpUdjk0UExXZXFXSHA4MFZoVVVWN3BmQ3dBZyJ9LCJzZXNzIjoidmpBTjVBS2xjSDN0QWN6VU1GWGJOLXlzcWc0VFAwd0FoNHFfNjJ6TzdtcyIsInNpZyI6ImM3eU5HYmJqcDJTbTlzQzBpcTRuS3pyVEpnQzFkVHN0aE1HWklmX2xoaWo4b1FYOWJSNVpESV9rd0dnZDVTVFJ3ek85aDQ5ZVlQenZLUzRKZklxMkF3Iiwic3RhdHVzIjoiYXR0ZXN0ZWQifQ",
       "pin": "server-policy-mldsa44",
+      "serverEntry": "mcp-entry",
+      "now": 1767225600000,
+      "expected": "BAD_SIGNATURE"
+    },
+    {
+      "name": "a certificate whose key is malformed",
+      "request": {
+        "clientRoot": {
+          "rootId": "v128498df6662",
+          "root": "SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4",
+          "sig": "39UQJ1ndpFwn5fxlW4yZgC4xRN3oGoDeEwAkJfuOlumxjjkgKuc-F9106FTdeqKDv3_os4fwoGGku-f-uGmtCw",
+          "notAfter": 4102444800000
+        },
+        "clientPolicyKey": "ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c",
+        "clientKeyring": {
+          "session": "ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY",
+          "pi": "ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8"
+        },
+        "clientKeyringSig": "Wukg_fxa7JLlO6PCaRlPgnP0yUdtqjS4hQ080zG-dK8ZdEoiVEjfQhM8oCgLmG17gOF1ULDC2FLNk0_mztgPCg",
+        "clientKeyringNotAfter": 4102444800000,
+        "nonce": "DnRxEJ-B4WC-BSlSIgnvEQ"
+      },
+      "requestToken": "eyJjbGllbnRLZXlyaW5nIjp7InBpIjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBVWQwdkhLVWloR2VzZEpKTWZ2YmFoOHQwZzZiMXdodFVuUlJzbFlQcjFpOCIsInNlc3Npb24iOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFiMG01QkRubDNMem1lZG5VaHdNcFU5T2M1OGJlTi1TYWF0X2M1Q1RhbWNZIn0sImNsaWVudEtleXJpbmdOb3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwiY2xpZW50S2V5cmluZ1NpZyI6Ild1a2dfZnhhN0pMbE82UENhUmxQZ25QMHlVZHRxalM0aFEwODB6Ry1kSzhaZEVvaVZFamZRaE04b0NnTG1HMTdnT0YxVUxEQzJGTE5rMF9tenRnUENnIiwiY2xpZW50UG9saWN5S2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBZlFOWlRtUGpUOV9nM3ZldFFsMkJpTElRUmp4NTJTYXp5Um9YaDdWMjI3YyIsImNsaWVudFJvb3QiOnsibm90QWZ0ZXIiOjQxMDI0NDQ4MDAwMDAsInJvb3QiOiJTT1UzVVEzWWhObTNuOHh2THdWRE5WRV9PallVeWF4U2M5STBHTG9BRnI0Iiwicm9vdElkIjoidjEyODQ5OGRmNjY2MiIsInNpZyI6IjM5VVFKMW5kcEZ3bjVmeGxXNHlaZ0M0eFJOM29Hb0RlRXdBa0pmdU9sdW14amprZ0t1Yy1GOTEwNkZUZGVxS0R2M19vczRmd29HR2t1LWYtdUdtdEN3In0sIm5vbmNlIjoiRG5SeEVKLUI0V0MtQlNsU0lnbnZFUSJ9",
+      "reply": {
+        "serverRoot": {
+          "rootId": "v33dc7a7d5de4",
+          "root": "onAKorO9LjCxSJhkXsvdTMc-0VwbjPLoxjzUA2gbsDI",
+          "sig": "bXD2DCeMwd8lLL-VFVGmltCHYTib0cFdcnMpJaVQjMgDpg9zD6Bt8s_ukMYzTv94PLWeqWHp80VhUUV7pfCwAg",
+          "notAfter": 4102444800000
+        },
+        "serverPolicyKey": "ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
+        "serverKeyring": {
+          "mcp-entry": "ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw",
+          "github-tools": "ed25519.MCowBQYDK2VwAyEA2cLgL1i2uBmypEWBIPWIC7hzFbubhFHijMwM_KOH-uA"
+        },
+        "serverKeyringSig": "2MNW3Rev6kGFONRtMmez9wrG39bn24L2593gzEohtJ8vZdLf6Iiw4-j8MAOOgtfmKBDJLlofn90ENDVaNT38Bg",
+        "serverKeyringNotAfter": 4102444800000,
+        "serverReplyCert": {
+          "policy": "ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
+          "svc": "mcp-entry",
+          "key": "MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8",
+          "notAfter": 1798761600000,
+          "sig": "186QRNPwhNNsYBdp4QAhSWHeGLD6mG_TJqwl6OW4p1-Jo04Y9z_EjJz5_7JoqMNRoJoZKO5xMuCU8inXK0FtAA"
+        },
+        "nonce": "TJQb7rNCTipnIfTXkeDaKg",
+        "sess": "vjAN5AKlcH3tAczUMFXbN-ysqg4TP0wAh4q_62zO7ms",
+        "status": "attested",
+        "disabled": [],
+        "extensions": [],
+        "sig": "-_NU5yY7EuvT0pAIiteLkDthVxkcH8hBl8W5K9Wjhk6fauz-ijKnCtPZgOFgQ3VuQZBHtCH8jHjSA24X7OBIDw"
+      },
+      "replyToken": "eyJkaXNhYmxlZCI6W10sImV4dGVuc2lvbnMiOltdLCJub25jZSI6IlRKUWI3ck5DVGlwbklmVFhrZURhS2ciLCJzZXJ2ZXJLZXlyaW5nIjp7ImdpdGh1Yi10b29scyI6ImVkMjU1MTkuTUNvd0JRWURLMlZ3QXlFQTJjTGdMMWkydUJteXBFV0JJUFdJQzdoekZidWJoRkhpak13TV9LT0gtdUEiLCJtY3AtZW50cnkiOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFIQnZnVGRfaGxCYWtZNURRLWpMZ1lzOHVyMVlJeEowQWRUd2JBTXBGSmx3In0sInNlcnZlcktleXJpbmdOb3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwic2VydmVyS2V5cmluZ1NpZyI6IjJNTlczUmV2NmtHRk9OUnRNbWV6OXdyRzM5Ym4yNEwyNTkzZ3pFb2h0Sjh2WmRMZjZJaXc0LWo4TUFPT2d0Zm1LQkRKTGxvZm45MEVORFZhTlQzOEJnIiwic2VydmVyUG9saWN5S2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBT2R5b3hMUVJObWxHYkZrUG5WNzZ6dmhLb1Q2ZFZtdEMzbzZaVUJSckItSSIsInNlcnZlclJlcGx5Q2VydCI6eyJrZXkiOiJNQ293QlFZREsyVndBeUVBVWQwdkhLVWloR2VzZEpKTWZ2YmFoOHQwZzZiMXdodFVuUlJzbFlQcjFpOCIsIm5vdEFmdGVyIjoxNzk4NzYxNjAwMDAwLCJwb2xpY3kiOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFPZHlveExRUk5tbEdiRmtQblY3Nnp2aEtvVDZkVm10QzNvNlpVQlJyQi1JIiwic2lnIjoiMTg2UVJOUHdoTk5zWUJkcDRRQWhTV0hlR0xENm1HX1RKcXdsNk9XNHAxLUpvMDRZOXpfRWpKejVfN0pvcU1OUm9Kb1pLTzV4TXVDVThpblhLMEZ0QUEiLCJzdmMiOiJtY3AtZW50cnkifSwic2VydmVyUm9vdCI6eyJub3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwicm9vdCI6Im9uQUtvck85TGpDeFNKaGtYc3ZkVE1jLTBWd2JqUExveGp6VUEyZ2JzREkiLCJyb290SWQiOiJ2MzNkYzdhN2Q1ZGU0Iiwic2lnIjoiYlhEMkRDZU13ZDhsTEwtVkZWR21sdENIWVRpYjBjRmRjbk1wSmFWUWpNZ0RwZzl6RDZCdDhzX3VrTVl6VHY5NFBMV2VxV0hwODBWaFVVVjdwZkN3QWcifSwic2VzcyI6InZqQU41QUtsY0gzdEFjelVNRlhiTi15c3FnNFRQMHdBaDRxXzYyek83bXMiLCJzaWciOiItX05VNXlZN0V1dlQwcEFJaXRlTGtEdGhWeGtjSDhoQmw4VzVLOVdqaGs2ZmF1ei1paktuQ3RQWmdPRmdRM1Z1UVpCSHRDSDhqSGpTQTI0WDdPQklEdyIsInN0YXR1cyI6ImF0dGVzdGVkIn0",
+      "pin": "server-policy",
+      "serverEntry": "mcp-entry",
+      "now": 1767225600000,
+      "expected": "MALFORMED_REPLY"
+    },
+    {
+      "name": "a certificate whose policy is malformed",
+      "request": {
+        "clientRoot": {
+          "rootId": "v128498df6662",
+          "root": "SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4",
+          "sig": "39UQJ1ndpFwn5fxlW4yZgC4xRN3oGoDeEwAkJfuOlumxjjkgKuc-F9106FTdeqKDv3_os4fwoGGku-f-uGmtCw",
+          "notAfter": 4102444800000
+        },
+        "clientPolicyKey": "ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c",
+        "clientKeyring": {
+          "session": "ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY",
+          "pi": "ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8"
+        },
+        "clientKeyringSig": "Wukg_fxa7JLlO6PCaRlPgnP0yUdtqjS4hQ080zG-dK8ZdEoiVEjfQhM8oCgLmG17gOF1ULDC2FLNk0_mztgPCg",
+        "clientKeyringNotAfter": 4102444800000,
+        "nonce": "DnRxEJ-B4WC-BSlSIgnvEQ"
+      },
+      "requestToken": "eyJjbGllbnRLZXlyaW5nIjp7InBpIjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBVWQwdkhLVWloR2VzZEpKTWZ2YmFoOHQwZzZiMXdodFVuUlJzbFlQcjFpOCIsInNlc3Npb24iOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFiMG01QkRubDNMem1lZG5VaHdNcFU5T2M1OGJlTi1TYWF0X2M1Q1RhbWNZIn0sImNsaWVudEtleXJpbmdOb3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwiY2xpZW50S2V5cmluZ1NpZyI6Ild1a2dfZnhhN0pMbE82UENhUmxQZ25QMHlVZHRxalM0aFEwODB6Ry1kSzhaZEVvaVZFamZRaE04b0NnTG1HMTdnT0YxVUxEQzJGTE5rMF9tenRnUENnIiwiY2xpZW50UG9saWN5S2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBZlFOWlRtUGpUOV9nM3ZldFFsMkJpTElRUmp4NTJTYXp5Um9YaDdWMjI3YyIsImNsaWVudFJvb3QiOnsibm90QWZ0ZXIiOjQxMDI0NDQ4MDAwMDAsInJvb3QiOiJTT1UzVVEzWWhObTNuOHh2THdWRE5WRV9PallVeWF4U2M5STBHTG9BRnI0Iiwicm9vdElkIjoidjEyODQ5OGRmNjY2MiIsInNpZyI6IjM5VVFKMW5kcEZ3bjVmeGxXNHlaZ0M0eFJOM29Hb0RlRXdBa0pmdU9sdW14amprZ0t1Yy1GOTEwNkZUZGVxS0R2M19vczRmd29HR2t1LWYtdUdtdEN3In0sIm5vbmNlIjoiRG5SeEVKLUI0V0MtQlNsU0lnbnZFUSJ9",
+      "reply": {
+        "serverRoot": {
+          "rootId": "v33dc7a7d5de4",
+          "root": "onAKorO9LjCxSJhkXsvdTMc-0VwbjPLoxjzUA2gbsDI",
+          "sig": "bXD2DCeMwd8lLL-VFVGmltCHYTib0cFdcnMpJaVQjMgDpg9zD6Bt8s_ukMYzTv94PLWeqWHp80VhUUV7pfCwAg",
+          "notAfter": 4102444800000
+        },
+        "serverPolicyKey": "ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
+        "serverKeyring": {
+          "mcp-entry": "ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw",
+          "github-tools": "ed25519.MCowBQYDK2VwAyEA2cLgL1i2uBmypEWBIPWIC7hzFbubhFHijMwM_KOH-uA"
+        },
+        "serverKeyringSig": "2MNW3Rev6kGFONRtMmez9wrG39bn24L2593gzEohtJ8vZdLf6Iiw4-j8MAOOgtfmKBDJLlofn90ENDVaNT38Bg",
+        "serverKeyringNotAfter": 4102444800000,
+        "serverReplyCert": {
+          "policy": "MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
+          "svc": "mcp-entry",
+          "key": "ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw",
+          "notAfter": 1798761600000,
+          "sig": "FPnFvqERKy5l_xNGcpqlaGoDUB1F7Wy3j3bz0rB5fjDvUMMphpl43NiLcv3QK_evggi5KLtMoGrLWqglqOgpCA"
+        },
+        "nonce": "TJQb7rNCTipnIfTXkeDaKg",
+        "sess": "vjAN5AKlcH3tAczUMFXbN-ysqg4TP0wAh4q_62zO7ms",
+        "status": "attested",
+        "disabled": [],
+        "extensions": [],
+        "sig": "qichj6GMbpj7tTxaytrF29Lw5N6ABMS4v6kei_2-Pv92NP7JTxln1sC0906qALy0fGc1JEgY7x9owlLR3M4QAA"
+      },
+      "replyToken": "eyJkaXNhYmxlZCI6W10sImV4dGVuc2lvbnMiOltdLCJub25jZSI6IlRKUWI3ck5DVGlwbklmVFhrZURhS2ciLCJzZXJ2ZXJLZXlyaW5nIjp7ImdpdGh1Yi10b29scyI6ImVkMjU1MTkuTUNvd0JRWURLMlZ3QXlFQTJjTGdMMWkydUJteXBFV0JJUFdJQzdoekZidWJoRkhpak13TV9LT0gtdUEiLCJtY3AtZW50cnkiOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFIQnZnVGRfaGxCYWtZNURRLWpMZ1lzOHVyMVlJeEowQWRUd2JBTXBGSmx3In0sInNlcnZlcktleXJpbmdOb3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwic2VydmVyS2V5cmluZ1NpZyI6IjJNTlczUmV2NmtHRk9OUnRNbWV6OXdyRzM5Ym4yNEwyNTkzZ3pFb2h0Sjh2WmRMZjZJaXc0LWo4TUFPT2d0Zm1LQkRKTGxvZm45MEVORFZhTlQzOEJnIiwic2VydmVyUG9saWN5S2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBT2R5b3hMUVJObWxHYkZrUG5WNzZ6dmhLb1Q2ZFZtdEMzbzZaVUJSckItSSIsInNlcnZlclJlcGx5Q2VydCI6eyJrZXkiOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFIQnZnVGRfaGxCYWtZNURRLWpMZ1lzOHVyMVlJeEowQWRUd2JBTXBGSmx3Iiwibm90QWZ0ZXIiOjE3OTg3NjE2MDAwMDAsInBvbGljeSI6Ik1Db3dCUVlESzJWd0F5RUFPZHlveExRUk5tbEdiRmtQblY3Nnp2aEtvVDZkVm10QzNvNlpVQlJyQi1JIiwic2lnIjoiRlBuRnZxRVJLeTVsX3hOR2NwcWxhR29EVUIxRjdXeTNqM2J6MHJCNWZqRHZVTU1waHBsNDNOaUxjdjNRS19ldmdnaTVLTHRNb0dyTFdxZ2xxT2dwQ0EiLCJzdmMiOiJtY3AtZW50cnkifSwic2VydmVyUm9vdCI6eyJub3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwicm9vdCI6Im9uQUtvck85TGpDeFNKaGtYc3ZkVE1jLTBWd2JqUExveGp6VUEyZ2JzREkiLCJyb290SWQiOiJ2MzNkYzdhN2Q1ZGU0Iiwic2lnIjoiYlhEMkRDZU13ZDhsTEwtVkZWR21sdENIWVRpYjBjRmRjbk1wSmFWUWpNZ0RwZzl6RDZCdDhzX3VrTVl6VHY5NFBMV2VxV0hwODBWaFVVVjdwZkN3QWcifSwic2VzcyI6InZqQU41QUtsY0gzdEFjelVNRlhiTi15c3FnNFRQMHdBaDRxXzYyek83bXMiLCJzaWciOiJxaWNoajZHTWJwajd0VHhheXRyRjI5THc1TjZBQk1TNHY2a2VpXzItUHY5Mk5QN0pUeGxuMXNDMDkwNnFBTHkwZkdjMUpFZ1k3eDlvd2xMUjNNNFFBQSIsInN0YXR1cyI6ImF0dGVzdGVkIn0",
+      "pin": "server-policy",
+      "serverEntry": "mcp-entry",
+      "now": 1767225600000,
+      "expected": "MALFORMED_REPLY"
+    },
+    {
+      "name": "a nonce of 15 bytes",
+      "request": {
+        "clientRoot": {
+          "rootId": "v128498df6662",
+          "root": "SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4",
+          "sig": "39UQJ1ndpFwn5fxlW4yZgC4xRN3oGoDeEwAkJfuOlumxjjkgKuc-F9106FTdeqKDv3_os4fwoGGku-f-uGmtCw",
+          "notAfter": 4102444800000
+        },
+        "clientPolicyKey": "ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c",
+        "clientKeyring": {
+          "session": "ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY",
+          "pi": "ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8"
+        },
+        "clientKeyringSig": "Wukg_fxa7JLlO6PCaRlPgnP0yUdtqjS4hQ080zG-dK8ZdEoiVEjfQhM8oCgLmG17gOF1ULDC2FLNk0_mztgPCg",
+        "clientKeyringNotAfter": 4102444800000,
+        "nonce": "DnRxEJ-B4WC-BSlSIgnvEQ"
+      },
+      "requestToken": "eyJjbGllbnRLZXlyaW5nIjp7InBpIjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBVWQwdkhLVWloR2VzZEpKTWZ2YmFoOHQwZzZiMXdodFVuUlJzbFlQcjFpOCIsInNlc3Npb24iOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFiMG01QkRubDNMem1lZG5VaHdNcFU5T2M1OGJlTi1TYWF0X2M1Q1RhbWNZIn0sImNsaWVudEtleXJpbmdOb3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwiY2xpZW50S2V5cmluZ1NpZyI6Ild1a2dfZnhhN0pMbE82UENhUmxQZ25QMHlVZHRxalM0aFEwODB6Ry1kSzhaZEVvaVZFamZRaE04b0NnTG1HMTdnT0YxVUxEQzJGTE5rMF9tenRnUENnIiwiY2xpZW50UG9saWN5S2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBZlFOWlRtUGpUOV9nM3ZldFFsMkJpTElRUmp4NTJTYXp5Um9YaDdWMjI3YyIsImNsaWVudFJvb3QiOnsibm90QWZ0ZXIiOjQxMDI0NDQ4MDAwMDAsInJvb3QiOiJTT1UzVVEzWWhObTNuOHh2THdWRE5WRV9PallVeWF4U2M5STBHTG9BRnI0Iiwicm9vdElkIjoidjEyODQ5OGRmNjY2MiIsInNpZyI6IjM5VVFKMW5kcEZ3bjVmeGxXNHlaZ0M0eFJOM29Hb0RlRXdBa0pmdU9sdW14amprZ0t1Yy1GOTEwNkZUZGVxS0R2M19vczRmd29HR2t1LWYtdUdtdEN3In0sIm5vbmNlIjoiRG5SeEVKLUI0V0MtQlNsU0lnbnZFUSJ9",
+      "reply": {
+        "serverRoot": {
+          "rootId": "v33dc7a7d5de4",
+          "root": "onAKorO9LjCxSJhkXsvdTMc-0VwbjPLoxjzUA2gbsDI",
+          "sig": "bXD2DCeMwd8lLL-VFVGmltCHYTib0cFdcnMpJaVQjMgDpg9zD6Bt8s_ukMYzTv94PLWeqWHp80VhUUV7pfCwAg",
+          "notAfter": 4102444800000
+        },
+        "serverPolicyKey": "ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
+        "serverKeyring": {
+          "mcp-entry": "ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw",
+          "github-tools": "ed25519.MCowBQYDK2VwAyEA2cLgL1i2uBmypEWBIPWIC7hzFbubhFHijMwM_KOH-uA"
+        },
+        "serverKeyringSig": "2MNW3Rev6kGFONRtMmez9wrG39bn24L2593gzEohtJ8vZdLf6Iiw4-j8MAOOgtfmKBDJLlofn90ENDVaNT38Bg",
+        "serverKeyringNotAfter": 4102444800000,
+        "serverReplyCert": {
+          "policy": "ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
+          "svc": "mcp-entry",
+          "key": "ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw",
+          "notAfter": 1798761600000,
+          "sig": "rKVowrb0c8VNTq6zfMbzuq8YVYxyWX-WqT35_HBjmVbzpcr4K0o3-pq18Hgte9UQjDqLu-TfesjfZpeWhzpYBg"
+        },
+        "nonce": "TJQb7rNCTipnIfTXkeDa",
+        "sess": "vjAN5AKlcH3tAczUMFXbN-ysqg4TP0wAh4q_62zO7ms",
+        "status": "attested",
+        "disabled": [],
+        "extensions": [],
+        "sig": "vdIyDmTE9wTERGNFwsko2ZVuP-I_KtkxC5jD7qME1brNiV_xHGE6Qh3W0pnp87Wa7dPHqpopNRz-Tb7ak0KzCA"
+      },
+      "replyToken": "eyJkaXNhYmxlZCI6W10sImV4dGVuc2lvbnMiOltdLCJub25jZSI6IlRKUWI3ck5DVGlwbklmVFhrZURhIiwic2VydmVyS2V5cmluZyI6eyJnaXRodWItdG9vbHMiOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUEyY0xnTDFpMnVCbXlwRVdCSVBXSUM3aHpGYnViaEZIaWpNd01fS09ILXVBIiwibWNwLWVudHJ5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBSEJ2Z1RkX2hsQmFrWTVEUS1qTGdZczh1cjFZSXhKMEFkVHdiQU1wRkpsdyJ9LCJzZXJ2ZXJLZXlyaW5nTm90QWZ0ZXIiOjQxMDI0NDQ4MDAwMDAsInNlcnZlcktleXJpbmdTaWciOiIyTU5XM1JldjZrR0ZPTlJ0TW1lejl3ckczOWJuMjRMMjU5M2d6RW9odEo4dlpkTGY2SWl3NC1qOE1BT09ndGZtS0JESkxsb2ZuOTBFTkRWYU5UMzhCZyIsInNlcnZlclBvbGljeUtleSI6ImVkMjU1MTkuTUNvd0JRWURLMlZ3QXlFQU9keW94TFFSTm1sR2JGa1BuVjc2enZoS29UNmRWbXRDM282WlVCUnJCLUkiLCJzZXJ2ZXJSZXBseUNlcnQiOnsia2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBSEJ2Z1RkX2hsQmFrWTVEUS1qTGdZczh1cjFZSXhKMEFkVHdiQU1wRkpsdyIsIm5vdEFmdGVyIjoxNzk4NzYxNjAwMDAwLCJwb2xpY3kiOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFPZHlveExRUk5tbEdiRmtQblY3Nnp2aEtvVDZkVm10QzNvNlpVQlJyQi1JIiwic2lnIjoicktWb3dyYjBjOFZOVHE2emZNYnp1cThZVll4eVdYLVdxVDM1X0hCam1WYnpwY3I0SzBvMy1wcTE4SGd0ZTlVUWpEcUx1LVRmZXNqZlpwZVdoenBZQmciLCJzdmMiOiJtY3AtZW50cnkifSwic2VydmVyUm9vdCI6eyJub3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwicm9vdCI6Im9uQUtvck85TGpDeFNKaGtYc3ZkVE1jLTBWd2JqUExveGp6VUEyZ2JzREkiLCJyb290SWQiOiJ2MzNkYzdhN2Q1ZGU0Iiwic2lnIjoiYlhEMkRDZU13ZDhsTEwtVkZWR21sdENIWVRpYjBjRmRjbk1wSmFWUWpNZ0RwZzl6RDZCdDhzX3VrTVl6VHY5NFBMV2VxV0hwODBWaFVVVjdwZkN3QWcifSwic2VzcyI6InZqQU41QUtsY0gzdEFjelVNRlhiTi15c3FnNFRQMHdBaDRxXzYyek83bXMiLCJzaWciOiJ2ZEl5RG1URTl3VEVSR05Gd3NrbzJaVnVQLUlfS3RreEM1akQ3cU1FMWJyTmlWX3hIR0U2UWgzVzBwbnA4N1dhN2RQSHFwb3BOUnotVGI3YWswS3pDQSIsInN0YXR1cyI6ImF0dGVzdGVkIn0",
+      "pin": "server-policy",
       "serverEntry": "mcp-entry",
       "now": 1767225600000,
       "expected": "BAD_SIGNATURE"
@@ -28615,6 +30064,92 @@
       ],
       "now": 1767225600000,
       "expected": "unsafe"
+    },
+    {
+      "name": "a pinned client policy key in a suite no implementation builds, signed as ed25519",
+      "request": {
+        "clientRoot": {
+          "rootId": "v128498df6662",
+          "root": "SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4",
+          "sig": "39UQJ1ndpFwn5fxlW4yZgC4xRN3oGoDeEwAkJfuOlumxjjkgKuc-F9106FTdeqKDv3_os4fwoGGku-f-uGmtCw",
+          "notAfter": 4102444800000
+        },
+        "clientPolicyKey": "mldsa44.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c",
+        "clientKeyring": {
+          "session": "ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY",
+          "pi": "ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8"
+        },
+        "clientKeyringSig": "3kGEgaRRluHDj9a4DU9KV1GW0GfuKEKtiCwpa6eZ5ApjD5NyakmyeC45KZsxluBARKvpHKkEhyKZKXH3I8zPDA",
+        "clientKeyringNotAfter": 4102444800000,
+        "nonce": "DnRxEJ-B4WC-BSlSIgnvEQ"
+      },
+      "requestToken": "eyJjbGllbnRLZXlyaW5nIjp7InBpIjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBVWQwdkhLVWloR2VzZEpKTWZ2YmFoOHQwZzZiMXdodFVuUlJzbFlQcjFpOCIsInNlc3Npb24iOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFiMG01QkRubDNMem1lZG5VaHdNcFU5T2M1OGJlTi1TYWF0X2M1Q1RhbWNZIn0sImNsaWVudEtleXJpbmdOb3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwiY2xpZW50S2V5cmluZ1NpZyI6IjNrR0VnYVJSbHVIRGo5YTREVTlLVjFHVzBHZnVLRUt0aUN3cGE2ZVo1QXBqRDVOeWFrbXllQzQ1S1pzeGx1QkFSS3ZwSEtrRWh5S1pLWEgzSTh6UERBIiwiY2xpZW50UG9saWN5S2V5IjoibWxkc2E0NC5NQ293QlFZREsyVndBeUVBZlFOWlRtUGpUOV9nM3ZldFFsMkJpTElRUmp4NTJTYXp5Um9YaDdWMjI3YyIsImNsaWVudFJvb3QiOnsibm90QWZ0ZXIiOjQxMDI0NDQ4MDAwMDAsInJvb3QiOiJTT1UzVVEzWWhObTNuOHh2THdWRE5WRV9PallVeWF4U2M5STBHTG9BRnI0Iiwicm9vdElkIjoidjEyODQ5OGRmNjY2MiIsInNpZyI6IjM5VVFKMW5kcEZ3bjVmeGxXNHlaZ0M0eFJOM29Hb0RlRXdBa0pmdU9sdW14amprZ0t1Yy1GOTEwNkZUZGVxS0R2M19vczRmd29HR2t1LWYtdUdtdEN3In0sIm5vbmNlIjoiRG5SeEVKLUI0V0MtQlNsU0lnbnZFUSJ9",
+      "serverRoot": {
+        "rootId": "v33dc7a7d5de4",
+        "root": "onAKorO9LjCxSJhkXsvdTMc-0VwbjPLoxjzUA2gbsDI",
+        "sig": "bXD2DCeMwd8lLL-VFVGmltCHYTib0cFdcnMpJaVQjMgDpg9zD6Bt8s_ukMYzTv94PLWeqWHp80VhUUV7pfCwAg",
+        "notAfter": 4102444800000
+      },
+      "serverRootFile": "{\n  \"notAfter\": 4102444800000,\n  \"root\": \"onAKorO9LjCxSJhkXsvdTMc-0VwbjPLoxjzUA2gbsDI\",\n  \"rootId\": \"v33dc7a7d5de4\",\n  \"sig\": \"bXD2DCeMwd8lLL-VFVGmltCHYTib0cFdcnMpJaVQjMgDpg9zD6Bt8s_ukMYzTv94PLWeqWHp80VhUUV7pfCwAg\"\n}\n",
+      "serverKeyring": {
+        "policy": "ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
+        "services": {
+          "mcp-entry": "ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw",
+          "github-tools": "ed25519.MCowBQYDK2VwAyEA2cLgL1i2uBmypEWBIPWIC7hzFbubhFHijMwM_KOH-uA"
+        },
+        "sig": "2MNW3Rev6kGFONRtMmez9wrG39bn24L2593gzEohtJ8vZdLf6Iiw4-j8MAOOgtfmKBDJLlofn90ENDVaNT38Bg",
+        "notAfter": 4102444800000
+      },
+      "serverKeyringFile": "{\n  \"notAfter\": 4102444800000,\n  \"policy\": \"ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I\",\n  \"services\": {\n    \"github-tools\": \"ed25519.MCowBQYDK2VwAyEA2cLgL1i2uBmypEWBIPWIC7hzFbubhFHijMwM_KOH-uA\",\n    \"mcp-entry\": \"ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw\"\n  },\n  \"sig\": \"2MNW3Rev6kGFONRtMmez9wrG39bn24L2593gzEohtJ8vZdLf6Iiw4-j8MAOOgtfmKBDJLlofn90ENDVaNT38Bg\"\n}\n",
+      "serverPolicyKey": "server-policy",
+      "pinned": [
+        "client-policy-mldsa44"
+      ],
+      "now": 1767225600000,
+      "expected": "unsafe"
+    },
+    {
+      "name": "a pinned client policy key whose ed25519 bytes are not a key",
+      "request": {
+        "clientRoot": {
+          "rootId": "v128498df6662",
+          "root": "SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4",
+          "sig": "39UQJ1ndpFwn5fxlW4yZgC4xRN3oGoDeEwAkJfuOlumxjjkgKuc-F9106FTdeqKDv3_os4fwoGGku-f-uGmtCw",
+          "notAfter": 4102444800000
+        },
+        "clientPolicyKey": "ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V22w",
+        "clientKeyring": {
+          "session": "ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY",
+          "pi": "ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8"
+        },
+        "clientKeyringSig": "ziZgJ45CGfo7qIPwmk08thKprqxwxUMGhOTP1pf9GICbg_Sbo46SFJPOUUKM-a5WeuDgCPU537Vr8kUL-35EBA",
+        "clientKeyringNotAfter": 4102444800000,
+        "nonce": "DnRxEJ-B4WC-BSlSIgnvEQ"
+      },
+      "requestToken": "eyJjbGllbnRLZXlyaW5nIjp7InBpIjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBVWQwdkhLVWloR2VzZEpKTWZ2YmFoOHQwZzZiMXdodFVuUlJzbFlQcjFpOCIsInNlc3Npb24iOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFiMG01QkRubDNMem1lZG5VaHdNcFU5T2M1OGJlTi1TYWF0X2M1Q1RhbWNZIn0sImNsaWVudEtleXJpbmdOb3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwiY2xpZW50S2V5cmluZ1NpZyI6InppWmdKNDVDR2ZvN3FJUHdtazA4dGhLcHJxeHd4VU1HaE9UUDFwZjlHSUNiZ19TYm80NlNGSlBPVVVLTS1hNVdldURnQ1BVNTM3VnI4a1VMLTM1RUJBIiwiY2xpZW50UG9saWN5S2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBZlFOWlRtUGpUOV9nM3ZldFFsMkJpTElRUmp4NTJTYXp5Um9YaDdWMjJ3IiwiY2xpZW50Um9vdCI6eyJub3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwicm9vdCI6IlNPVTNVUTNZaE5tM244eHZMd1ZETlZFX09qWVV5YXhTYzlJMEdMb0FGcjQiLCJyb290SWQiOiJ2MTI4NDk4ZGY2NjYyIiwic2lnIjoiMzlVUUoxbmRwRnduNWZ4bFc0eVpnQzR4Uk4zb0dvRGVFd0FrSmZ1T2x1bXhqamtnS3VjLUY5MTA2RlRkZXFLRHYzX29zNGZ3b0dHa3UtZi11R210Q3cifSwibm9uY2UiOiJEblJ4RUotQjRXQy1CU2xTSWdudkVRIn0",
+      "serverRoot": {
+        "rootId": "v33dc7a7d5de4",
+        "root": "onAKorO9LjCxSJhkXsvdTMc-0VwbjPLoxjzUA2gbsDI",
+        "sig": "bXD2DCeMwd8lLL-VFVGmltCHYTib0cFdcnMpJaVQjMgDpg9zD6Bt8s_ukMYzTv94PLWeqWHp80VhUUV7pfCwAg",
+        "notAfter": 4102444800000
+      },
+      "serverRootFile": "{\n  \"notAfter\": 4102444800000,\n  \"root\": \"onAKorO9LjCxSJhkXsvdTMc-0VwbjPLoxjzUA2gbsDI\",\n  \"rootId\": \"v33dc7a7d5de4\",\n  \"sig\": \"bXD2DCeMwd8lLL-VFVGmltCHYTib0cFdcnMpJaVQjMgDpg9zD6Bt8s_ukMYzTv94PLWeqWHp80VhUUV7pfCwAg\"\n}\n",
+      "serverKeyring": {
+        "policy": "ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I",
+        "services": {
+          "mcp-entry": "ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw",
+          "github-tools": "ed25519.MCowBQYDK2VwAyEA2cLgL1i2uBmypEWBIPWIC7hzFbubhFHijMwM_KOH-uA"
+        },
+        "sig": "2MNW3Rev6kGFONRtMmez9wrG39bn24L2593gzEohtJ8vZdLf6Iiw4-j8MAOOgtfmKBDJLlofn90ENDVaNT38Bg",
+        "notAfter": 4102444800000
+      },
+      "serverKeyringFile": "{\n  \"notAfter\": 4102444800000,\n  \"policy\": \"ed25519.MCowBQYDK2VwAyEAOdyoxLQRNmlGbFkPnV76zvhKoT6dVmtC3o6ZUBRrB-I\",\n  \"services\": {\n    \"github-tools\": \"ed25519.MCowBQYDK2VwAyEA2cLgL1i2uBmypEWBIPWIC7hzFbubhFHijMwM_KOH-uA\",\n    \"mcp-entry\": \"ed25519.MCowBQYDK2VwAyEAHBvgTd_hlBakY5DQ-jLgYs8ur1YIxJ0AdTwbAMpFJlw\"\n  },\n  \"sig\": \"2MNW3Rev6kGFONRtMmez9wrG39bn24L2593gzEohtJ8vZdLf6Iiw4-j8MAOOgtfmKBDJLlofn90ENDVaNT38Bg\"\n}\n",
+      "serverPolicyKey": "server-policy",
+      "pinned": [
+        "client-policy-short"
+      ],
+      "now": 1767225600000,
+      "expected": "unsafe"
     }
   ],
   "sessionRequest": [
@@ -28910,6 +30445,27 @@
       },
       "requestToken": "eyJjbGllbnRLZXlyaW5nIjp7InBpIjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBVWQwdkhLVWloR2VzZEpKTWZ2YmFoOHQwZzZiMXdodFVuUlJzbFlQcjFpOCIsInNlc3Npb24iOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFiMG01QkRubDNMem1lZG5VaHdNcFU5T2M1OGJlTi1TYWF0X2M1Q1RhbWNZIn0sImNsaWVudEtleXJpbmdOb3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwiY2xpZW50S2V5cmluZ1NpZyI6Ild1a2dfZnhhN0pMbE82UENhUmxQZ25QMHlVZHRxalM0aFEwODB6Ry1kSzhaZEVvaVZFamZRaE04b0NnTG1HMTdnT0YxVUxEQzJGTE5rMF9tenRnUENnIiwiY2xpZW50UG9saWN5S2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBZlFOWlRtUGpUOV9nM3ZldFFsMkJpTElRUmp4NTJTYXp5Um9YaDdWMjI3YyIsImNsaWVudFJvb3QiOnsibm90QWZ0ZXIiOjQxMDI0NDQ4MDAwMDAsInJvb3QiOiJTT1UzVVEzWWhObTNuOHh2THdWRE5WRV9PallVeWF4U2M5STBHTG9BRnI0Iiwicm9vdElkIjoidjEyODQ5OGRmNjY2MiIsInNpZyI6IjM5VVFKMW5kcEZ3bjVmeGxXNHlaZ0M0eFJOM29Hb0RlRXdBa0pmdU9sdW14amprZ0t1Yy1GOTEwNkZUZGVxS0R2M19vczRmd29HR2t1LWYtdUdtdEN4In0sIm5vbmNlIjoiRG5SeEVKLUI0V0MtQlNsU0lnbnZFUSJ9",
       "expected": "NO_SESSION"
+    },
+    {
+      "name": "an empty client root sig",
+      "request": {
+        "clientRoot": {
+          "rootId": "v128498df6662",
+          "root": "SOU3UQ3YhNm3n8xvLwVDNVE_OjYUyaxSc9I0GLoAFr4",
+          "sig": "",
+          "notAfter": 4102444800000
+        },
+        "clientPolicyKey": "ed25519.MCowBQYDK2VwAyEAfQNZTmPjT9_g3vetQl2BiLIQRjx52SazyRoXh7V227c",
+        "clientKeyring": {
+          "session": "ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY",
+          "pi": "ed25519.MCowBQYDK2VwAyEAUd0vHKUihGesdJJMfvbah8t0g6b1whtUnRRslYPr1i8"
+        },
+        "clientKeyringSig": "Wukg_fxa7JLlO6PCaRlPgnP0yUdtqjS4hQ080zG-dK8ZdEoiVEjfQhM8oCgLmG17gOF1ULDC2FLNk0_mztgPCg",
+        "clientKeyringNotAfter": 4102444800000,
+        "nonce": "DnRxEJ-B4WC-BSlSIgnvEQ"
+      },
+      "requestToken": "eyJjbGllbnRLZXlyaW5nIjp7InBpIjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBVWQwdkhLVWloR2VzZEpKTWZ2YmFoOHQwZzZiMXdodFVuUlJzbFlQcjFpOCIsInNlc3Npb24iOiJlZDI1NTE5Lk1Db3dCUVlESzJWd0F5RUFiMG01QkRubDNMem1lZG5VaHdNcFU5T2M1OGJlTi1TYWF0X2M1Q1RhbWNZIn0sImNsaWVudEtleXJpbmdOb3RBZnRlciI6NDEwMjQ0NDgwMDAwMCwiY2xpZW50S2V5cmluZ1NpZyI6Ild1a2dfZnhhN0pMbE82UENhUmxQZ25QMHlVZHRxalM0aFEwODB6Ry1kSzhaZEVvaVZFamZRaE04b0NnTG1HMTdnT0YxVUxEQzJGTE5rMF9tenRnUENnIiwiY2xpZW50UG9saWN5S2V5IjoiZWQyNTUxOS5NQ293QlFZREsyVndBeUVBZlFOWlRtUGpUOV9nM3ZldFFsMkJpTElRUmp4NTJTYXp5Um9YaDdWMjI3YyIsImNsaWVudFJvb3QiOnsibm90QWZ0ZXIiOjQxMDI0NDQ4MDAwMDAsInJvb3QiOiJTT1UzVVEzWWhObTNuOHh2THdWRE5WRV9PallVeWF4U2M5STBHTG9BRnI0Iiwicm9vdElkIjoidjEyODQ5OGRmNjY2MiIsInNpZyI6IiJ9LCJub25jZSI6IkRuUnhFSi1CNFdDLUJTbFNJZ252RVEifQ",
+      "expected": "OK"
     },
     {
       "name": "a client root signature of 63 bytes",

@@ -24,7 +24,7 @@ class Ordered {
   }
 }
 
-type FileFormatCase = { name: string; kind: string | null; value: unknown; file: string };
+type FileFormatCase = { name: string; kind: string | null; kindReader?: "REFUSED"; value: unknown; file: string };
 type Base64UrlCase = { name: string; text: string; expected: string | null };
 type BindingCase = { name: string; binding: string; inputs: Record<string, unknown>; expected: null };
 type JcsCase = { name: string } & ({ binary64: string } | { value: unknown }) & { expected: string | null };
@@ -43,6 +43,8 @@ const ABOUT =
   "A file case reads the bytes as a file: the file size limit and the strict parse with the depth limit, with no canonical-bytes check. " +
   "A fileFormat case is one file of its kind (keyring, root, replyCert, proofs or rules; null for a value of no kind): " +
   "printing value as a file gives file exactly, and reading file gives value. " +
+  "The reader of its kind, where it has one, reads the file too, unless the case has kindReader REFUSED: " +
+  "then the file is sound JSON in the file format, and its kind's reader refuses it. " +
   "A jcs case (the MCP profile) is hashed content: binary64 is an IEEE 754 double as 16 hex digits, most significant first, or value is a JSON value; " +
   "expected is its JCS text, or null when JCS refuses it. A jcs value may hold what a strict reader refuses, such as a lone surrogate, " +
   "so a replay reads this file's own structure with any JSON reader, and only the case inputs with the reader under test. " +
@@ -365,6 +367,56 @@ const FILE_FORMAT: FileFormatCase[] = [
       "siblings": [
         "WNvdj6tvsMs2Jb8wPRXSqllJVXM5Zze7N1X_flvMOaY",
         "joaLw6HmR-RpIfLxgwy3QIMxG9NGSfYb-YdqeKpN1OM",
+        "X06nacS-ouvnBG6KnPfT2pJc-Mj2t_abv_cMQyLyv-M",
+        "olRUm8Cy7HiRHy8L4sV--BhtR4rqYEDgEzikzD3oHVs",
+        "Pd_M0oMDh2waooX3WuTZvRXzCn65rFu3mBMDV50-3gk",
+        "sSQiqDmBAYLdZsjjdFGBcAfrr7GTBIdyf-JYjzifhhA",
+        "iJH4gNbjMmaFIrADBEO2WHDKNFM7YXeaR6Kp-X_NLMw",
+        "Jwd3p1rdO_wwDGnhA7RAz-9hncnnPwDTs39m1magsK0"
+      ]
+    }
+  },
+  "rootId": "merkle-vector",
+  "service": "gateway"
+}
+`,
+  },
+  {
+    // wire.md, Proof bundles: each proof is held to those of its checks that need no root, so a salt that is not 16
+    // bytes refuses the bundle, though the same proof received with a request reads and proves nothing.
+    name: "a proof bundle whose proof has a salt of 15 bytes",
+    kind: "proofs",
+    kindReader: "REFUSED",
+    value: {
+      proofs: {
+        "gateway/orders": {
+          dirs: "RLLLLLLL",
+          leafSalt: "ujLZXNGXFps4j4nU0wX2",
+          rootId: "merkle-vector",
+          siblings: [
+            "VUR8y6hwSc4cSN7YZf3whGqA_gnZGM10e9whWaUvg7Q",
+            "GleOAtomzhKANdq5trEgjsWz1rFhu1SMwzFKJxDPMAc",
+            "X06nacS-ouvnBG6KnPfT2pJc-Mj2t_abv_cMQyLyv-M",
+            "olRUm8Cy7HiRHy8L4sV--BhtR4rqYEDgEzikzD3oHVs",
+            "Pd_M0oMDh2waooX3WuTZvRXzCn65rFu3mBMDV50-3gk",
+            "sSQiqDmBAYLdZsjjdFGBcAfrr7GTBIdyf-JYjzifhhA",
+            "iJH4gNbjMmaFIrADBEO2WHDKNFM7YXeaR6Kp-X_NLMw",
+            "Jwd3p1rdO_wwDGnhA7RAz-9hncnnPwDTs39m1magsK0",
+          ],
+        },
+      },
+      rootId: "merkle-vector",
+      service: "gateway",
+    },
+    file: `{
+  "proofs": {
+    "gateway/orders": {
+      "dirs": "RLLLLLLL",
+      "leafSalt": "ujLZXNGXFps4j4nU0wX2",
+      "rootId": "merkle-vector",
+      "siblings": [
+        "VUR8y6hwSc4cSN7YZf3whGqA_gnZGM10e9whWaUvg7Q",
+        "GleOAtomzhKANdq5trEgjsWz1rFhu1SMwzFKJxDPMAc",
         "X06nacS-ouvnBG6KnPfT2pJc-Mj2t_abv_cMQyLyv-M",
         "olRUm8Cy7HiRHy8L4sV--BhtR4rqYEDgEzikzD3oHVs",
         "Pd_M0oMDh2waooX3WuTZvRXzCn65rFu3mBMDV50-3gk",

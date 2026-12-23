@@ -61,6 +61,9 @@ const PASS_ALONG_WRITE = `${PASS_ALONG}, a write`;
 const PRIVATE_ORIGIN_EMPTY_HOP = "a write into a public folder, a private entry in the origin's block and the hop's block empty";
 /** The responseAttestation case whose token writes the attestation's members out of JCS order (see checkTokens). */
 const UNSORTED_ATTESTATION_CASE = "an attestation whose members are not in JCS order";
+/** The verify case whose proof token writes the proof's members out of JCS order, and the one whose token is not base64url. */
+const UNSORTED_PROOF_CASE = "a proof token whose members are not in JCS order";
+const NOT_BASE64URL_PROOF_CASE = "a proof token that is not base64url";
 /** A suite name no implementation builds: a key under it is well formed and verifies nothing. */
 const UNBUILT_SUITE = "mldsa44";
 
@@ -109,11 +112,16 @@ const ABOUT =
   "A verify case runs the live verifier `uses` times against one nonce cache of nonceTtlMs and expects the last result; each use is sent by `peer`, " +
   "or, in a case with `peers` in place of `peer`, by peers[i] for use i (null: no peer); in a case with `proofRoutes` beside " +
   "`proofRoute`, use i receives the proof of proofRoutes[i], and proofRoute is the last of them. " +
-  "A verify or offline case with `proofToken` received that token in place of a policy's proof, its readable value in `proof`. " +
+  "A verify or offline case with `proofToken` received that token in place of a policy's proof, its readable value in `proof`; " +
+  `the token is its value's JCS but in two verify cases: "${UNSORTED_PROOF_CASE}", whose token writes the members rootId, ` +
+  `dirs, leafSalt, siblings, and "${NOT_BASE64URL_PROOF_CASE}", whose token holds a character base64url does not and whose proof is null. ` +
   "Where a verify, offline, responseAttestation or recordedLocalStep case has `keySpent`, it says whether the case's nonce key " +
-  "is spent after its last use: in the nonce cache of a verify or responseAttestation case (whose key is the JCS of " +
-  "[call.rid, call.callId, \"resp\"]), and in the record set's spent keys of an offline or recordedLocalStep case " +
-  "(whose key is the JCS of [step.rid, step.callId, \"local\"]). A case refused at check 8b spends none. " +
+  "is spent once the case has run. A verify case's key is its `nonceKey`: a replay asks its nonce cache for that key once, " +
+  "after the last use, at the case's `now`, and keySpent is whether the cache had seen it. A responseAttestation case's key " +
+  "is the JCS of [call.rid, call.callId, \"resp\"], asked of its nonce cache in the same way. An offline case's key is its " +
+  "`nonceKey`, and a recordedLocalStep case's the JCS of [step.rid, step.callId, \"local\"]: keySpent is whether the record " +
+  "set's spent keys hold it after the case, and `seen` never holds it in a case that states keySpent. " +
+  "No case refused at check 8b spends its key. " +
   "A chain's stamps each hold `proof`: the stamp whose rcv ends the route commits to the proof the case receives unless its name says otherwise, " +
   "and an earlier stamp's is never compared. " +
   "Its policyNotAfter is the earlier of the latest notAfter of the keyrings and the latest notAfter of the roots the verifier pins (one of each: the earlier of the two), which `now` must not pass. " +
@@ -355,6 +363,11 @@ function checkTokens(value: unknown, path = ""): void {
         check(`${at} does not read, beside null blocks`, [read, o.blocks], [undefined, null]);
       } else if (k === "blocksToken" && v === null) {
         check(`${at} is null, beside null blocks`, o.blocks, null);
+      } else if (o.name === UNSORTED_PROOF_CASE && k === "proofToken") {
+        const text = Buffer.from(decode(v as string)).toString("utf8");
+        check(`${at} holds its value's members, out of JCS order`, [JSON.parse(text), text === canonicalize(o.proof)], [o.proof, false]);
+      } else if (o.name === NOT_BASE64URL_PROOF_CASE && k === "proofToken") {
+        check(`${at} is not base64url, beside a null proof`, [readOr(() => decode(v as string)), o.proof], [undefined, null]);
       } else if (o.name === UNSORTED_ATTESTATION_CASE && k === "attestationToken") {
         check(`${at} is the unsorted token of its value`, v, unsortedAttestationToken(o.attestation as Attestation));
         check(`${at} is not the JCS of its value`, v === tokenOf(o.attestation), false);
@@ -598,7 +611,8 @@ type PolicyName = "client" | "server" | "mesh" | "mesh-second" | "mesh-relabelle
 
 /** The names in `otherKeys`: key texts that are not this file's keys. */
 type OtherKeyName =
-  | "pi-mldsa44" | "client-policy-mldsa44" | "server-policy-mldsa44" | "pi-short" | "bare";
+  | "pi-mldsa44" | "client-policy-mldsa44" | "server-policy-mldsa44" | "pi-short" | "client-policy-short" | "bare"
+  | "client-policy-bare";
 /** A key a case names: one of this file's, by its public key, or one of `otherKeys`. */
 type AnyKeyName = KeyName | OtherKeyName;
 
@@ -638,6 +652,8 @@ type CaseInputs = {
   nonceKey: string;
   /** A proof received in place of the policy's: its readable value, whose token the case carries as `proofToken`. */
   proof?: JsonValue;
+  /** The token received for `proof`, where it is not the JCS of that value. */
+  proofToken?: string;
   /** Whether the case's nonce key is spent after its last use, where the case states it. */
   keySpent?: boolean;
 };
@@ -857,8 +873,10 @@ export function buildVectors(): Record<string, unknown> {
     "server-policy-mldsa44": `${UNBUILT_SUITE}.${bytesTextOf(keys["server-policy"].pub)}`,
     // the suite ed25519, and one byte short of a key
     "pi-short": `${ED25519}.${encode(spkiOf("pi").slice(0, 43))}`,
+    "client-policy-short": `${ED25519}.${encode(spkiOf("client-policy").slice(0, 43))}`,
     // a key as version 4 wrote it, with no suite: malformed
     bare: bytesTextOf(keys.pi.pub),
+    "client-policy-bare": bytesTextOf(keys["client-policy"].pub),
   };
   const isOwnKey = (name: AnyKeyName): name is KeyName => (KEY_NAMES as readonly string[]).includes(name);
   /** The public key text a case's key name stands for. */
@@ -879,6 +897,13 @@ export function buildVectors(): Record<string, unknown> {
   const unusable = (suite: string) => ({ suite, usable: false });
   const keyText = [
     keyTextCase("a vector key", keys.session.pub, { suite: ED25519, usable: true }),
+    // usable is rule 1 of the suite's rule alone: the 44-byte SPKI. This key's 32 bytes are the identity, a point of
+    // small order, under which no signature verifies (rule 4); it is a key of the suite all the same.
+    keyTextCase(
+      "an ed25519 key whose 32 bytes are a point of small order",
+      `${ED25519}.${encode(concat(sessionSpki.slice(0, 12), Uint8Array.of(1), new Uint8Array(31)))}`, { suite: ED25519, usable: true },
+    ),
+    keyTextCase("a suite name of three parts", "a-b-c.AAAA", unusable("a-b-c")),
     keyTextCase("a suite no implementation builds", `${UNBUILT_SUITE}.AAAA`, unusable(UNBUILT_SUITE)),
     keyTextCase("a vector key's bytes under a suite no implementation builds", otherKeys["pi-mldsa44"], unusable(UNBUILT_SUITE)),
     keyTextCase("a suite name of two parts", `${ED25519}-${UNBUILT_SUITE}.AAAA`, unusable(`${ED25519}-${UNBUILT_SUITE}`)),
@@ -907,10 +932,13 @@ export function buildVectors(): Record<string, unknown> {
     keyTextCase("bytes with padding", `${ED25519}.AA==`, null),
     keyTextCase("bytes of a length base64url never has", `${ED25519}.A`, null),
     keyTextCase("a line feed after the bytes", `${ED25519}.AAAA\n`, null),
+    keyTextCase("a line feed before the suite name", `\n${ED25519}.AAAA`, null),
+    keyTextCase("a tab before the suite name", `\t${ED25519}.AAAA`, null),
+    keyTextCase("a suite name with a letter outside ASCII", "\u00e9d25519.AAAA", null),
   ];
   check("otherKeys, by the grammar", Object.entries(otherKeys).map(([name, text]) => [name, isKeyText(text), isUsablePublicKey(text)]), [
     ["pi-mldsa44", true, false], ["client-policy-mldsa44", true, false], ["server-policy-mldsa44", true, false],
-    ["pi-short", true, false], ["bare", false, false],
+    ["pi-short", true, false], ["client-policy-short", true, false], ["bare", false, false], ["client-policy-bare", false, false],
   ]);
 
   const TOOL = "create_pull_request";
@@ -1025,6 +1053,18 @@ export function buildVectors(): Record<string, unknown> {
   const entry = stampBy(entryFields, "mcp-entry");
   const toolsFields = { svc: "github-tools", inst: "gh-1", rid: RID, ts: NOW - 500, sess: SESS, rcv: "pi", bind: respBind, ext: "", proof: "", prev: after(entry.sig) };
   const tools = stampBy(toolsFields, "github-tools");
+  /** A 64-byte signature with L, the order of the base point, added to its S, the last 32 bytes, little-endian. */
+  const plusGroupOrder = (sig: string): string => {
+    const bytes = decode(sig);
+    const L = 2n ** 252n + 27742317777372353535851937790883648493n;
+    let s = 0n;
+    for (let i = 63; i >= 32; i--) s = (s << 8n) | BigInt(bytes[i]!);
+    s += L;
+    check("S plus the group order fits 32 bytes", s < 2n ** 256n, true);
+    const out = Uint8Array.from(bytes);
+    for (let i = 32; i < 64; i++, s >>= 8n) out[i] = Number(s & 0xffn);
+    return encode(out);
+  };
   /** The response chain with each stamp's `proof` as given. */
   const responseCommitting = (entryProof: string, toolsProof: string): Stamp[] => {
     const first = stampBy({ ...entryFields, proof: entryProof }, "mcp-entry");
@@ -1123,7 +1163,7 @@ export function buildVectors(): Record<string, unknown> {
     if (c.proofRoutes !== undefined && (c.proofRoutes.length !== c.uses || c.proofRoutes[c.uses - 1] !== c.proofRoute || c.proof !== undefined)) {
       throw new Error(`verify ${c.name}: a proof route per use, the last the case's own`);
     }
-    const proofToken = c.proof === undefined ? undefined : tokenOf(c.proof);
+    const proofToken = c.proof === undefined ? undefined : c.proofToken ?? tokenOf(c.proof);
     const proofs = c.proofRoutes?.map((proofRoute) => proofTokenOf({ policy: c.policy, proofRoute }))
       ?? Array.from({ length: c.uses }, () => proofToken ?? proofTokenOf(c));
     let result: ChainVerification | undefined;
@@ -1277,6 +1317,15 @@ export function buildVectors(): Record<string, unknown> {
         }), ok("pi", "pi-1", HANDED)),
         live(callCase("a stamp signed over version 4's bytes, with no suite line", { chain: [origin, noSuiteLine] }), no("BAD_SIGNATURE")),
         live(callCase("a prev holding the previous sig in full", { chain: [origin, stampBy({ ...hopFields(origin.sig), prev: origin.sig }, "pi")] }), no("BROKEN_LINK")),
+        // the call as signed, over the bytes that name ed25519, under a key that holds pi's bytes in another suite:
+        // a verifier that dropped the key's suite name and verified as ed25519 would accept it
+        live(callCase("a signer whose only key holds its bytes under another suite, its stamp signed as ed25519", { keyring: { ...sessionRing, pi: "pi-mldsa44" } }), no("BAD_SIGNATURE")),
+        // A reader does not check a sig's length: its key's suite does, when the signature is verified.
+        live(callCase("a sig of 63 bytes", { chain: [origin, { ...hop, sig: encode(decode(hop.sig).slice(0, 63)) }] }), no("BAD_SIGNATURE")),
+        live(callCase("an empty sig", { chain: [origin, { ...hop, sig: "" }] }), no("BAD_SIGNATURE")),
+        // The suite's own rule holds for a stamp: the genuine signature with the group order added to S is the
+        // same point equation, and rule 2 refuses it.
+        live(callCase("the genuine sig with the group order added to S", { chain: [origin, { ...hop, sig: plusGroupOrder(hop.sig) }] }), no("BAD_SIGNATURE")),
       ];
     })(),
     // The proof commitment (check 8b): the stamp whose rcv ends the route holds the commitment of the proof received,
@@ -1290,8 +1339,24 @@ export function buildVectors(): Record<string, unknown> {
       const unreadable = { ...callProof, dirs: callProof.dirs.slice(1) };
       // a salt of 15 bytes: it reads (step 1), and proves nothing (step 3)
       const shortSalt: MerkleProof = { ...callProof, leafSalt: encode(decode(callProof.leafSalt).slice(0, 15)) };
+      // a first sibling of 31 bytes, and a salt that is no base64url: each reads (step 1), and proves nothing (step 3)
+      const shortSibling: MerkleProof = { ...callProof, siblings: [encode(decode(callProof.siblings[0]!).slice(0, 31)), ...callProof.siblings.slice(1)] };
+      const badSalt: MerkleProof = { ...callProof, leafSalt: `${callProof.leafSalt}=` };
       const asJson = (proof: object) => proof as unknown as JsonValue;
       const mismatch = no("PROOF_MISMATCH");
+      // A response chain of three stamps, over the mesh route: the route leaves the receiver off, so the stamp
+      // before the last, the second, is the one whose rcv ends it. The third hop's key is the file's orders-next.
+      const threeStamps = (firstProof: string, secondProof: string): Live => {
+        const first = stampBy({ ...gatewayFields, proof: firstProof }, "gateway");
+        const second = stampBy({ svc: "orders", inst: "ord-1", rid: "rid-2", ts: NOW - 500, sess: "sess-2", rcv: "payment", bind: HTTP_BIND, ext: "", proof: secondProof, prev: after(first.sig) }, "orders");
+        const third = stampBy({ svc: "payment", inst: "pay-1", rid: "rid-2", ts: NOW - 200, sess: "sess-2", rcv: "caller", bind: "bind-payment-to-caller", ext: "", proof: "", prev: after(second.sig) }, "orders-next");
+        return {
+          name: "", chain: [first, second, third], expectedBind: "bind-payment-to-caller", ...NO_BLOCKS, policy: "mesh", proofRoute: MESH_ROUTE,
+          receiver: "caller", receiverInRoute: false, peer: null, keyring: { gateway: "gateway", orders: "orders", payment: "orders-next" },
+          allowedOrigins: ["gateway"], sess: "sess-2", nonceKey: nonceKey(["rid-2", "caller", "resp"]), uses: 1,
+        };
+      };
+      const meshCommitment = committing("mesh", MESH_ROUTE);
       return [
         live(callCase("the proof dropped on the way", { proofRoute: null, keySpent: false }), mismatch),
         live(callCase("the proof dropped on the way, then the request as its signer sent it", { proofRoutes: [null, CALL_ROUTE], uses: 2, keySpent: true }), ok("pi", "pi-1", HANDED)),
@@ -1304,14 +1369,24 @@ export function buildVectors(): Record<string, unknown> {
         // with a peer the transport says who sent the request as it arrived, proof included
         live(callCase("a proof mismatch, sent by its signer", { proofRoute: null, peer: PI, keySpent: false }), no("PROOF_MISMATCH", "pi", "10.0.0.7")),
         // the order: the binding first, then the proof, then the blocks and the peer
-        live(callCase("a wrong binding and a dropped proof", { expectedBind: bindMcpCall(TOOL, CALL_ID, { ...ARGS, draft: true }), proofRoute: null }), no("BINDING_MISMATCH")),
-        live(callCase("a dropped proof and altered blocks", { proofRoute: null, blocks: ALTERED }), mismatch),
+        live(callCase("a wrong binding and a dropped proof", { expectedBind: bindMcpCall(TOOL, CALL_ID, { ...ARGS, draft: true }), proofRoute: null, keySpent: false }), no("BINDING_MISMATCH")),
+        live(callCase("a dropped proof and altered blocks", { proofRoute: null, blocks: ALTERED, keySpent: false }), mismatch),
         live(callCase("a dropped proof and a wrong peer", { proofRoute: null, peer: SEARCH, keySpent: false }), no("PROOF_MISMATCH", "search", "10.0.0.9")),
         // A proof that does not read is none received: a mismatch where the stamp commits, even to its very bytes,
         // and an unproven route where the stamp holds "".
         live(callCase("a proof that does not read, its stamp committing to its bytes", { chain: callCommitting(hashOf(asJson(unreadable))), proof: asJson(unreadable), keySpent: false }), mismatch),
         live(callCase("a proof that does not read, its stamp's proof empty", { chain: callSending(null), proof: asJson(unreadable), keySpent: true }), no("PATH_NOT_ALLOWED", "pi", "pi-1")),
+        // Step 1 of the proof checks reads the proof from its JCS bytes as wire bytes, as an object with exactly the
+        // four members. Each of these is the call's own proof but for that, beside the stamp that commits to it.
+        live(callCase(UNSORTED_PROOF_CASE, {
+          proof: asJson(callProof), keySpent: false,
+          proofToken: encode(utf8(`{"rootId":${canonicalize(callProof.rootId)},"dirs":${canonicalize(callProof.dirs)},"leafSalt":${canonicalize(callProof.leafSalt)},"siblings":${canonicalize(callProof.siblings)}}`)),
+        }), mismatch),
+        live(callCase(NOT_BASE64URL_PROOF_CASE, { proof: null, proofToken: `${policies.client.proofTokens[CALL_ROUTE]!}=`, keySpent: false }), mismatch),
+        live(callCase("a proof with a fifth member, its stamp committing to the four", { proof: asJson({ ...callProof, note: "n1" }), keySpent: false }), mismatch),
         // A proof that reads and cannot prove is the signer's own: its stamp commits to it, and the route is unproven.
+        live(callCase("a proof with a sibling of 31 bytes, which its stamp commits to", { chain: callCommitting(commitOf(shortSibling)), proof: asJson(shortSibling), keySpent: true }), no("PATH_NOT_ALLOWED", "pi", "pi-1")),
+        live(callCase("a proof whose salt is not base64url, which its stamp commits to", { chain: callCommitting(commitOf(badSalt)), proof: asJson(badSalt), keySpent: true }), no("PATH_NOT_ALLOWED", "pi", "pi-1")),
         live(callCase("a proof with a salt of 15 bytes, which its stamp commits to", { chain: callCommitting(commitOf(shortSalt)), proof: asJson(shortSalt), keySpent: true }), no("PATH_NOT_ALLOWED", "pi", "pi-1")),
         // Only the stamp whose rcv ends the route is compared: an earlier stamp's proof is for a shorter route.
         live(
@@ -1337,6 +1412,8 @@ export function buildVectors(): Record<string, unknown> {
           { ...responseCase, name: "a response whose response stamp commits too", chain: responseCommitting(committing("server", SERVER_ROUTE), committing("server", SERVER_ROUTE)) },
           ok("github-tools", "gh-1", {}),
         ),
+        live({ ...threeStamps("", meshCommitment), name: "a response chain of three stamps, only the second committing", keySpent: true }, ok("payment", "pay-1", {})),
+        live({ ...threeStamps(meshCommitment, ""), name: "a response chain of three stamps, only the first committing", keySpent: false }, mismatch),
         // no stamp's rcv ends the route, so no stamp signed for the proof, whatever the one stamp holds
         live(
           {
@@ -1560,7 +1637,7 @@ export function buildVectors(): Record<string, unknown> {
     offlineCase({ name: "recorded with no proof, its stamp committing to one", ...clientCall, proofRoute: null, keySpent: false }, no("PROOF_MISMATCH")),
     offlineCase({ name: "recorded with another route's proof", ...clientCall, proofRoute: OTHER_ROUTE, keySpent: false }, no("PROOF_MISMATCH")),
     offlineCase({ name: "recorded with a proof, its stamp's proof empty", ...clientCall, chain: callSending(null), keySpent: false }, no("PROOF_MISMATCH")),
-    offlineCase({ name: "a dropped proof and an item altered", ...clientCall, proofRoute: null, blocks: ALTERED }, no("PROOF_MISMATCH")),
+    offlineCase({ name: "a dropped proof and an item altered", ...clientCall, proofRoute: null, blocks: ALTERED, keySpent: false }, no("PROOF_MISMATCH")),
     // an unproven route, reached with the proof the last stamp committed to, names its signer, as live with no peer
     offlineCase({ name: "another route's proof, which its stamp commits to", ...clientCall, chain: callSending(OTHER_ROUTE), proofRoute: OTHER_ROUTE, keySpent: true }, no("PATH_NOT_ALLOWED", "pi", "pi-1")),
     offlineCase({ name: "no proof, its stamp's proof empty", ...clientCall, chain: callSending(null), proofRoute: null, keySpent: true }, no("PATH_NOT_ALLOWED", "pi", "pi-1")),
@@ -1661,11 +1738,12 @@ export function buildVectors(): Record<string, unknown> {
   const newRing = (notAfter: number) => signKeyring(resolveKeyring(ringServices), ringPolicy, keys["client-policy"].priv, notAfter);
   const rootPolicy = policies.client;
   const newRoot = (notAfter: number, signer: KeyName = "client-policy") => signRoot(decode(rootPolicy.root), rootPolicy.rootId, keys[signer].priv, notAfter);
-  // Signed by the client policy key over each object's other fields alone, in the forms wire.md names: the keyring's
-  // prefix and the JCS of its policy key and services, and the root's rootId, `|` and root.
+  // Signed by the client policy key over each object's other fields alone: version 5's signed bytes of the object
+  // with no notAfter, the prefix, the suite line and the JCS of the members left. A verifier whose signed bytes
+  // left notAfter out would find each verifies.
   const clientPolicyPriv = keys["client-policy"].priv;
-  const unwindowedRing = { policy: ringPolicy, services: resolveKeyring(ringServices), sig: rawSign(clientPolicyPriv, utf8("paztport-keyring\n" + canonicalize({ policy: ringPolicy, services: resolveKeyring(ringServices) }))) };
-  const unwindowedRoot = { rootId: rootPolicy.rootId, root: rootPolicy.root, sig: rawSign(clientPolicyPriv, utf8(`${rootPolicy.rootId}|${rootPolicy.root}`)) };
+  const unwindowedRing = { policy: ringPolicy, services: resolveKeyring(ringServices), sig: rawSign(clientPolicyPriv, utf8("paztport-keyring\ned25519\n" + canonicalize({ policy: ringPolicy, services: resolveKeyring(ringServices) }))) };
+  const unwindowedRoot = { rootId: rootPolicy.rootId, root: rootPolicy.root, sig: rawSign(clientPolicyPriv, utf8("paztport-root\ned25519\n" + canonicalize({ root: rootPolicy.root, rootId: rootPolicy.rootId }))) };
   const keyringFormCase = (
     name: string, signed: SignedKeyring, verifies: boolean, ats?: number[], services: Record<string, AnyKeyName> = ringServices,
     policyKey: AnyKeyName = "client-policy",
@@ -1724,6 +1802,16 @@ export function buildVectors(): Record<string, unknown> {
       "under a pin in a suite no implementation builds", ringOver(ringServices, otherKeys["client-policy-mldsa44"], UNBUILT_SUITE), false, undefined,
       ringServices, "client-policy-mldsa44",
     ),
+    // the same keyring, signed over the bytes that name ed25519: a verifier that dropped the pin's suite name and
+    // verified as ed25519 would accept it
+    keyringFormCase(
+      "under a pin in a suite no implementation builds, signed as ed25519", ringOver(ringServices, otherKeys["client-policy-mldsa44"], ED25519), false,
+      undefined, ringServices, "client-policy-mldsa44",
+    ),
+    // signed over the malformed policy key, so only the key's grammar refuses it
+    keyringFormCase(
+      "a malformed policy key", ringOver(ringServices, otherKeys["client-policy-bare"], ED25519), false, undefined, ringServices, "client-policy-bare",
+    ),
   ];
 
   // The client policy's signed root, under the client-policy pin; `policy` names the tree.
@@ -1765,6 +1853,9 @@ export function buildVectors(): Record<string, unknown> {
       "under a pin in a suite no implementation builds",
       rootSignedOver(rootSigningBytes(rootPolicy.rootId, rootPolicy.root, POLICY_NOT_AFTER, UNBUILT_SUITE)), false, undefined, "client-policy-mldsa44",
     ),
+    // the genuine root, signed over the bytes that name ed25519: a verifier that dropped the pin's suite name and
+    // verified as ed25519 would accept it
+    rootCase("the signed root, under a pin in a suite no implementation builds", newRoot(POLICY_NOT_AFTER), false, undefined, "client-policy-mldsa44"),
   ];
 
   // The server's reply certificate for mcp-entry, and forms of it that must not verify under the server pin.
@@ -1807,6 +1898,16 @@ export function buildVectors(): Record<string, unknown> {
       "under a pin in a suite no implementation builds", "server-policy",
       certOver(otherKeys["server-policy-mldsa44"], keys["mcp-entry"].pub, UNBUILT_SUITE), false, "server-policy-mldsa44",
     ),
+    // the same certificate, signed over the bytes that name ed25519: a verifier that dropped the pin's suite name
+    // and verified as ed25519 would accept it
+    certCase(
+      "under a pin in a suite no implementation builds, signed as ed25519", "server-policy",
+      certOver(otherKeys["server-policy-mldsa44"], keys["mcp-entry"].pub, ED25519), false, "server-policy-mldsa44",
+    ),
+    certCase("a signature over version 4's bytes, with no suite line", "server-policy", {
+      ...signedCert,
+      sig: rawSign(keys["server-policy"].priv, utf8("paztport-reply-cert\n" + canonicalize({ key: signedCert.key, notAfter: signedCert.notAfter, policy: signedCert.policy, svc: signedCert.svc }))),
+    }, false),
   ];
 
   // Session replies under the server pin: the entry-key form, signed by mcp-entry's key under its certificate and
@@ -2014,10 +2115,34 @@ export function buildVectors(): Record<string, unknown> {
     })(),
     sessionReplyCase("signed over version 4's bytes, with no suite line", reply("mcp-entry", {}, [], null), "BAD_SIGNATURE"),
     // the pin holds the server policy key's own bytes under another suite's name, and that key signed the bytes naming it
+    // and that key signed the reply's root over the bytes naming it too, so nothing else is wrong with the reply
     sessionReplyCase(
       "under a pin in a suite no implementation builds",
-      reply("server-policy", { serverPolicyKey: otherKeys["server-policy-mldsa44"] }, POLICY_KEY_FORM, UNBUILT_SUITE), "BAD_SIGNATURE",
+      reply("server-policy", {
+        serverPolicyKey: otherKeys["server-policy-mldsa44"],
+        serverRoot: {
+          rootId: policies.server.rootId, root: policies.server.root, notAfter: LIVE_NOT_AFTER,
+          sig: rawSign(keys["server-policy"].priv, rootSigningBytes(policies.server.rootId, policies.server.root, LIVE_NOT_AFTER, UNBUILT_SUITE)),
+        },
+      }, POLICY_KEY_FORM, UNBUILT_SUITE), "BAD_SIGNATURE",
       { pin: "server-policy-mldsa44" },
+    ),
+    // the genuine root, and the reply signed over the bytes that name ed25519: a verifier that dropped the pin's
+    // suite name and verified as ed25519 would accept both
+    sessionReplyCase(
+      "under a pin in a suite no implementation builds, signed as ed25519",
+      reply("server-policy", { serverPolicyKey: otherKeys["server-policy-mldsa44"] }, POLICY_KEY_FORM, ED25519), "BAD_SIGNATURE",
+      { pin: "server-policy-mldsa44" },
+    ),
+    // a certificate reads by its keys' grammar; each is signed over the malformed key, so only the grammar refuses it
+    sessionReplyCase("a certificate whose key is malformed", reply("mcp-entry", { serverReplyCert: certOver(serverPolicyPub, otherKeys.bare, ED25519) }), "MALFORMED_REPLY"),
+    sessionReplyCase(
+      "a certificate whose policy is malformed",
+      reply("mcp-entry", { serverReplyCert: certOver(bytesTextOf(serverPolicyPub), keys["mcp-entry"].pub, ED25519) }), "MALFORMED_REPLY",
+    ),
+    // a nonce that is not 16 bytes gives no session id, so the reply's sess is not the one the client derives
+    sessionReplyCase(
+      "a nonce of 15 bytes", reply("mcp-entry", { nonce: encode(decode(SERVER_NONCE).slice(0, 15)), sess: sessFor(serverRoot) }), "BAD_SIGNATURE",
     ),
     // A server root's sig of the wrong length has a session id and does not verify; one that is not canonical
     // base64url has no session id. Both fail at step 3.
@@ -2124,7 +2249,23 @@ export function buildVectors(): Record<string, unknown> {
         clientKeyringSig: rawSign(clientPolicyPriv, keyringSigningBytes(policy, services, LIVE_NOT_AFTER, UNBUILT_SUITE)),
         clientKeyringNotAfter: LIVE_NOT_AFTER, nonce: nonce16("client"),
       };
-      return [statusCase("a pinned client policy key in a suite no implementation builds", { request: underMldsa, pinned: ["client-policy-mldsa44"] }, "unsafe")];
+      // the genuine root, and the keyring signed over the bytes that name ed25519: a server that dropped the pinned
+      // key's suite name and verified as ed25519 would attest it
+      const signedAsEd25519: SessionRequest = {
+        ...underMldsa, clientRoot,
+        clientKeyringSig: rawSign(clientPolicyPriv, keyringSigningBytes(policy, services, LIVE_NOT_AFTER, ED25519)),
+      };
+      // the pinned key is ed25519 over 43 bytes, one short of the client policy key
+      const short = otherKeys["client-policy-short"];
+      const underShort: SessionRequest = {
+        ...underMldsa, clientRoot, clientPolicyKey: short,
+        clientKeyringSig: rawSign(clientPolicyPriv, keyringSigningBytes(short, services, LIVE_NOT_AFTER, ED25519)),
+      };
+      return [
+        statusCase("a pinned client policy key in a suite no implementation builds", { request: underMldsa, pinned: ["client-policy-mldsa44"] }, "unsafe"),
+        statusCase("a pinned client policy key in a suite no implementation builds, signed as ed25519", { request: signedAsEd25519, pinned: ["client-policy-mldsa44"] }, "unsafe"),
+        statusCase("a pinned client policy key whose ed25519 bytes are not a key", { request: underShort, pinned: ["client-policy-short"] }, "unsafe"),
+      ];
     })(),
   ];
 
@@ -2173,6 +2314,8 @@ export function buildVectors(): Record<string, unknown> {
     // A request that reads and opens no session: there is no session id for it.
     sessionRequestCase("a nonce of 15 bytes", { ...wireRequest, nonce: encode(decode(request.nonce).slice(0, 15)) }, "NO_SESSION"),
     sessionRequestCase("a client root sig that is not canonical base64url", { ...wireRequest, clientRoot: { ...clientRoot, sig: nonCanonical(clientRoot.sig) } }, "NO_SESSION"),
+    // the empty string is the canonical base64url of no bytes, so it has a hash and the request opens a session
+    sessionRequestCase("an empty client root sig", { ...wireRequest, clientRoot: { ...clientRoot, sig: "" } }, "OK"),
     // its length is not looked at: the session opens, unsafe (sessionStatus has the case)
     sessionRequestCase("a client root signature of 63 bytes", { ...wireRequest, clientRoot: { ...clientRoot, sig: encode(decode(clientRoot.sig).slice(0, 63)) } }, "OK"),
   ];
@@ -2551,6 +2694,8 @@ export function buildVectors(): Record<string, unknown> {
     // The route verdict the step recorded against what its chain proves: the stamp commits to the proof recorded, so
     // check 8b holds, and only the verdict disagrees.
     localStepCase("listed but not proven", {}, { proofRoute: CALL_ROUTE, keySpent: true }),
+    // the route verdict comes before the rules hash: this step fails both
+    localStepCase("listed but not proven, its rules hash not the client's", { rulesHash: rulesHash(OTHER_RULES) }, { proofRoute: CALL_ROUTE, keySpent: true }),
     localStepCase("proven but recorded as not listed", { resolved: NOTHING, verdict: "PATH_NOT_ALLOWED", routeAllowed: false }, { proofRoute: LOCAL_ROUTE, keySpent: true }),
     // Check 8b on a step: its stamp is held to the proof recorded for it, "" where none is, before its key is spent.
     localStepCase("listed, its proof dropped from the record", {}, { proofRoute: null, commits: LOCAL_ROUTE, keySpent: false }),
@@ -2600,6 +2745,7 @@ export function buildVectors(): Record<string, unknown> {
     ["client keyring expired", "POLICY_EXPIRED", null],
     ["client root expired, bad signature first", "BAD_SIGNATURE", null],
     ["listed but not proven", "PROOF_MISMATCH", null],
+    ["listed but not proven, its rules hash not the client's", "PROOF_MISMATCH", null],
     ["proven but recorded as not listed", "PROOF_MISMATCH", null],
     ["listed, its proof dropped from the record", "PROOF_MISMATCH", null],
     ["listed, recorded with another route's proof", "PROOF_MISMATCH", null],
