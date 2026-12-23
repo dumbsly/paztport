@@ -607,9 +607,10 @@ Each kind of record is checked this way:
   key signed their text, so a key there that cannot be used can stand in a signed request: it is kept and verifies
   nothing, so a stamp under it is `BAD_SIGNATURE`, and a root that does not decode proves no route. A malformed key
   is another matter: the request that holds one does not read ([sessions.md](sessions.md#recorded-handshakes)), so
-  the record is refused. A chain that verifies but names a
-  different call id from the record's is `RID_MISMATCH`. The call counts in its session only up to the session's
-  limits, judged at the last stamp's `ts` (see the handshake below). A call that otherwise verifies, in a session
+  the session it opened is not attested, and a call made in it has no result here, as in any session that is not
+  attested. A chain that verifies but names a different call id from the record's is `RID_MISMATCH`. The call counts
+  in its session only up to the session's limits, judged at the last stamp's `ts` (see the handshake below). A call
+  that otherwise verifies, in a session
   whose recorded handshake is attested, but whose last stamp's `ts` is past one of the session's limits
   ([sessions.md](sessions.md#recorded-handshakes)), is `OUTSIDE_SESSION`.
 - **A recorded response**: the client-side response check, with the live chain verifier at the time the client

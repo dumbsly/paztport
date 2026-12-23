@@ -178,10 +178,10 @@ How a record set is checked after the fact, with recorded times in place of a cl
 
 | Read | What to look for | Lines |
 |---|---|---|
-| [verification.md: Offline verification](../poc-sdks/spec/verification.md#offline-verification) | How the offline order differs from the live one, and how a recorded call and a recorded local step are checked. | 71 |
+| [verification.md: Offline verification](../poc-sdks/spec/verification.md#offline-verification) | How the offline order differs from the live one, and how a recorded call and a recorded local step are checked. | 72 |
 | [offline/verify-offline.ts](../poc-sdks/typescript/core/src/offline/verify-offline.ts) | The offline order, reusing the live checks; recorded times in place of a clock. | 139 |
 | [offline/records.ts](../poc-sdks/typescript/core/src/offline/records.ts) | A recorded handshake's session and its limits, and a record set's spent nonce keys. | 146 |
-| **Total** | | 356 |
+| **Total** | | 357 |
 
 ## Local steps
 
