@@ -104,8 +104,8 @@ receives, and the Go package holds them as functions a service calls.
 | Read | What to look for | Lines |
 |---|---|---|
 | [intent.md](../poc-sdks/spec/intent.md) | Facts and the item; the origin's part; checks P1 and P2 at a receiver, and the refusal of any item at a partner; why a fact is believed only from a verified hand-over; the codes, and which are attested; what every hop learns. | 234 |
-| [intent/intent.go](../poc-sdks/go/intent/intent.go) | `ParseItem`, the item's schema; `ReadRequest`, check P1 over what a service is handed; `Require`, check P2, which believes no fact from a hand-over that is not verified. | 154 |
-| **Total** | | 388 |
+| [intent/intent.go](../poc-sdks/go/intent/intent.go) | `NewFacts` and `Item`, the origin's facts and the item they are written as; `ParseItem`, the item's schema; `ReadRequest`, check P1 over what a service is handed; `Require`, check P2, which believes no fact from a hand-over that is not verified. | 256 |
+| **Total** | | 490 |
 
 ## Sessions
 
@@ -217,7 +217,7 @@ sitting's spec row.
 | [wire/token.go](../poc-sdks/go/paztporthttp/wire/token.go) | The tokens the headers carry. | 65 |
 | [wire/noncekey.go](../poc-sdks/go/paztporthttp/wire/noncekey.go) | The request's and the response's nonce keys. | 49 |
 | [wire/response.go](../poc-sdks/go/paztporthttp/wire/response.go) | The caller's check of a response, which holds its own request stamp to the proof it sent (check 8b). | 184 |
-| [doc.go](../poc-sdks/go/paztporthttp/doc.go) | The package's overview. | 79 |
+| [doc.go](../poc-sdks/go/paztporthttp/doc.go) | The package's overview. | 80 |
 | [inbound.go](../poc-sdks/go/paztporthttp/inbound.go) | A request as it arrived. | 109 |
 | [mode.go](../poc-sdks/go/paztporthttp/mode.go) | The modes, and the two ways of having none. | 73 |
 | [settings.go](../poc-sdks/go/paztporthttp/settings.go) | A service's extension settings, stated once. | 26 |
@@ -227,7 +227,7 @@ sitting's spec row.
 | [forward.go](../poc-sdks/go/paztporthttp/forward.go) | What a request carries on to its handler's calls. | 17 |
 | [peer.go](../poc-sdks/go/paztporthttp/peer.go) | The peer read from a client certificate. | 64 |
 | [subject.go](../poc-sdks/go/paztporthttp/subject.go) | The DER walk that reads a certificate's subject and issuer. | 252 |
-| [caller.go](../poc-sdks/go/paztporthttp/caller.go) | Stamping a call, whose stamp commits to the proof sent, naming the receiver by configuration, and checking its response. | 402 |
+| [caller.go](../poc-sdks/go/paztporthttp/caller.go) | Stamping a call, whose stamp commits to the proof sent, naming the receiver by configuration, an origin stating its facts, and checking its response. | 448 |
 | [trusted.go](../poc-sdks/go/paztporthttp/trusted.go) | A guarded public write and a trusted record at a receiver and a partner. | 95 |
 | [sessions.go](../poc-sdks/go/paztporthttp/sessions.go) | A partner's sessions: the entry key and certificate it refuses, which pinned client keys it refuses or keeps, how many sessions one peer holds, and when an idle one expires. | 299 |
 | [handshake.go](../poc-sdks/go/paztporthttp/handshake.go) | The handshake endpoint. | 124 |
@@ -235,4 +235,4 @@ sitting's spec row.
 | [unsafe.go](../poc-sdks/go/paztporthttp/unsafe.go) | The endpoints an unsafe session refuses. | 29 |
 | [boundary/doc.go](../poc-sdks/go/paztporthttp/boundary/doc.go) | The egress's steps, in order. | 58 |
 | [boundary/egress.go](../poc-sdks/go/paztporthttp/boundary/egress.go) | The egress: the keys it refuses, the session, the boundary stamp, which commits to the proof sent, and blinded influence. | 708 |
-| **Total** | | 3,735 |
+| **Total** | | 3,782 |

@@ -49,12 +49,13 @@
 // influence with what the service added for the request where its settings act on influence and requires what
 // [Caller.Requires] holds for the receiver, and returns the headers to send in order, X-Path-Extensions on every
 // call, which the adapter sets after removing every header of the call that wire.IsPaztport names; a gateway's
-// external processor, an origin, calls it with no inbound chain. Which policy name a destination has is the
-// deployment's to configure, never the request's: [Receivers] maps a host to it, and a host holding a byte
-// outside ASCII has none, so a call to it is not stamped. [Caller.Check] checks the response against the chain
-// and blocks sent and returns the influence it adds, the entries of its labels where it verified and otherwise one
-// local-untrusted entry, so a response is never dropped, and whether it was refused at check 9c, a call the
-// embedder fails.
+// external processor, an origin, calls it with no inbound chain. An origin whose settings act on intent states
+// facts for a request with [Caller.StampWithFacts], which puts them in its own block as its one item under intent;
+// no other service's caller may. Which policy name a destination has is the deployment's to configure, never the
+// request's: [Receivers] maps a host to it, and a host holding a byte outside ASCII has none, so a call to it is
+// not stamped. [Caller.Check] checks the response against the chain and blocks sent and returns the influence it
+// adds, the entries of its labels where it verified and otherwise one local-untrusted entry, so a response is
+// never dropped, and whether it was refused at check 9c, a call the embedder fails.
 //
 // A partner, the entry point of another organisation's calls, keeps [Sessions], made with [NewSessions]
 // from its own material, its extension settings and the client policy keys it has pinned. Its adapter answers

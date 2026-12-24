@@ -86,11 +86,15 @@ replace github.com/dumbsly/paztport/poc-sdks/go => ../path/to/poc-sdks/go
   `ResponseEntries`, `Items`, and blinded boundary influence and its openings. A test in
   `internal/guard` keeps `stamp`, `verify`, `offline` and `session` from importing it or `intent`.
 - `intent`: the second extension, also over what the verifier hands on, which no core
-  package imports: `ParseItem` reads the origin's facts, `ReadRequest` reads the items a
-  service is handed (check P1), and `Require` asks whether a verified hand-over states the
-  facts a handler requires (check P2). Its test replays `spec/vectors/intent.json`. The
-  Go receiver in `paztporthttp` does not run these checks: a service that acts on
-  `intent` calls them from its own code, and compares its request with the facts itself.
+  package imports: `NewFacts` checks the facts an origin states, each made with `Str`,
+  `Int` or `JSON`, and `Facts.Item` writes them as the origin's one item; `ParseItem`
+  reads an item's facts, `ReadRequest` reads the items a service is handed (check P1),
+  and `Require` asks whether a verified hand-over states the facts a handler requires
+  (check P2). Its test replays `spec/vectors/intent.json`, and writes each item that
+  reads back from its facts. An origin states facts over HTTP with
+  `Caller.StampWithFacts` in `paztporthttp`. The Go receiver in `paztporthttp` does not
+  run the receiver's checks: a service that acts on `intent` calls them from its own
+  code, and compares its request with the facts itself.
   The partner receiver does not refuse an `intent` item in a session either, as the spec
   has a partner do: a partner that acts on `intent` refuses any item under it itself, and
   does not pass a session's hand-over to `ReadRequest` or `Require`, which would read an
@@ -187,6 +191,16 @@ The packages decide; the code that embeds them carries out what they decide:
   sends the blocks received unchanged, then its own, which names `influence`
   with `added` where the service acts on it, and requires of the receiver what
   `Caller.Requires` holds for its service.
+- **States an origin's facts, and compares them at a receiver.** An origin whose
+  settings act on `intent` makes a call that states facts with
+  `Caller.StampWithFacts(method, target, receiver, body, added, facts)`, in place of
+  `Caller.Stamp`: its own block then holds the facts as its one item under `intent`.
+  It builds the facts with `intent.NewFacts` from values it acts on, such as those it
+  puts in the call's body. Only an origin's caller states facts; any other is refused,
+  and nothing is signed. A receiver whose settings act on `intent` calls
+  `intent.Require(accepted.HandOver, names)` with the facts its handler requires, reads
+  them with `intent.ReadRequest`, compares its request with them, and answers a
+  difference `403 {"reason":"INTENT_DENIED"}` itself.
 - **Handles a nonce cache that cannot answer.** When the `verify.NonceCache`
   returns an error, the request is undecided and `Accepted.CacheErr` holds the
   error, for the adapter's own log. Under `enforce` the `Refusal` is

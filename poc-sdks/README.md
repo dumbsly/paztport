@@ -54,7 +54,8 @@ hop to act on ([wire.md](spec/wire.md#blocks)). Influence is the extension `infl
 in each hop's block ([influence.md](spec/influence.md)). Intent is the extension `intent`: facts the origin states
 about a request, such as the amount a customer was shown, as one item in the origin's own block, which a receiver
 several hops on compares with the request it is sent ([intent.md](spec/intent.md)). Java's `paztport-http` and
-`paztport-spring` seal them at an origin and require them at a handler.
+`paztport-spring` seal them at an origin and require them at a handler. Go's `paztporthttp` states them at an origin,
+and a Go service calls the receiver's checks from its own code.
 
 Every Paztport object travels as its JCS bytes, or as their base64url, its token, and each SDK reads it from
 those bytes with its own strict reader, never through a transport's JSON parser ([wire.md](spec/wire.md#json)).

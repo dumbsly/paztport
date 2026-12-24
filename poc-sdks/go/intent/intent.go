@@ -3,8 +3,10 @@
 
 // Package intent is the extension named intent (intent.md): facts the origin states about a request, which a
 // service that requires them compares with the request it is sent. It is a set of functions over what the
-// verifier hands on. The origin's item is read with [ParseItem]; a service reads what it is handed with
-// [ReadRequest], and asks whether a verified hand-over holds the facts its handler requires with [Require].
+// verifier hands on. An origin builds the facts it states with [NewFacts] and writes them as its one item with
+// [Facts.Item]; over HTTP, paztporthttp's Caller.StampWithFacts puts that item in the origin's block. The item is
+// read with [ParseItem]; a service reads what it is handed with [ReadRequest], and asks whether a verified
+// hand-over holds the facts its handler requires with [Require].
 //
 // The package reads no request and compares nothing: which value a fact is compared with is the handler's to
 // say, and a refusal of the comparison, INTENT_DENIED, is the handler's. The Go receiver in paztporthttp does not
@@ -74,6 +76,60 @@ func factsFromValue(o json.Value) (Facts, error) {
 	return Facts{byName: by}, nil
 }
 
+// Fact is one fact an origin states, a name and a value, made with [Str], [Int] or [JSON] and checked by
+// [NewFacts]. The zero Fact has no name, so NewFacts refuses it.
+type Fact struct {
+	name  string
+	value json.Value
+	err   error // why the value's text did not read; nil for a value built here
+}
+
+// Str returns the fact called name whose value is the JSON string value.
+func Str(name, value string) Fact {
+	return Fact{name: name, value: json.S(value)}
+}
+
+// Int returns the fact called name whose value is the protocol integer value, 0 to 2^53 - 1.
+func Int(name string, value int64) Fact {
+	return Fact{name: name, value: json.I(value)}
+}
+
+// JSON returns the fact called name whose value is the one text holds: exactly the canonical text of one value
+// the wire reader takes, such as null, an array or an object.
+func JSON(name, text string) Fact {
+	v, err := json.ReadWire([]byte(text))
+	return Fact{name: name, value: v, err: err}
+}
+
+// NewFacts returns the facts given, for an origin to state (intent.md, The origin's part). It refuses what a
+// reader of the item would refuse: a name that is not 1 to 32 of a-z, 0-9 and '-', a name twice, and a value
+// with no canonical text, such as a string that is not valid UTF-8, an integer outside 0 to 2^53 - 1, or text
+// [JSON] could not read. A refusal names the fact and never quotes its value. With no fact given it returns the
+// zero Facts, which states nothing and has no item.
+func NewFacts(facts ...Fact) (Facts, error) {
+	by := make(map[string]string, len(facts))
+	for _, f := range facts {
+		if !stamp.IsExtensionName(f.name) {
+			return Facts{}, fmt.Errorf("paztport intent: the fact name %q is not 1 to 32 of a-z, 0-9 and '-'", f.name)
+		}
+		if _, twice := by[f.name]; twice {
+			return Facts{}, fmt.Errorf("paztport intent: the fact %q is given twice", f.name)
+		}
+		text, err := []byte(nil), f.err
+		if err == nil {
+			text, err = json.Wire(f.value)
+		}
+		if err != nil {
+			return Facts{}, fmt.Errorf("paztport intent: the fact %q has no canonical text: %w", f.name, err)
+		}
+		by[f.name] = string(text)
+	}
+	if len(by) == 0 {
+		return Facts{}, nil
+	}
+	return Facts{byName: by}, nil
+}
+
 // Names returns the names of the facts, sorted.
 func (f Facts) Names() []string {
 	return slices.Sorted(maps.Keys(f.byName))
@@ -83,6 +139,52 @@ func (f Facts) Names() []string {
 func (f Facts) JSON(name string) (string, bool) {
 	text, ok := f.byName[name]
 	return text, ok
+}
+
+// Str returns the value of the fact called name when it is a JSON string, and false when the item states no
+// such fact or its value is of another kind. A handler compares this value, never the text it was written as.
+func (f Facts) Str(name string) (string, bool) {
+	v, ok := f.value(name)
+	return v.Str(), ok && v.Kind() == json.KindString
+}
+
+// Int returns the value of the fact called name when it is an integer, and false when the item states no such
+// fact or its value is of another kind.
+func (f Facts) Int(name string) (int64, bool) {
+	v, ok := f.value(name)
+	return v.Int(), ok && v.Kind() == json.KindInt
+}
+
+// value reads the value of the fact called name from its text, which only a reader or a writer put there.
+func (f Facts) value(name string) (json.Value, bool) {
+	text, ok := f.byName[name]
+	if !ok {
+		return json.Value{}, false
+	}
+	v, err := json.ReadWire([]byte(text))
+	return v, err == nil
+}
+
+// Item returns the facts as the one item an origin puts under intent in its own block, its JCS text
+// {"facts":{...}} (intent.md, Facts and the item), which [ParseItem] reads back as these facts. It refuses facts
+// that hold none: an origin with no facts puts no item.
+func (f Facts) Item() (string, error) {
+	if len(f.byName) == 0 {
+		return "", errors.New("paztport intent: no facts to write an item for")
+	}
+	members := make([]json.Member, 0, len(f.byName))
+	for name := range f.byName {
+		v, ok := f.value(name)
+		if !ok {
+			return "", fmt.Errorf("paztport intent: the fact %q has no canonical text", name)
+		}
+		members = append(members, json.Member{Name: name, Value: v})
+	}
+	text, err := json.Wire(json.Obj(json.Member{Name: "facts", Value: json.Obj(members...)}))
+	if err != nil {
+		return "", fmt.Errorf("paztport intent: the item can't be written: %w", err)
+	}
+	return string(text), nil
 }
 
 // Request is what a request's hand-over holds under intent. It is built by ReadRequest, which alone records

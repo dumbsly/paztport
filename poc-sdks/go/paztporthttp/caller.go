@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/influence"
+	"github.com/dumbsly/paztport/poc-sdks/go/intent"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp/wire"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
 	"github.com/dumbsly/paztport/poc-sdks/go/reason"
@@ -254,6 +255,40 @@ type Received struct {
 func (c *Caller) Stamp(
 	method, target, receiver string, body []byte, inbound Inbound, added []influence.Entry,
 ) (Outbound, error) {
+	return c.stamp(method, target, receiver, body, inbound, added, "")
+}
+
+// StampWithFacts stamps an origin's call as [Caller.Stamp] stamps one with the zero Inbound, and states facts
+// for the request (intent.md, The origin's part): the origin's own block holds them as its one item under
+// intent, [intent.Facts.Item], beside its influence where the service acts on that too, and its stamp commits to
+// the block. Every later hop forwards the block unchanged, so a receiver that requires a fact reads it as the
+// origin signed it. The facts are values the origin's application acts on; nothing is read from body.
+//
+// Only an origin states facts, so the call takes no inbound chain. It refuses a caller whose Stamper is no
+// origin, since a later hop's item would be its own statement, which every receiver refuses INTENT_MISMATCH; a
+// caller whose settings do not act on intent, since a name in a block's items says its signer acts on it; and
+// facts that hold none, since an origin with no facts puts no item and calls Stamp. It refuses, too, what Stamp
+// refuses. Nothing is signed in any of these cases, and no error quotes a fact. It panics where Stamp panics.
+func (c *Caller) StampWithFacts(
+	method, target, receiver string, body []byte, added []influence.Entry, facts intent.Facts,
+) (Outbound, error) {
+	if !c.Stamper.Origin {
+		return Outbound{}, errors.New("paztport http: only an origin states intent; nothing is sent")
+	}
+	if !settings(c.Verifier, c.Extensions, "caller").ActsOnName(intent.Name) {
+		return Outbound{}, errors.New("paztport http: stating intent needs settings that act on intent; nothing is sent")
+	}
+	item, err := facts.Item()
+	if err != nil {
+		return Outbound{}, fmt.Errorf("paztport http: an origin with no facts states none; nothing is sent: %w", err)
+	}
+	return c.stamp(method, target, receiver, body, Inbound{}, added, item)
+}
+
+// stamp is Stamp, with the origin's intent item where item is not "", which only StampWithFacts passes.
+func (c *Caller) stamp(
+	method, target, receiver string, body []byte, inbound Inbound, added []influence.Entry, item string,
+) (Outbound, error) {
 	ext := settings(c.Verifier, c.Extensions, "caller")
 	// One block per inbound stamp (wire.md, Blocks): any other list would be signed into a call the next hop
 	// refuses at check 9a, so it is refused before anything is signed. Blocks given with no chain, even none, are
@@ -275,7 +310,7 @@ func (c *Caller) Stamp(
 	if err != nil {
 		return Outbound{}, err
 	}
-	own, err := c.ownBlock(ext, policy.Service(receiver), added)
+	own, err := c.ownBlock(ext, policy.Service(receiver), added, item)
 	if err != nil {
 		return Outbound{}, err
 	}
@@ -315,8 +350,11 @@ func (c *Caller) Stamp(
 // ownBlock returns this service's own block for a call to the service named service (influence.md, The
 // every-stamp rule): where ext acts on influence, influence named with added, [] when it added nothing;
 // otherwise a block that names nothing, the empty block where nothing is required of the receiver. Either
-// requires what c.Requires holds for service.
-func (c *Caller) ownBlock(ext verify.Extensions, service string, added []influence.Entry) (stamp.Block, error) {
+// requires what c.Requires holds for service. Where item is not "", it is the origin's intent item, and the block
+// also names intent with it alone (intent.md, The origin's part).
+func (c *Caller) ownBlock(
+	ext verify.Extensions, service string, added []influence.Entry, item string,
+) (stamp.Block, error) {
 	requires := c.Requires[service]
 	var own stamp.Block
 	var err error
@@ -324,6 +362,14 @@ func (c *Caller) ownBlock(ext verify.Extensions, service string, added []influen
 		own, err = influence.RequestBlock(added, requires)
 	} else {
 		own, err = stamp.NewBlock(nil, requires)
+	}
+	if err == nil && item != "" {
+		// The block as it is without facts, with the item added: its influence items are the texts just written.
+		items := map[string][]string{intent.Name: {item}}
+		if entries, named := own.Items(influence.Name); named {
+			items[influence.Name] = entries
+		}
+		own, err = stamp.NewBlock(items, requires)
 	}
 	if err != nil {
 		return stamp.Block{}, fmt.Errorf("paztport http: the call to %s has no block; nothing is sent: %w", service, err)

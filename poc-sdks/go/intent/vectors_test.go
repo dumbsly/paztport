@@ -15,7 +15,8 @@ import (
 )
 
 // TestItems replays intent.json's items: ParseItem refuses an item exactly when the case's facts are null, and
-// otherwise gives each fact name with the JCS text of its value.
+// otherwise gives each fact name with the JCS text of its value. An item that reads is also written: the case's
+// facts, given to NewFacts in reverse order, write back exactly the item's text.
 func TestItems(t *testing.T) {
 	cases := vectors.Load(t, "intent.json").Get("items").Counted(19)
 	if cases.Len() == 0 {
@@ -45,6 +46,17 @@ func TestItems(t *testing.T) {
 			}
 			if _, ok := f.JSON("absent-name"); ok {
 				t.Error("JSON of a name not in the item is present")
+			}
+			var stated []intent.Fact
+			for _, n := range slices.Backward(f.Names()) {
+				stated = append(stated, intent.JSON(n, facts.Get(n).Str()))
+			}
+			written, err := intent.NewFacts(stated...)
+			if err != nil {
+				t.Fatalf("NewFacts: %v", err)
+			}
+			if item, err := written.Item(); err != nil || item != c.Get("item").Str() {
+				t.Errorf("Item = %q, %v, want the case's item %q", item, err, c.Get("item").Str())
 			}
 		})
 	})
