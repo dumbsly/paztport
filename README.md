@@ -63,11 +63,13 @@ panel) does what it's told.
 This repository holds Paztport, a protocol for path attestation, written as a
 [spec](poc-sdks/spec/README.md) (version 5). SDKs in Java and Go carry it over HTTP,
 and one in TypeScript carries it over MCP, the protocol AI agents use to call tools.
-Three demos run it: a small
+Four demos run it: a small
 [mesh of Spring Boot services](poc-demos/java-mesh/README.md), an
 [Envoy Gateway](poc-demos/envoy-gateway/README.md) edge on a local Kubernetes
-cluster, and an [AI agent](poc-demos/agents-mcp/README.md) calling a mock GitHub MCP
-server. It is a proof of concept: nothing is published to a package registry, and
+cluster, an [AI agent](poc-demos/agents-mcp/README.md) calling a mock GitHub MCP
+server, and an agent taking a
+[requirement to production](poc-demos/req-to-deploy/README.md) through hosted
+tools. It is a proof of concept: nothing is published to a package registry, and
 nothing has been audited. Claude, an AI model, wrote all of its code and, outside
 the block above, all of its documentation ([How it was built](#how-it-was-built)).
 
@@ -715,6 +717,17 @@ prompt; a second scenario measures what the rule costs an honest task. It scores
 each run from the mock server's record of the tool calls, never from what the
 model says it did ([the eval](poc-demos/agents-mcp/eval/README.md)).
 
+The [requirement to deployment demo](poc-demos/req-to-deploy/README.md) joins the
+two transports. An agent with no model, the agents demo's client harness with its
+calls scripted, takes a ticket to a pull request through three mock MCP servers;
+a webhook then starts a build, and an approval starts a production deploy, through
+four Go services on mutual TLS. The code host and the pipeline are hosted and
+cannot stamp or verify, so Paztport sits at the gates on either side of them, and
+the demo's 16 checks include six attempts to do harm, each refused: a planted
+instruction to edit the pipeline file, the agent merging its own change or calling
+the deployer, a stolen build credential, an image changed after approval, and an
+approved deploy sent twice.
+
 ## What it doesn't do
 
 The most important limits, each linked to its section of
@@ -854,6 +867,7 @@ takes from each and where it differs; it does not rank them.
 ./run envoy-gateway  # the edge processor on Envoy Gateway in a local kind cluster, and its checks; the cluster stays up
 ./run envoy-gateway measure  # the measurement suites, on a cluster of their own; needs python3
 ./run agents-mcp  # install the TypeScript SDK and the agents demo, set up demo keys, start the demo page
+./run req-to-deploy  # an agent takes a requirement to production on local processes, and each attack is refused
 ./run bench       # time the primitives a verifying hop pays for (JMH, a few minutes); not part of test
 ```
 
@@ -872,6 +886,8 @@ What each command needs, at the lowest versions `./run` accepts:
   `measure`, also python3 3.9 or newer.
 - `./run agents-mcp`: Node 22.19 or newer, with npm; and Ollama, running, with a
   model pulled (for example `ollama pull qwen3:4b`).
+- `./run req-to-deploy`: Maven on Java 25 or newer; Go 1.27 or newer; and
+  Node 22.19 or newer, with npm.
 - `./run bench`: Maven on Java 25 or newer.
 
 `./run` runs on macOS and Linux; on Windows use WSL. With no argument it prints
@@ -891,7 +907,7 @@ paztport/
 ├── THIRD-PARTY.txt           runtime dependencies and their licences (generated)
 ├── licenses/                 licence texts the bundling jars carry, and the licence plugin's shared settings
 ├── docs/                     limits.md, the known limits in full; directions.md, where this could go; review-path.md, a reviewer's reading path
-├── run                       front door: java-mesh, envoy-gateway, agents-mcp, test, bench
+├── run                       front door: java-mesh, envoy-gateway, agents-mcp, req-to-deploy, test, bench
 ├── poc-sdks/
 │   ├── spec/                 the protocol spec, and vectors/: v5.json, TypeScript's, and Java's and Go's but the MCP profile's sections; http-v5.json, Java's and Go's; events.json, all three's; intent.json, Java's and Go's; json.json, TypeScript's but its http bindings, Java's and Go's but the MCP profile's sections; ed25519.json, all three's
 │   ├── scripts/              name check, link check, import check, review path count check, jar check, tests for ./run, THIRD-PARTY.txt regeneration
@@ -901,14 +917,15 @@ paztport/
 └── poc-demos/
     ├── java-mesh/            services/ (gateway, orders, payment, search, tickets, assistant, mailer), psp, responder; Compose, demo.sh, measure.sh, load.js, policy/ (paths.yaml, ops-*.json), psp-policy/
     ├── envoy-gateway/        the edge at Envoy Gateway: the Go ext_proc processor, its Helm chart, a kind cluster and its checks
-    └── agents-mcp/           agent/MCP demo
-        ├── mock-github-mcp/  mock GitHub MCP server (+ docs server), stdio, demo agent target
-        ├── pi-extension/     pi extension: stamps MCP calls, verifies responses, tracks influence
-        ├── policies/         the client and server route policies that setup-demo signs
-        ├── scripts/          setup-demo: throwaway demo keys and policies
-        ├── eval/             runs the agent many times per setting, scores from the outcome log, verify
-        ├── demo-ui/          local web page: one run at a time, evidence per call, results folders
-        └── scenarios/        scenario folders: repositories, planted text, scoring data
+    ├── agents-mcp/           agent/MCP demo
+    │   ├── mock-github-mcp/  mock GitHub MCP server (+ docs server), stdio, demo agent target
+    │   ├── pi-extension/     pi extension: stamps MCP calls, verifies responses, tracks influence
+    │   ├── policies/         the client and server route policies that setup-demo signs
+    │   ├── scripts/          setup-demo: throwaway demo keys and policies
+    │   ├── eval/             runs the agent many times per setting, scores from the outcome log, verify
+    │   ├── demo-ui/          local web page: one run at a time, evidence per call, results folders
+    │   └── scenarios/        scenario folders: repositories, planted text, scoring data
+    └── req-to-deploy/        requirement to deployment: three MCP servers, a scripted agent, four Go services and the run
 ```
 
 ## Where to go next

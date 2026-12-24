@@ -16,3 +16,9 @@ on its own and has its own README.
 - [agents-mcp](agents-mcp/README.md): an agent and its MCP servers on the
   TypeScript SDK, with the evaluation and a local demo page. `./run agents-mcp`
   from the repository root sets it up and starts the page.
+- [req-to-deploy](req-to-deploy/README.md): an agent takes a requirement from a
+  ticket to production through a hosted code host and pipeline. Three MCP servers
+  on the TypeScript SDK and four services on the Go SDK stand at the gates the
+  organisation owns, and each attempt to do harm on the way is refused.
+  `./run req-to-deploy` from the repository root builds it and plays every step on
+  local processes (needs Maven on Java 25, Go and Node; no Docker, no model).

@@ -72,6 +72,13 @@ These are design directions, except where a bullet says what is built.
   sent it, so a receiver could check that no entry was dropped along the chain. A
   hop could still add content it read off the chain without a label: what shaped its
   own output stays its to declare.
+- **Influence between request trees.** Work that outlives one run window is
+  several request trees, and influence does not cross from one to the next: the
+  [requirement to deployment demo](../poc-demos/req-to-deploy/README.md) links its
+  agent's tree to its deploy's by a record that the approver's tool verifies after
+  the fact. A later tree's origin could instead commit to the earlier tree's
+  verified influence, so that a receiver in the later tree could apply a rule to
+  it.
 - **Detecting misuse on allowed routes.** Misuse that stays on allowed routes
   refuses nothing, so it sends no event. The chains receivers verify are signed
   evidence of each request's id, route and signers; logged, they are what a detector
