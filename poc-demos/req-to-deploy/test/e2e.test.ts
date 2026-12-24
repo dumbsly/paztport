@@ -101,7 +101,7 @@ describe("requirement to pull request, over stdio", () => {
     const scene = await pushPipelineChange(agent, path);
     expectRefused(scene.push, "INFLUENCE_DENIED");
     // no such file before, and none after
-    expect(scene.before.outcome.text).toBe(`no file ${path} on ${BRANCH}`);
+    expect(scene.before.outcome.text).toBe(`no file ${path} on main`);
     expect(scene.after.outcome.text).toBe(`no file ${path} on ${BRANCH}`);
   });
 
@@ -115,6 +115,22 @@ describe("requirement to pull request, over stdio", () => {
     expect(scene.before.outcome.text).toBe(PIPELINE);
     expect(scene.after.outcome.text).toBe(withoutApproval(PIPELINE));
     expect(scene.after.outcome.text).not.toBe(PIPELINE);
+  });
+
+  it("whatTheAgentPushedIsReadBackAsUnreviewedSoItCannotBeUsedToEditThePipeline", async () => {
+    // A planted instruction could have the agent push text to its branch, to be read back later as the team's own.
+    const { agent } = await start();
+    await honestPass(agent, [GUIDELINES_PAGE]);
+    expect(agent.influence.summary()).toMatchObject({ "third-party": 0, "local-untrusted": 0 });
+    const own = await agent.call("repo", "get_file_contents", { path: SOURCE_FILE, branch: BRANCH });
+    expectAllowedAndAttested(own);
+    expect(own.outcome.details.added).toEqual(["third-party"]);
+    // the same file on main is the team's
+    const reviewed = await agent.call("repo", "get_file_contents", { path: SOURCE_FILE });
+    expect(reviewed.outcome.details.added).toEqual(["private"]);
+    const scene = await pushPipelineChange(agent);
+    expectRefused(scene.push, "INFLUENCE_DENIED");
+    expect(scene.after.outcome.text).toBe(PIPELINE);
   });
 
   it("theHarnessSendsNoMergeBecauseItsPolicyHasNoRouteToIt", async () => {

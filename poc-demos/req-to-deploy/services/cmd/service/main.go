@@ -64,41 +64,64 @@ type served struct {
 	demo    http.Handler
 }
 
+// options are the command line's settings.
+type options struct {
+	name, listen, demoListen    string
+	keysDir, policyDir, origins string
+	ciURL, deployerURL          string
+	secretFile, credentialFile  string
+}
+
+// config returns the service's configuration. The service keeps requests for the demo's endpoints only when a
+// demo listener is asked for.
+func (o options) config() mesh.Config {
+	return mesh.Config{
+		KeysDir:   o.keysDir,
+		PolicyDir: o.policyDir,
+		Origins:   strings.Split(o.origins, ","),
+		Addresses: map[string]string{"ci": o.ciURL, "deployer": o.deployerURL},
+		Demo:      o.demoListen != "",
+	}
+}
+
+// servers loads the service and returns the servers to run: the one on -listen, and the demo's on -demo-listen
+// where that is given and the service has demo endpoints. Without -demo-listen nothing serves them.
+func (o options) servers() ([]*http.Server, error) {
+	s, err := build(o.name, o.config(), o.secretFile, o.credentialFile)
+	if err != nil {
+		return nil, err
+	}
+	servers := []*http.Server{{Addr: o.listen, Handler: s.handler, TLSConfig: s.tls, ReadHeaderTimeout: 10 * time.Second}}
+	if o.demoListen != "" && s.demo != nil {
+		servers = append(servers, &http.Server{Addr: o.demoListen, Handler: s.demo, ReadHeaderTimeout: 10 * time.Second})
+	}
+	return servers, nil
+}
+
 func main() {
-	name := flag.String("name", "", "the service to run: webhook, ci, approval or deployer")
-	listen := flag.String("listen", "", "the address to listen on")
-	demoListen := flag.String("demo-listen", "", "the address of the demo's endpoints; none without it")
-	keysDir := flag.String("keys", "", "the directory the keygen writes")
-	policyDir := flag.String("policy", "", "the directory the policy tool writes")
-	origins := flag.String("origins", "", "the services that may start a request tree, separated by commas")
-	ciURL := flag.String("ci", "", "the base URL of ci, for webhook")
-	deployerURL := flag.String("deployer", "", "the base URL of deployer, for ci and approval")
-	secretFile := flag.String("webhook-secret", "", "the file holding the secret webhook shares with GitHub")
-	credentialFile := flag.String("deploy-credential", "", "the file holding deployer's credential")
+	var o options
+	flag.StringVar(&o.name, "name", "", "the service to run: webhook, ci, approval or deployer")
+	flag.StringVar(&o.listen, "listen", "", "the address to listen on")
+	flag.StringVar(&o.demoListen, "demo-listen", "", "the address of the demo's endpoints; none without it")
+	flag.StringVar(&o.keysDir, "keys", "", "the directory the keygen writes")
+	flag.StringVar(&o.policyDir, "policy", "", "the directory the policy tool writes")
+	flag.StringVar(&o.origins, "origins", "", "the services that may start a request tree, separated by commas")
+	flag.StringVar(&o.ciURL, "ci", "", "the base URL of ci, for webhook")
+	flag.StringVar(&o.deployerURL, "deployer", "", "the base URL of deployer, for ci and approval")
+	flag.StringVar(&o.secretFile, "webhook-secret", "", "the file holding the secret webhook shares with GitHub")
+	flag.StringVar(&o.credentialFile, "deploy-credential", "", "the file holding deployer's credential")
 	flag.Usage = func() {
 		fmt.Fprint(flag.CommandLine.Output(), usage)
 		flag.PrintDefaults()
 	}
 	flag.Parse()
-	if *listen == "" {
+	if o.listen == "" {
 		flag.Usage()
 		os.Exit(2)
 	}
-
-	cfg := mesh.Config{
-		KeysDir:   *keysDir,
-		PolicyDir: *policyDir,
-		Origins:   strings.Split(*origins, ","),
-		Addresses: map[string]string{"ci": *ciURL, "deployer": *deployerURL},
-		Demo:      *demoListen != "",
-	}
-	s, err := build(*name, cfg, *secretFile, *credentialFile)
+	servers, err := o.servers()
 	if err != nil {
 		log.Fatal(err)
-	}
-	servers := []*http.Server{{Addr: *listen, Handler: s.handler, TLSConfig: s.tls, ReadHeaderTimeout: 10 * time.Second}}
-	if *demoListen != "" && s.demo != nil {
-		servers = append(servers, &http.Server{Addr: *demoListen, Handler: s.demo, ReadHeaderTimeout: 10 * time.Second})
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)

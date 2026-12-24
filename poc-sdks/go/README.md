@@ -12,8 +12,8 @@ over HTTP in `paztporthttp`, its receiver, caller, partner and egress. It builds
 one signature suite, `ed25519`. It replays `spec/vectors/v5.json` but for
 the [MCP profile](../spec/README.md#the-mcp-profile)'s sections,
 `influence.response`, `influence.trustedWrite`, and the `influence.request`
-cases whose `served` is not empty; `json.json` but for `jcs` and its MCP bindings; and `http-v5.json`,
-`events.json`, `intent.json` and `ed25519.json` in full. In
+cases whose `served` is not empty; `json.json` but for `jcs` and its MCP
+bindings; and `http-v5.json`, `events.json`, `intent.json` and `ed25519.json` in full. In
 `http-v5.json`'s `operations.receive` the test plays the embedder: the receiver
 does not work out which operation a request is for, so the test gives it the
 name its routing would. The SDK leaves out:
@@ -90,8 +90,8 @@ replace github.com/dumbsly/paztport/poc-sdks/go => ../path/to/poc-sdks/go
   `Int` or `JSON`, and `Facts.Item` writes them as the origin's one item; `ParseItem`
   reads an item's facts, `ReadRequest` reads the items a service is handed (check P1),
   and `Require` asks whether a verified hand-over states the facts a handler requires
-  (check P2). Its test replays `spec/vectors/intent.json`, and writes each item that
-  reads back from its facts. An origin states facts over HTTP with
+  (check P2). Its test replays `spec/vectors/intent.json`, and for each item that
+  reads, writes it again from its facts and gets the same text. An origin states facts over HTTP with
   `Caller.StampWithFacts` in `paztporthttp`. The Go receiver in `paztporthttp` does not
   run the receiver's checks: a service that acts on `intent` calls them from its own
   code, and compares its request with the facts itself.

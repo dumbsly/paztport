@@ -259,7 +259,7 @@ fact, such as who holds a card, which the owner-aware rule then reads as a desti
 rule cannot judge such a write. It asks whose private data a write carries, and a record written because
 untrusted text asked for it carries none: a hijacked model's charge would register its card to whoever it named,
 and a later refund to that card would pass the rule. So a service MUST write a trusted record from a request only
-when both of these hold:
+when both of these hold, which together are the trusted-records rule:
 
 - **The request's chain passed [the live order](verification.md#the-live-order) at this hop, and every stamp of
   it names `influence`**, so each block's items are the ones its stamp's signer committed to, and no hop on the
@@ -315,10 +315,10 @@ decided by the owner-aware rule over what the handler read, as wherever nothing 
 written from the call. Listing a tool or endpoint in `disabled` remains the way to keep it out of unsafe sessions
 (tools in [sessions.md](sessions.md#unsafe-sessions), endpoints in [Over HTTP](sessions.md#over-http)). An MCP server
 decides a guarded write only for a call that verified ([sessions.md](sessions.md#the-server-decision)), so it decides
-none in an unsafe session, where it refuses a write into its trusted records outright ([Over MCP](#over-mcp)), and in
-audit mode it notes a call that failed verification with the first failure's code and
-does not reach the decision: the second row is for HTTP services, whose handlers apply the rules, and the third row's
-MCP case says only that nothing is handed on.
+none in an unsafe session, where a write into its trusted records is `UNSAFE_SESSION` without a decision
+([Over MCP](#over-mcp)), and in audit mode it notes a call that failed verification with the first failure's code
+and does not reach the decision: the second row is for HTTP services, whose handlers apply the rules, and the third
+row's MCP case says only that nothing is handed on.
 
 ## Over MCP
 
@@ -360,13 +360,14 @@ The decision is made before the tool runs, for a public write and a trusted reco
 held when it arrived and what the server served before it, not what the tool reads while it runs. A tool that reads
 content and writes from it in one call is not judged on that read.
 
-`v5.json` pins the decision on a call that verified in `influence.trustedWrite`. A write into trusted records is allowed where every stamp
-names `influence` and the entries are `private` and `public` ones, someone else's `private` data among them; and
-refused where an entry is `third-party` or `local-untrusted`, though the `private` data beside it is the destination
-owner's own, where a block is a pass-along block or an origin's does not name `influence`, and where the server
-served a `third-party` class the client did not record. A call that is also a public write is refused where either
-rule refuses it. An item that is not an entry is `INFLUENCE_MISMATCH` before the rule, and with nothing handed on
-the record is not written ([What the rules read](#what-the-rules-read)).
+In `influence.trustedWrite`, `v5.json` pins the decision on a call that verified. A write into trusted records is
+allowed where every stamp names `influence` and the entries are `private` and `public` ones, someone else's
+`private` data among them; and refused where an entry is `third-party` or `local-untrusted`, though the `private`
+data beside it is the destination owner's own, where a block is a pass-along block or an origin's does not name
+`influence`, and where the server served a `third-party` class the client did not record. Two cases are also public
+writes, one allowed and one refused: no case has the public write's rules refuse alone, since whatever they refuse
+the trusted-records rule refuses too. An item that is not an entry is `INFLUENCE_MISMATCH` before the rule, and with
+nothing handed on the record is not written ([What the rules read](#what-the-rules-read)).
 
 **The client's local gate** ([MCP profile](README.md#the-mcp-profile)) applies the owner-aware rule to its own
 tools' writes into a folder whose destination is `public`, over the session's classes plus `private` when the call

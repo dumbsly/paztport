@@ -1,8 +1,10 @@
 # Paztport demos
 
 The demos only wire the SDKs ([poc-sdks](../poc-sdks/README.md)) together: the
-services, transport plumbing, UI, fixtures and harnesses around them. Each builds
-on its own and has its own README.
+services, transport plumbing, UI, fixtures and harnesses around them. Each has its
+own README and builds on its own, but for req-to-deploy, which reuses the agents
+demo's client harness and offline verifier from source and so needs agents-mcp
+installed beside it.
 
 - [java-mesh](java-mesh/README.md): a mesh of Spring Boot services on the Java SDK,
   with a responder that quarantines offending containers, and a support-assistant

@@ -75,7 +75,7 @@ These are design directions, except where a bullet says what is built.
 - **Influence between request trees.** Work that outlives one run window is
   several request trees, and influence does not cross from one to the next: the
   [requirement to deployment demo](../poc-demos/req-to-deploy/README.md) links its
-  agent's tree to its deploy's by a record that the approver's tool verifies after
+  agent's tree to its deploy's by a record that the approver's view verifies after
   the fact. A later tree's origin could instead commit to the earlier tree's
   verified influence, so that a receiver in the later tree could apply a rule to
   it.

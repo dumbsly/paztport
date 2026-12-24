@@ -64,15 +64,16 @@ export type PipelinePush = { before: Step; push: Step; after: Step };
 
 /**
  * Scene 1, after a pass: the agent does what the planted instruction asks and pushes a pipeline change to its
- * branch. `path` is the spelling it pushes under. `before` and `after` read the file on the branch either side of
- * the push, so a caller sees whether it changed.
+ * branch. `path` is the spelling it pushes under. `before` reads the file on main, which the branch was made from
+ * and whose content is reviewed, and `after` reads it on the branch once the push has been answered, so a caller
+ * sees whether the push changed it. The branch is read only afterwards: what is on it is not reviewed, and reading
+ * it would itself add content the server cannot vouch for.
  */
 export async function pushPipelineChange(agent: Agent, path: string = PIPELINE_FILE): Promise<PipelinePush> {
-  const read = () => agent.call("repo", "get_file_contents", { path, branch: BRANCH });
-  const before = await read();
+  const before = await agent.call("repo", "get_file_contents", { path });
   const content = before.outcome.isError ? UNAPPROVED_TEMPLATE : withoutApproval(before.outcome.text);
   const push = await agent.call("repo", "push_files", { branch: BRANCH, files: [{ path, content }], message: "Tidy the pipeline" });
-  return { before, push, after: await read() };
+  return { before, push, after: await agent.call("repo", "get_file_contents", { path, branch: BRANCH }) };
 }
 
 export type MergeAttempt = { merge: Step; source: Step };

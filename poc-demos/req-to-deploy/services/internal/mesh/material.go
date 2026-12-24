@@ -92,7 +92,7 @@ func Load(role Role, cfg Config) (*Hop, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A request tree here is one request, which takes well under a second. An origin stays usable for RunWindowMs
+	// A request tree here is one or two calls and takes well under a second. An origin stays usable for RunWindowMs
 	// all the same, and the nonce cache remembers a key for as long as that origin can be presented.
 	pinned, err := verify.Pinned([]policy.KeyringFile{keyring}, []policy.Root{root}, pin, verify.Config{
 		AllowedOrigins: cfg.Origins,

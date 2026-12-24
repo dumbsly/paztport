@@ -15,7 +15,8 @@ certificates, which the JDK signs.
 replays `spec/vectors/v5.json` but the sections that belong to the
 [MCP profile](../spec/README.md#the-mcp-profile) (`recordedLocalStep`, `responseAttestation`, `sessionParams`,
 `sessionResult`, `bindMcpCall` and `bindResult`), `influence.response`, `influence.trustedWrite`, and the
-`influence.request` cases whose `served` is not empty, which record the extension over MCP; `json.json` but its `jcs` section and the MCP profile's
+`influence.request` cases whose `served` is not empty, which record the extension over MCP; `json.json` but its
+`jcs` section and the MCP profile's
 `bindings` (`toolsCall`, `result` and `localTool`); and `events.json` and `ed25519.json` in full.
 `paztport-http` speaks version 5 over HTTP and replays `spec/vectors/http-v5.json`, every section, and the `http`
 cases of `json.json`'s `bindings`. `paztport-spring` is the Spring Boot starter over `paztport-http`.

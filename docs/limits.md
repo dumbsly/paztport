@@ -447,7 +447,9 @@ Engineering shortcuts of this repository, not of the design.
 - **Only the Java SDK runs the `intent` checks on a request.** Its HTTP receiver runs
   the item check, the Spring starter the check of a handler's required facts, and the
   Java mesh uses both. The Go SDK has them as functions and replays their vectors,
-  but its HTTP receiver does not run them: a Go service calls them from its own code.
+  but its HTTP receiver does not run them: a Go service calls them from its own code,
+  as the requirement to deployment demo's deployer does. A Go origin states facts
+  through the SDK's caller.
   The TypeScript SDK does not implement `intent`, and the extension has no MCP form
   ([intent](../poc-sdks/spec/intent.md)).
 - **The demo includes a replay harness.** The Java demo's `payment` can retain its

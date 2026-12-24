@@ -112,34 +112,118 @@ func TestAnApprovedCheckDeploysWhatWasApprovedToProduction(t *testing.T) {
 
 // TestAPushGitHubDidNotSignStartsNothing: a delivery with no signature, a signature under another secret, the
 // signature of another body, a signature that is not hex, or one under another scheme is refused 401, and ci is
-// sent nothing. The same body with GitHub's signature is built.
+// sent nothing. Nor is it remembered: the same delivery with GitHub's signature is built.
 func TestAPushGitHubDidNotSignStartsNothing(t *testing.T) {
 	d, _ := startDemo(t)
 	body := pushOf(commitA)
-	genuine := githubSignature(webhookSecret, body)
-	for name, headers := range map[string]map[string]string{
-		"no signature":             nil,
-		"an empty signature":       {webhook.SignatureHeader: ""},
-		"another secret":           {webhook.SignatureHeader: githubSignature("a-guess", body)},
-		"another body's signature": {webhook.SignatureHeader: githubSignature(webhookSecret, pushOf(commitB))},
-		"not hex":                  {webhook.SignatureHeader: "sha256=" + genuine[len("sha256="):len(genuine)-2] + "zz"},
-		"cut short":                {webhook.SignatureHeader: genuine[:len(genuine)-2]},
-		"another scheme":           {webhook.SignatureHeader: "sha1=" + genuine[len("sha256="):]},
+	headers := delivery("push", body)
+	genuine := headers[webhook.SignatureHeader]
+	for name, signature := range map[string]string{
+		"an empty signature":       "",
+		"another secret":           githubSignature("a-guess", body),
+		"another body's signature": githubSignature(webhookSecret, pushOf(commitB)),
+		"not hex":                  "sha256=" + genuine[len("sha256="):len(genuine)-2] + "zz",
+		"cut short":                genuine[:len(genuine)-2],
+		"another scheme":           "sha1=" + genuine[len("sha256="):],
 	} {
+		headers[webhook.SignatureHeader] = signature
 		if status, answer := post(t, d.webhookURL+"/github", body, headers); status != http.StatusUnauthorized {
 			t.Errorf("%s: the webhook answered %d %s, want 401", name, status, answer)
 		}
+	}
+	delete(headers, webhook.SignatureHeader)
+	if status, answer := post(t, d.webhookURL+"/github", body, headers); status != http.StatusUnauthorized {
+		t.Errorf("no signature: the webhook answered %d %s, want 401", status, answer)
 	}
 	if sent, builds := len(d.atCI.exchanges()), len(d.ci.Builds()); sent != 0 || builds != 0 {
 		t.Fatalf("ci was sent %d requests and built %d commits, want none", sent, builds)
 	}
 	d.wantDeployments()
 
-	if status, answer := post(t, d.webhookURL+"/github", body,
-		map[string]string{webhook.SignatureHeader: genuine}); status != http.StatusAccepted {
+	headers[webhook.SignatureHeader] = genuine
+	if status, answer := post(t, d.webhookURL+"/github", body, headers); status != http.StatusAccepted {
 		t.Fatalf("the signed delivery answered %d %s, want 202", status, answer)
 	}
 	d.wantDeployments(staged(commitA))
+}
+
+// TestOnlyAPushToMainIsBuilt: GitHub signs every delivery, so the signature alone says nothing of what
+// happened. A signed push to another branch, a signed pull request event that carries a commit, a signed
+// deletion of main, by its flag or by its all-zero commit, and a signed delivery of another kind are each
+// acknowledged, 200 with the reason it is ignored, and start nothing. A signed delivery with no id is refused.
+// The push to main is then built, once.
+func TestOnlyAPushToMainIsBuilt(t *testing.T) {
+	d, _ := startDemo(t)
+	zeros := strings.Repeat("0", 40)
+	for name, tc := range map[string]struct {
+		event, body string
+	}{
+		"a push to another branch":   {"push", `{"ref":"refs/heads/feature","after":"` + commitA + `"}`},
+		"a push to a tag named main": {"push", `{"ref":"refs/tags/main","after":"` + commitA + `"}`},
+		"a pull request event": {"pull_request",
+			`{"action":"opened","ref":"refs/heads/main","after":"` + commitA + `"}`},
+		"main deleted, by its flag":   {"push", `{"ref":"refs/heads/main","after":"` + commitA + `","deleted":true}`},
+		"main deleted, by its commit": {"push", `{"ref":"refs/heads/main","after":"` + zeros + `"}`},
+		"a ping":                      {"ping", `{"zen":"Keep it logically awesome."}`},
+		"no event named":              {"", string(pushOf(commitB))},
+	} {
+		headers := delivery(tc.event, []byte(tc.body))
+		if tc.event == "" {
+			delete(headers, webhook.EventHeader)
+		}
+		status, answer := post(t, d.webhookURL+"/github", []byte(tc.body), headers)
+		if status != http.StatusOK || member(answer, "ignored") == "" {
+			t.Errorf("%s: the webhook answered %d %s, want 200 with why it is ignored", name, status, answer)
+		}
+	}
+	body := []byte(`{"ref":"refs/heads/main","after":"` + commitB + `"}`)
+	headers := delivery("push", body)
+	delete(headers, webhook.DeliveryHeader)
+	if status, answer := post(t, d.webhookURL+"/github", body, headers); status != http.StatusBadRequest {
+		t.Errorf("no delivery id: the webhook answered %d %s, want 400", status, answer)
+	}
+	if sent, builds := len(d.atCI.exchanges()), len(d.ci.Builds()); sent != 0 || builds != 0 {
+		t.Fatalf("ci was sent %d requests and built %d commits, want none", sent, builds)
+	}
+	d.wantDeployments()
+
+	d.built(commitA)
+	if sent := len(d.atCI.exchanges()); sent != 1 {
+		t.Fatalf("ci was sent %d requests, want the one", sent)
+	}
+	d.wantDeployments(staged(commitA))
+}
+
+// TestADeliverySentAgainIsNotBuiltAgain: a push to main is built. The same delivery sent again, headers and
+// all, is acknowledged and builds nothing, and so is its body under a new delivery id, since the signature
+// covers the body alone and whoever holds the delivery can choose the id. A new push of the same commit is
+// GitHub's own, with a body and a signature of its own, and is built.
+func TestADeliverySentAgainIsNotBuiltAgain(t *testing.T) {
+	d, _ := startDemo(t)
+	body := pushOf(commitA)
+	headers := delivery("push", body)
+	if status, answer := post(t, d.webhookURL+"/github", body, headers); status != http.StatusAccepted {
+		t.Fatalf("the delivery answered %d %s, want 202", status, answer)
+	}
+	again := func(name string, headers map[string]string) {
+		t.Helper()
+		status, answer := post(t, d.webhookURL+"/github", body, headers)
+		if status != http.StatusOK || member(answer, "ignored") == "" {
+			t.Errorf("%s: the webhook answered %d %s, want 200 with why it is ignored", name, status, answer)
+		}
+	}
+	again("the same delivery", headers)
+	again("the same body under a new id", delivery("push", body))
+	if sent := len(d.atCI.exchanges()); sent != 1 {
+		t.Fatalf("ci was sent %d requests, want the one", sent)
+	}
+	d.wantDeployments(staged(commitA))
+
+	later := []byte(`{"ref":"refs/heads/main","after":"` + commitA + `","head_commit":{"timestamp":"later"}}`)
+	if status, answer := post(t, d.webhookURL+"/github", later, delivery("push", later)); status != http.StatusAccepted {
+		t.Fatalf("a new push of the same commit answered %d %s, want 202", status, answer)
+	}
+	d.wantDeployments(staged(commitA), staged(commitA))
 }
 
 // TestACheckNobodyApprovedStartsNothing: the pipeline asks for the deployment of a check that is still pending,

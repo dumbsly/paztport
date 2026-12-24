@@ -6,7 +6,7 @@
 // for a deployment, and the person who approves it.
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { closeSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -115,11 +115,18 @@ export class Mesh {
     for (const p of this.processes) p.kill();
   }
 
-  /** GitHub, sending the push event of a merge to main, signed with the webhook secret unless `signed` is false. */
-  githubPush(commit: string, signed = true): Promise<Answer> {
-    const body = JSON.stringify({ ref: "refs/heads/main", after: commit });
+  /**
+   * GitHub, sending the push event for `commit` on `branch`, each delivery under an id of its own, signed with the
+   * webhook secret unless `signed` is false.
+   */
+  githubPush(commit: string, branch = "main", signed = true): Promise<Answer> {
+    const body = JSON.stringify({ ref: `refs/heads/${branch}`, after: commit, deleted: false });
     const mac = createHmac("sha256", signed ? this.webhookSecret : "not-the-secret").update(body).digest("hex");
-    return http("POST", `http://${at(PORTS.webhook)}/github`, body, { "X-Hub-Signature-256": `sha256=${mac}` });
+    return http("POST", `http://${at(PORTS.webhook)}/github`, body, {
+      "X-Hub-Signature-256": `sha256=${mac}`,
+      "X-GitHub-Event": "push",
+      "X-GitHub-Delivery": randomUUID(),
+    });
   }
 
   /** The pipeline's production stage, opening the environment's check for the deployment it wants. */
@@ -137,6 +144,12 @@ export class Mesh {
   /** The pipeline, asking for the deployment to be carried out and saying again what to deploy. */
   pipelineDeploys(check: string, deploy: Deploy): Promise<Answer> {
     return http("POST", `http://${at(PORTS.approval)}/checks/${check}/deploy`, JSON.stringify(deploy));
+  }
+
+  /** How many builds ci has made. */
+  async builds(): Promise<number> {
+    const res = await fetch(`http://${at(PORTS.ciDemo)}/demo/builds`);
+    return ((await res.json()) as unknown[]).length;
   }
 
   /** The deployments the deployer has made, in order. */

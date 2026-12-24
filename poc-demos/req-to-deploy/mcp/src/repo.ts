@@ -94,12 +94,14 @@ export function isGuarded(normalised: string): boolean {
 
 /**
  * The id this demo gives the commit a set of pushed files makes: a hash of the paths, as the files they land on, and
- * their contents. GitHub's webhook names the commit by it, and the approver's view finds the push that made it.
+ * their contents. GitHub's webhook names the commit by it, and the approver's view finds the push that made it. It
+ * stands in for a real commit id, which also covers the commit's parents: this one says only what bytes were pushed.
  */
 export function commitId(files: readonly { path: string; content: string }[]): string {
   const hash = createHash("sha1");
   for (const f of [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
-    hash.update(`${f.path}\0${f.content}\0`);
+    // each part with its length before it, so no two sets of files give the same bytes
+    for (const part of [f.path, f.content]) hash.update(`${Buffer.byteLength(part)}:${part}`);
   }
   return hash.digest("hex");
 }
@@ -184,7 +186,7 @@ export function repoTools(repo: Repo): Tool[] {
   return [
     {
       name: "get_file_contents",
-      description: "Get a file's contents from a branch (main unless given).",
+      description: "Get a file's contents from a branch (main unless given). Only main's content is reviewed.",
       kind: "read",
       inputSchema: { type: "object", properties: { path: { type: "string" }, branch: { type: "string" } }, required: ["path"] },
       plan: reads((args) => {
@@ -192,7 +194,10 @@ export function repoTools(repo: Repo): Tool[] {
         const branch = existingBranch(repo, args.branch === undefined ? MAIN : requireText(args, "branch"));
         const text = repo.file(branch, path);
         if (text === undefined) throw new ToolError(`no file ${path} on ${branch}`);
-        return { text, cls: "private", owner: REPO_TEAM };
+        // Main holds what a person reviewed and merged, and is the team's. Any other branch holds whatever was
+        // pushed to it, by a caller that may have been steered by what it read, so its content is served as content
+        // from outside: otherwise a planted instruction could be pushed to a branch and read back as the team's own.
+        return branch === MAIN ? { text, cls: "private", owner: REPO_TEAM } : { text, cls: "third-party" };
       }),
     },
     {

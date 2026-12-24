@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -59,16 +60,40 @@ type exchange struct {
 	attested       bool // the answer carried X-Path-Response
 }
 
-// recorder records every exchange of the handler it stands in front of.
+// The faults a recorder can put between its service and the caller, one request at a time.
+const (
+	lostBefore = "the connection drops before the service reads the request"
+	lostAfter  = "the service answers, and the connection drops before the answer leaves"
+	unattested = "the answer arrives without its attestation"
+	brokenTo   = "the service answers, and the answer arrives as a 500"
+)
+
+// recorder records every exchange of the handler it stands in front of, and can fail the next one.
 type recorder struct {
 	next http.Handler
 
-	mu   sync.Mutex
-	seen []exchange
+	mu    sync.Mutex
+	seen  []exchange
+	fault string // the fault of the next request, "" for none
+}
+
+// failNext has the recorder put fault on the next request it is sent.
+func (rec *recorder) failNext(fault string) {
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	rec.fault = fault
 }
 
 func (rec *recorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	rec.mu.Lock()
+	fault := rec.fault
+	rec.fault = ""
+	rec.mu.Unlock()
 	body, _ := io.ReadAll(r.Body)
+	if fault == lostBefore {
+		// The server closes the connection with no answer; nothing is recorded, as nothing was served.
+		panic(http.ErrAbortHandler)
+	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	answer := httptest.NewRecorder()
 	rec.next.ServeHTTP(answer, r)
@@ -77,6 +102,15 @@ func (rec *recorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body: body, status: answer.Code, answer: answer.Body.Bytes(),
 		attested: answer.Header().Get(wire.Response) != ""})
 	rec.mu.Unlock()
+	switch fault {
+	case lostAfter:
+		panic(http.ErrAbortHandler)
+	case brokenTo:
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	case unattested:
+		answer.Header().Del(wire.Response)
+	}
 	for name, values := range answer.Header() {
 		w.Header()[name] = values
 	}
@@ -286,17 +320,30 @@ func githubSignature(secret string, body []byte) string {
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }
 
-// pushOf returns the body of a push event for commit, with members the webhook does not read.
+// pushOf returns the body of a push of commit to the main branch, with members the webhook does not read.
 func pushOf(commit string) []byte {
-	return []byte(`{"ref":"refs/heads/main","after":"` + commit + `","repository":{"full_name":"demo/shop"}}`)
+	return []byte(`{"ref":"refs/heads/main","after":"` + commit +
+		`","deleted":false,"repository":{"full_name":"demo/shop"}}`)
 }
 
-// push delivers a push of commit to the webhook, signed as GitHub signs it.
+// deliveries numbers the deliveries the tests make, so each has an id of its own.
+var deliveries atomic.Int64
+
+// delivery returns the headers GitHub sends with body as an event of the kind given: its signature, the event
+// and a delivery id no other delivery has.
+func delivery(event string, body []byte) map[string]string {
+	return map[string]string{
+		webhook.SignatureHeader: githubSignature(webhookSecret, body),
+		webhook.EventHeader:     event,
+		webhook.DeliveryHeader:  "delivery-" + strconv.FormatInt(deliveries.Add(1), 10),
+	}
+}
+
+// push delivers a push of commit to main to the webhook, as GitHub delivers it.
 func (d *demo) push(commit string) (int, []byte) {
 	d.t.Helper()
 	body := pushOf(commit)
-	return post(d.t, d.webhookURL+"/github", body,
-		map[string]string{webhook.SignatureHeader: githubSignature(webhookSecret, body)})
+	return post(d.t, d.webhookURL+"/github", body, delivery("push", body))
 }
 
 // production returns the deployment of commit's image to production for the tests' requirement.

@@ -122,8 +122,9 @@ case expects the core's reason alone. An implementation that acts on `influence`
 `labels`, `rule` and `recordedCall`, and the `request` cases whose `served` is empty, which are the extension's alone.
 `influence.response`, `influence.trustedWrite`, and the `request` cases whose `served` is not empty, record the
 extension over MCP: what a client adds for a response whose every stamp is the server's, what a server decides for a
-write into its trusted records, and what it decides with the classes it served in its session. They belong to the MCP profile as well as to the extension, and an implementation MUST pass them if it acts on
-`influence` and implements the MCP profile. One that implements the MCP profile acts on `influence`, since its local
+write into its trusted records, and what it decides with the classes it served in its session. They belong to the
+MCP profile as well as to the extension, and an implementation MUST pass them if it acts on `influence` and
+implements the MCP profile. One that implements the MCP profile acts on `influence`, since its local
 steps do: a recorded local step's check reads the entries in its blocks, and derives the gate's verdict again under
 their classes ([verification.md](verification.md#offline-verification), [influence.md](influence.md#over-mcp)). So it
 passes all of `influence`. It MUST pass `events.json` if it sends or receives responder events, and `http-v5.json` if it

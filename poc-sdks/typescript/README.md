@@ -2,9 +2,10 @@
 
 An npm workspace of three packages. Node 22.19 or newer runs the `.ts` sources
 directly, with no build step. Nothing is published: the agents demo
-([poc-demos/agents-mcp](../../poc-demos/agents-mcp/README.md)) links the packages
-with `file:` paths, and they resolve their own dependencies from this workspace,
-so install it first.
+([poc-demos/agents-mcp](../../poc-demos/agents-mcp/README.md)) and the requirement
+to deployment demo ([poc-demos/req-to-deploy](../../poc-demos/req-to-deploy/README.md))
+link the packages with `file:` paths, and they resolve their own dependencies from
+this workspace, so install it first.
 
 ```bash
 npm install

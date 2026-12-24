@@ -84,15 +84,15 @@ and never reads them.
 
 | Read | What to look for | Lines |
 |---|---|---|
-| [influence.md](../poc-sdks/spec/influence.md) | Classes, entries and labels; the every-stamp rule; the owner-aware rule and trusted records; influence over MCP; blinded influence at the boundary, which the TypeScript core does not implement. | 476 |
+| [influence.md](../poc-sdks/spec/influence.md) | Classes, entries and labels; the every-stamp rule; the owner-aware rule and trusted records; influence over MCP; blinded influence at the boundary, which the TypeScript core does not implement. | 477 |
 | [influence/influence.ts](../poc-sdks/typescript/core/src/influence/influence.ts) | The classes, and an entry's schema. | 105 |
 | [influence/label.ts](../poc-sdks/typescript/core/src/influence/label.ts) | A content label's schema. | 32 |
 | [influence/label-entry.ts](../poc-sdks/typescript/core/src/influence/label-entry.ts) | A label as the entry a caller records. | 14 |
 | [influence/request.ts](../poc-sdks/typescript/core/src/influence/request.ts) | Reading a request's items as entries, and `INFLUENCE_MISMATCH`; `recordedCallReason` belongs to offline verification. | 73 |
 | [influence/response.ts](../poc-sdks/typescript/core/src/influence/response.ts) | The labels a response over MCP carries, or one `local-untrusted` entry. | 61 |
 | [influence/influence-rule.ts](../poc-sdks/typescript/core/src/influence/influence-rule.ts) | The owner-aware rule, the every-stamp rule before it, and the condition for a trusted record. | 44 |
-| [influence/server-decision.ts](../poc-sdks/typescript/core/src/influence/server-decision.ts) | An MCP server's decision on a verified call, public writes and writes into its trusted records, with the classes it served in the session; and its refusal of a trusted-record write in an unsafe session. | 69 |
-| **Total** | | 874 |
+| [influence/server-decision.ts](../poc-sdks/typescript/core/src/influence/server-decision.ts) | An MCP server's decision on a verified call, public writes and writes into its trusted records, with the classes it served in the session; and its refusal of a trusted-record write in an unsafe session. | 70 |
+| **Total** | | 876 |
 
 ## Intent
 
@@ -144,9 +144,9 @@ handshake's MCP form is in the sessions sitting's spec row.
 | [mcp/src/response.ts](../poc-sdks/typescript/mcp/src/response.ts) | `verifyMcpResponse`: a result's attestation handed to the core's response check. | 64 |
 | [mcp/src/verdict.ts](../poc-sdks/typescript/mcp/src/verdict.ts) | A server's verdict on a call, read as server data. | 26 |
 | [mcp/src/client.ts](../poc-sdks/typescript/mcp/src/client.ts) | Opening a session and replacing one, stamping a call, and reading a result and what it adds to influence. | 402 |
-| [mcp/src/server.ts](../poc-sdks/typescript/mcp/src/server.ts) | The server's checks of its own policy, the handshake, `McpServerSession.checkCall` and its response stamps, and `handleToolCall`. | 592 |
+| [mcp/src/server.ts](../poc-sdks/typescript/mcp/src/server.ts) | The server's checks of its own policy, the handshake, `McpServerSession.checkCall` and its response stamps, and `handleToolCall`. | 593 |
 | [policy/own-material.ts](../poc-sdks/typescript/core/src/policy/own-material.ts) | `checkOwnMaterial`, the server's checks of its own keyring and root, signature then window, before it serves; and the warnings when one nears expiry. | 87 |
-| **Total** | | 1,470 |
+| **Total** | | 1,471 |
 
 ## Response attestation
 

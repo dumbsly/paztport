@@ -68,7 +68,7 @@ Four demos run it: a small
 [Envoy Gateway](poc-demos/envoy-gateway/README.md) edge on a local Kubernetes
 cluster, an [AI agent](poc-demos/agents-mcp/README.md) calling a mock GitHub MCP
 server, and an agent taking a
-[requirement to production](poc-demos/req-to-deploy/README.md) through hosted
+[requirement to deployment](poc-demos/req-to-deploy/README.md) through hosted
 tools. It is a proof of concept: nothing is published to a package registry, and
 nothing has been audited. Claude, an AI model, wrote all of its code and, outside
 the block above, all of its documentation ([How it was built](#how-it-was-built)).
@@ -262,7 +262,9 @@ the two sides first open a **session**, exchanging their signed roots and keyrin
 The session is **attested** when the side that receives the calls pinned the
 sender's policy key in advance, the sender's root and keyring verify under it, and
 both sides' are current; otherwise it is **unsafe**, and the receiving side verifies
-nothing, serves only what it has not disabled and writes no trusted record from a call. Between organisations the
+nothing, serves only what it has not disabled, and writes none of its
+[trusted records](poc-sdks/spec/influence.md#trusted-records), the records later
+decisions take as fact, from a call. Between organisations the
 receiving side is the **partner**, and in an attested session the sender's last
 internal service, its **egress**, puts one stamp of its own in place of the internal
 chain, so the partner never sees the internal route.
@@ -721,12 +723,13 @@ The [requirement to deployment demo](poc-demos/req-to-deploy/README.md) joins th
 two transports. An agent with no model, the agents demo's client harness with its
 calls scripted, takes a ticket to a pull request through three mock MCP servers;
 a webhook then starts a build, and an approval starts a production deploy, through
-four Go services on mutual TLS. The code host and the pipeline are hosted and
-cannot stamp or verify, so Paztport sits at the gates on either side of them, and
-the demo's 16 checks include six attempts to do harm, each refused: a planted
-instruction to edit the pipeline file, the agent merging its own change or calling
-the deployer, a stolen build credential, an image changed after approval, and an
-approved deploy sent twice.
+four Go services whose calls to each other are over mutual TLS. The code host and
+the pipeline are hosted and cannot stamp or verify, so Paztport sits at the gates
+on either side of them, and the demo's 17 checks include seven attempts to do
+harm, each refused: a planted instruction to edit the pipeline file, the agent
+merging its own change, the agent calling the deployer, a stolen build credential,
+an image changed after approval, an approved deploy sent twice, and an approved
+image that no build produced.
 
 ## What it doesn't do
 
@@ -943,6 +946,8 @@ paztport/
   - [poc-demos/envoy-gateway](poc-demos/envoy-gateway/README.md): the edge processor at
     an Envoy Gateway, its chart, and the checks on a local kind cluster.
   - [poc-demos/agents-mcp](poc-demos/agents-mcp/README.md): the agent and MCP demo.
+  - [poc-demos/req-to-deploy](poc-demos/req-to-deploy/README.md): an agent taking a
+    requirement to production through hosted tools, each row of its run, and its limits.
 - [docs/review-path.md](docs/review-path.md): a reading path for a reviewer: the
   spec and the code of path attestation in one sitting, then each add-on.
 - [docs/limits.md](docs/limits.md): the known limits in full: what a deployment

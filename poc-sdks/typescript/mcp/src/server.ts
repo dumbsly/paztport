@@ -161,7 +161,8 @@ export type RefusedToolResult = {
  * without it makes handleToolCall throw, after the tool has run; in an unsafe session, and at a server that does not
  * act on influence, it is not read. `owner` is whose data the content is, which the label of an attested response
  * then carries: the server takes it from its own records of what it served, never from the content, and an empty one
- * makes the attestation throw (spec influence.md, Content labels). The classes served keep no owner.
+ * makes the attestation throw, after the tool has run as for a result with no class (spec influence.md, Content
+ * labels). The classes served keep no owner.
  */
 export type ToolRun<R, D = undefined> = { result: R; cls?: InfluenceClass; owner?: string; detail?: D };
 

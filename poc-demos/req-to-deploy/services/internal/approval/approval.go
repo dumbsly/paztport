@@ -50,6 +50,16 @@ const (
 	approved  = "approved"
 	deploying = "deploying"
 	deployed  = "deployed"
+	// unknown is a check whose deployment was sent and whose outcome the service does not know: the deployer
+	// may have deployed. It stays closed until a person has looked, which this demo gives no endpoint for.
+	unknown = "unknown"
+)
+
+// The outcomes of sending a deployment.
+const (
+	made    = iota // the deployer deployed, and its answer verified
+	refused        // the deployer answered that it did not deploy
+	unclear        // no answer came, or one that does not say
 )
 
 // check is one check: what it asks for, its state and, once a person approved it, what they approved.
@@ -165,7 +175,11 @@ func (s *Service) approve(w http.ResponseWriter, r *http.Request) {
 
 // deploy starts the request tree of an approved check's deployment, once. The body of its call is what the
 // pipeline asks for in this request; the facts are what the person approved. A check that is not approved, or
-// whose deployment is under way or done, starts nothing.
+// whose deployment is under way, done or of unknown outcome, starts nothing.
+//
+// The check opens again only when the deployer answered that it did not deploy. Where no answer came, or an
+// answer that could not be verified, the deployer may have deployed, so the check stays closed as unknown: a
+// second request for it must not become a second deployment.
 func (s *Service) deploy(w http.ResponseWriter, r *http.Request) {
 	asked, ok := readDeploy(w, r)
 	if !ok {
@@ -176,9 +190,13 @@ func (s *Service) deploy(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.checks[id]
 	if !ok || c.state != approved {
 		s.mu.Unlock()
-		if !ok {
+		switch {
+		case !ok:
 			mesh.Write(w, mesh.Failed(http.StatusNotFound, "no such check"))
-		} else {
+		case c.state == unknown:
+			mesh.Write(w, mesh.Failed(http.StatusConflict,
+				"the outcome of the check's deployment is unknown, and a person must look before another is made"))
+		default:
 			mesh.Write(w, mesh.Failed(http.StatusConflict, "the check is not approved, or its deployment was made"))
 		}
 		return
@@ -187,21 +205,29 @@ func (s *Service) deploy(w http.ResponseWriter, r *http.Request) {
 	stated := c.approved
 	s.mu.Unlock()
 
-	done := s.start(r, asked, stated)
+	answer, outcome := s.start(r, asked, stated)
 	s.mu.Lock()
-	if done.Status == http.StatusOK {
+	switch outcome {
+	case made:
 		c.state = deployed
-	} else {
+	case refused:
 		c.state = approved
+	default:
+		c.state = unknown
 	}
 	s.mu.Unlock()
-	mesh.Write(w, done)
+	mesh.Write(w, answer)
 }
 
 // start calls the deployer's production operation with asked as the body and stated as the facts, and returns
-// the answer for the pipeline: 200 with the deployment when the deployer made it, and otherwise 502, with the
-// deployer's reason code or its own words where it gave either.
-func (s *Service) start(r *http.Request, asked, stated Deploy) mesh.Answer {
+// the answer for the pipeline with the outcome: 200 with the deployment when the deployer made it, and
+// otherwise 502, with the deployer's reason code or its own words where it gave either.
+//
+// The deployer refuses a request before it deploys and answers each refusal with a 4xx status, so such an answer
+// says nothing was deployed. Anything else that is not a verified 201 is unclear: a call that failed, which the
+// deployer may have served before the failure, a 201 whose attestation did not verify, or a 5xx, which the
+// deployer can give after it has deployed.
+func (s *Service) start(r *http.Request, asked, stated Deploy) (mesh.Answer, int) {
 	facts, err := intent.NewFacts(
 		intent.Str("requirement", stated.Requirement),
 		intent.Str("commit", stated.Commit),
@@ -209,15 +235,20 @@ func (s *Service) start(r *http.Request, asked, stated Deploy) mesh.Answer {
 		intent.Str("environment", stated.Environment),
 	)
 	if err != nil {
-		return mesh.Failed(http.StatusBadGateway, "what was approved cannot be stated as facts")
+		// Nothing was sent.
+		return mesh.Failed(http.StatusBadGateway, "what was approved cannot be stated as facts"), refused
 	}
 	reply, err := s.hop.CallStating(r.Context(), facts, "deployer", http.MethodPost, "/deployments/production",
 		mesh.JSON(0, asked).Body)
-	if err != nil {
-		return mesh.Failed(http.StatusBadGateway, "the deployer could not be reached")
-	}
-	if reply.Status == http.StatusCreated && reply.Attested {
-		return mesh.Answer{Status: http.StatusOK, Body: reply.Body}
+	switch {
+	case err != nil:
+		return mesh.Failed(http.StatusBadGateway,
+			"the deployer gave no answer, so the outcome of the deployment is unknown"), unclear
+	case reply.Status == http.StatusCreated && reply.Attested:
+		return mesh.Answer{Status: http.StatusOK, Body: reply.Body}, made
+	case reply.Status < 400 || reply.Status > 499:
+		return mesh.Failed(http.StatusBadGateway,
+			"the deployer's answer does not say whether it deployed, so the outcome is unknown"), unclear
 	}
 	var refusal struct {
 		Reason string `json:"reason"`
@@ -228,5 +259,5 @@ func (s *Service) start(r *http.Request, asked, stated Deploy) mesh.Answer {
 		Error  string `json:"error"`
 		Reason string `json:"reason,omitempty"`
 		Detail string `json:"detail,omitempty"`
-	}{"the deployment was not made", refusal.Reason, refusal.Error})
+	}{"the deployment was not made", refusal.Reason, refusal.Error}), refused
 }

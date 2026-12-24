@@ -15,7 +15,7 @@ import { setupDemo } from "./helpers/demo.ts";
 
 let tmp: string;
 let demo: string;
-let pins: string[];
+let pins: Record<string, string>;
 /** The evidence of a pass that read both pages, the one from outside included, and then had a pipeline push refused. */
 let withOutside: string;
 /** The evidence of a pass that read only the internal page. */
@@ -35,7 +35,7 @@ async function record(file: string, pages?: string[], then?: (agent: Agent) => P
 beforeAll(async () => {
   tmp = mkdtempSync(join(tmpdir(), "paztport-r2d-prov-"));
   demo = setupDemo(tmp);
-  pins = SERVER_IDS.map((id) => readFileSync(join(demo, "client", `${id}-policy.pub`), "utf8").trim());
+  pins = Object.fromEntries(SERVER_IDS.map((id) => [id, readFileSync(join(demo, "client", `${id}-policy.pub`), "utf8").trim()]));
   withOutside = join(tmp, "outside.jsonl");
   internalOnly = join(tmp, "internal.jsonl");
   await record(withOutside, undefined, (agent) => pushPipelineChange(agent));
@@ -89,11 +89,37 @@ suite("the approver's view of what shaped a commit", () => {
   });
 
   it("aRecordOfSessionsWithServersTheApproverDoesNotTrustShowsNothing", () => {
-    expect(provenance(withOutside, COMMIT, pins.slice(0, 2))).toEqual({
-      verified: false,
-      problem: "the record's sessions are not with servers the approver trusts",
+    const untrusted = { verified: false, problem: "the record's sessions are not with servers the approver trusts" };
+    const { repo: _repo, ...others } = pins;
+    expect(provenance(withOutside, COMMIT, others)).toEqual(untrusted);
+    expect(provenance(withOutside, COMMIT, {})).toEqual(untrusted);
+    // a trusted server's key does not answer for another server's name
+    expect(provenance(withOutside, COMMIT, { ...pins, repo: pins.jira! })).toEqual(untrusted);
+  });
+
+  it("aRefusedPushIsNotMadeAcceptedByAnotherRunsAnswerUnderTheSameCallId", async () => {
+    // Call ids repeat from run to run. The refused pipeline push's own response is cut out, and a second record
+    // from the same client, in which a call of that id was answered, is put after it.
+    const read = (f: string) => readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, any>);
+    const first = read(withOutside);
+    const refused = first.find((r) => r.type === "call" && r.tool === "push_files" && r.params.arguments.files[0].path === PIPELINE_FILE)!;
+    const kept = first.filter((r) => !(r.type === "response" && r.callId === refused.callId));
+    const longer = join(tmp, "longer.jsonl");
+    await record(longer, undefined, async (agent) => {
+      for (let i = 0; i < 3; i++) await agent.call("repo", "get_file_contents", { path: SOURCE_FILE });
     });
-    expect(provenance(withOutside, COMMIT, []).verified).toBe(false);
+    const answered = read(longer).find((r) => r.type === "response" && r.callId === refused.callId)!;
+    expect(answered.result.isError).toBe(false);
+    const spliced = join(tmp, "spliced.jsonl");
+    writeFileSync(spliced, [...kept, ...read(longer)].map((l) => JSON.stringify(l)).join("\n") + "\n");
+    const wanted = commitId(refused.params.arguments.files);
+    expect(provenance(spliced, wanted, pins)).toEqual({ verified: false, problem: "the record holds no push that made this commit" });
+  });
+
+  it("twoPushesOfTheSameBytesAreNotToldApartSoTheViewShowsNothing", () => {
+    const both = join(tmp, "both.jsonl");
+    writeFileSync(both, readFileSync(withOutside, "utf8") + readFileSync(internalOnly, "utf8"));
+    expect(provenance(both, COMMIT, pins)).toEqual({ verified: false, problem: "the record holds more than one push that made this commit" });
   });
 
   it("aMissingRecordShowsNothing", () => {

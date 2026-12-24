@@ -74,9 +74,17 @@ func PolicyDir(t testing.TB) string {
 	}
 }
 
-// New makes material for the mesh policy in the directory from: every route of its paths.yaml and every
-// operation table ops-<service>.json beside it is a leaf of the tree whose root it signs.
+// New makes material for the mesh policy in the directory from, current for an hour from Now: every route of
+// its paths.yaml and every operation table ops-<service>.json beside it is a leaf of the tree whose root it
+// signs. Services that load it read a clock held near Now.
 func New(t testing.TB, from string) *Material {
+	t.Helper()
+	return NewAt(t, from, Now)
+}
+
+// NewAt makes material as New does, current for an hour from now, in milliseconds since the Unix epoch: the
+// system's time, for services that read the system's clock.
+func NewAt(t testing.TB, from string, now int64) *Material {
 	t.Helper()
 	dir := t.TempDir()
 	m := &Material{KeysDir: filepath.Join(dir, "keys"), PolicyDir: filepath.Join(dir, "policy"),
@@ -131,7 +139,7 @@ func New(t testing.TB, from string) *Material {
 	policyKey := genKey(t)
 	pin := policyKey.Public().Text()
 	write(t, filepath.Join(m.KeysDir, "policy.pub"), []byte(pin+"\n"))
-	keyring, err := policy.SignKeyring(services, pin, Now+3600000, policyKey)
+	keyring, err := policy.SignKeyring(services, pin, now+3600000, policyKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +147,7 @@ func New(t testing.TB, from string) *Material {
 
 	leaves := slices.Concat(m.Routes, slices.Sorted(maps.Values(tables)))
 	root, proofs := tree(t, leaves)
-	signed, err := policy.SignRoot(root, rootID, Now+3600000, policyKey)
+	signed, err := policy.SignRoot(root, rootID, now+3600000, policyKey)
 	if err != nil {
 		t.Fatal(err)
 	}

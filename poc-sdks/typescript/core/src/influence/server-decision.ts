@@ -22,11 +22,12 @@ function contextInfluence(request: readonly InfluenceFact[], served: Iterable<In
  * per stamp in chain order. First every item must read as an entry: one that does not gives readRequestInfluence's
  * code, with the signer of the first block holding one, for the operator's log, since the code names no one. Only
  * then are the call's writes decided, over the entries and the classes `served` in the session (spec influence.md,
- * Over MCP): a write into the server's trusted records by the trusted-records rule, which a chain must have been
- * handed on, every stamp of it name influence and no untrusted content be held to pass; a write to a public
- * destination by the every-stamp rule and then the owner-aware rule. With no stamp handed on a public write is
- * decided over what the server served, and a trusted record is never written (What the rules read). A call that is both must pass both: today the first rule refuses whatever the second does, and
- * both are applied so that neither depends on the other staying so. Anything else is allowed.
+ * Over MCP). A write into the server's trusted records is decided by the trusted-records rule: a chain was handed
+ * on, every stamp of it names influence, and no content held is untrusted. A write to a public destination is
+ * decided by the every-stamp rule and then the owner-aware rule. With no stamp handed on, a public write is decided
+ * over what the server served, and a trusted record is never written (What the rules read). A call that is both
+ * must pass both: today the first rule refuses whatever the second does, and both are applied so that neither
+ * depends on the other staying so. Anything else is allowed.
  */
 export function decideVerifiedCall(
   stamps: readonly StampItems[],
