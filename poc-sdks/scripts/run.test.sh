@@ -18,7 +18,7 @@ check() { # name, then a command that succeeds when the case passes
 help_lists_subcommands() {
   local out
   out="$("$repo/run" --help)" || return 1
-  for word in java-mesh agents-mcp envoy-gateway "envoy-gateway measure" test "test --container" bench "macOS and Linux; on Windows use WSL"; do
+  for word in java-mesh agents-mcp req-to-deploy envoy-gateway "envoy-gateway measure" test "test --container" bench "macOS and Linux; on Windows use WSL"; do
     grep -qF "$word" <<<"$out" || return 1
   done
 }
@@ -220,6 +220,7 @@ check "test --container streams what git lists: no nested repository's contents,
   container_streams_what_git_lists
 check "java-mesh -h prints usage" help_after java-mesh
 check "agents-mcp -h prints usage" help_after agents-mcp
+check "req-to-deploy -h prints usage" help_after req-to-deploy
 check "a PATH without node prints one 'missing: node' line and exits 1" missing_stops_early node agents-mcp
 check "bench without mvn prints one 'missing: mvn' line and exits 1" missing_stops_early mvn bench
 check "bench -h goes to bench, which without mvn prints one 'missing: mvn' line" missing_stops_early mvn "bench -h"

@@ -23,6 +23,11 @@ Usage: ./run <command> [options]
                poc-demos/envoy-gateway/measurements/ (kept from run to run: the new keys and policy replace
                only out/), and the cluster deleted at the end unless --keep (needs python3 too).
   agents-mcp   Install the TypeScript SDK and the agents demo, set up demo keys, and start the demo page.
+  req-to-deploy
+               Build the Java tools and the Go services, install the TypeScript SDK and demos, make fresh keys
+               and policies, then play the requirement-to-deployment demo on local processes: an agent takes a
+               ticket to a pull request, a build and a production deploy, and each attack on the way is refused
+               (needs a JDK and Maven, Go and Node; no Docker, no model). Ends with its results table.
   test         The link, Java import and review path checks, the Java SDK and Java demo suites, a check
                of what the built jars carry, the TypeScript type checks and the TypeScript SDK and demo
                suites, then gofmt, go vet, staticcheck and the Go SDK's suite, gofmt, go vet, staticcheck,
@@ -259,6 +264,18 @@ cmd_agents_mcp() {
   exec npm run demo
 }
 
+cmd_req_to_deploy() {
+  need_java
+  need_go
+  need_node
+  (cd poc-sdks/java && mvn -q install -DskipTests)
+  install_ts_sdk
+  install_ts_demo
+  install_req_to_deploy
+  cd poc-demos/req-to-deploy
+  PAZTPORT_JAVA="$maven_java" exec npm run -s demo
+}
+
 cmd_bench() {
   need_java
   [ -x "$maven_java" ] || missing java 25 "https://adoptium.net or your package manager (mvn -v must report the JDK's runtime)"
@@ -359,6 +376,7 @@ fi
 case "${1:-}" in
   java-mesh) cmd_java_mesh ;;
   agents-mcp) cmd_agents_mcp ;;
+  req-to-deploy) cmd_req_to_deploy ;;
   envoy-gateway) shift; cmd_envoy_gateway "$@" ;;
   test) shift; cmd_test "$@" ;;
   bench) shift; cmd_bench "$@" ;;
