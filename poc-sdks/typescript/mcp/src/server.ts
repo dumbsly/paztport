@@ -159,9 +159,11 @@ export type RefusedToolResult = {
  * is required exactly for a call in an attested session at a server that acts on influence, verified or not: the
  * server records it among the classes it served, and labels the response with it when it attests one. There a result
  * without it makes handleToolCall throw, after the tool has run; in an unsafe session, and at a server that does not
- * act on influence, it is not read.
+ * act on influence, it is not read. `owner` is whose data the content is, which the label of an attested response
+ * then carries: the server takes it from its own records of what it served, never from the content, and an empty one
+ * makes the attestation throw (spec influence.md, Content labels). The classes served keep no owner.
  */
-export type ToolRun<R, D = undefined> = { result: R; cls?: InfluenceClass; detail?: D };
+export type ToolRun<R, D = undefined> = { result: R; cls?: InfluenceClass; owner?: string; detail?: D };
 
 /** What handleToolCall decided and did. `verified` is the call check when the chain verified, else null; a call that ran carries `run`'s `detail`. */
 export type ToolCallOutcome<R, D = undefined> =
@@ -390,7 +392,7 @@ export async function handleToolCall<R extends Record<string, unknown> & { _meta
   if (verdict !== "OK" && mode === "enforce") {
     return { result: refusedToolResult(verdict), verdict, ran: false, verified };
   }
-  const { result, cls, detail } = await run({ verdict });
+  const { result, cls, owner, detail } = await run({ verdict });
   // Served, verified or not (spec influence.md, Over MCP): the two differ only in audit mode, where a call that failed
   // verification runs. `sess` is the session the call arrived in, though a handshake may have replaced it since.
   const served = server !== null && attested ? resultClass(server.extensions, cls) : undefined;
@@ -402,7 +404,7 @@ export async function handleToolCall<R extends Record<string, unknown> & { _meta
   }
   const args = params.arguments ?? {};
   const { rid, callId, caller } = verified;
-  const attestedResult = server.attest(verified.session, noted, { rid, callId, name, args, caller }, served);
+  const attestedResult = server.attest(verified.session, noted, { rid, callId, name, args, caller }, served, owner);
   return { result: attestedResult, verdict, ran: true, verified, detail: detail as D };
 }
 
@@ -546,8 +548,9 @@ export class McpServerSession {
    * to the last signer, commits to the route proof the attestation carries; the response stamp sends no proof, so its
    * `proof` is "". A server that acts on
    * influence names it in both (spec influence.md, Content labels): the entry hop's adds nothing, and the tools hop's
-   * holds one label of class `cls`, with a fresh content id, and requires `influence` of the client, so a client that
-   * would drop the label refuses the response; `cls` is required. One that does not attests with empty blocks. The
+   * holds one label of class `cls`, with a fresh content id and `owner` when one is given, and requires `influence` of
+   * the client, so a client that would drop the label refuses the response; `cls` is required, and an empty `owner`
+   * throws, since a label's owner is never empty. One that does not attests with empty blocks and reads neither. The
    * served classes are handleToolCall's to record, for every result it returns in an attested session.
    */
   attest<R extends Record<string, unknown> & { _meta?: Record<string, unknown> }>(
@@ -555,12 +558,16 @@ export class McpServerSession {
     result: R,
     call: { rid: string; callId: string; name: string; args: unknown; caller: string },
     cls?: InfluenceClass,
+    owner?: string,
   ): R {
     const [entry, tools] = this.policy.hops;
     const label = resultClass(this.extensions, cls);
+    if (label !== undefined && owner === "") {
+      throw new Error("a label's owner must not be empty: leave it out when the server's records name none");
+    }
     const blocks: [Block, Block] = label === undefined
       ? [EMPTY_BLOCK, EMPTY_BLOCK]
-      : [influenceBlock([]), influenceBlock([{ cls: label, cid: newContentId() }], [INFLUENCE])];
+      : [influenceBlock([]), influenceBlock([{ cls: label, cid: newContentId(), ...(owner !== undefined ? { owner } : {}) }], [INFLUENCE])];
     const resultHash = bindResult(result);
     const base = { rid: call.rid, ts: this.now(), inst: this.policy.inst, sess: session.sess };
     const took = bindMcpCall(call.name, call.callId, call.args);

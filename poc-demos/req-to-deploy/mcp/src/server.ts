@@ -17,7 +17,7 @@ export type Args = Record<string, unknown>;
 
 /**
  * What a tool returns: its text, the class of that text, and whose data it is when the server's own records say.
- * The SDK's MCP server labels a response with its class alone, so `owner` is the tool's word and is not yet sent.
+ * The response's label carries both.
  */
 export type ToolResult = { text: string; cls: InfluenceClass; owner?: string; isError?: boolean };
 
@@ -95,7 +95,8 @@ export function createServer(opts: ServerOptions): { handle(message: unknown): P
     const facts = { isWrite: tool.kind === "write", ...plan.facts };
     const run = (): ToolRun<CallToolResult> => {
       const r = orFailed(plan.run, (failed) => failed);
-      return { result: { content: [{ type: "text", text: r.text }], isError: r.isError ?? false }, cls: r.cls };
+      const result = { content: [{ type: "text" as const, text: r.text }], isError: r.isError ?? false };
+      return { result, cls: r.cls, ...(r.owner !== undefined ? { owner: r.owner } : {}) };
     };
     return (await handleToolCall(session, rules, params, facts, opts.mode, run)).result;
   }

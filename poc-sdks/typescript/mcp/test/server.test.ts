@@ -767,6 +767,19 @@ describe("response attestation", () => {
     const { srv } = setup();
     expect(() => srv.attest(srv.session()!, RESULT, CALL)).toThrow("a server that acts on influence needs the class of every result");
   });
+  it("aLabelCarriesTheOwnerTheServerGivesAndTheClientsEntryKeepsIt", () => {
+    const { srv, client, reply } = setup();
+    const out = srv.attest(srv.session()!, RESULT, CALL, "private", "payments");
+    const att = readAttestation((out._meta as Record<string, string>)[META_ATTESTATION]!);
+    expect(att.blocks[1]!.items[INFLUENCE]).toEqual([{ cls: "private", cid: expect.any(String), owner: "payments" }]);
+    const v = client.verify(out, { rid: CALL.rid, callId: CALL.callId }, reply.serverKeyring, reply.serverRoot!);
+    expect(v.reason).toBe("OK");
+    expect(v.entries).toEqual([{ cls: "private", src: "server:github", h: bindResult(RESULT), cid: expect.any(String), owner: "payments" }]);
+  });
+  it("anEmptyOwnerIsRefusedNotSentAsNoOwner", () => {
+    const { srv } = setup();
+    expect(() => srv.attest(srv.session()!, RESULT, CALL, "private", "")).toThrow("a label's owner must not be empty");
+  });
   it("theResponseChainEndsAtTheCaller", () => {
     const { srv } = setup();
     const att = readAttestation((srv.attest(srv.session()!, RESULT, { ...CALL, caller: "pi" }, "public")._meta as Record<string, string>)[META_ATTESTATION]!);
@@ -994,6 +1007,13 @@ describe("handleToolCall", () => {
     expect(readAttestation(meta(out.result)[META_ATTESTATION]).blocks[1]!.items[INFLUENCE]).toEqual([{ cls: "public", cid: expect.any(String) }]);
     expect(meta(out.result)[META_VERDICT]).toBeUndefined();
     expect(srv.session()!.served).toEqual(new Set(["public"]));
+  });
+
+  it("theOwnerARunGivesIsOnTheLabelAndTheServedClassKeepsNone", async () => {
+    const { srv, client } = open(["list_issues"]);
+    const out = await srv.handleToolCall(client.callParams("list_issues", ARGS, []), READ, "enforce", () => ({ result: RESULT, cls: "private", owner: "payments" }));
+    expect(readAttestation(meta(out.result)[META_ATTESTATION]).blocks[1]!.items[INFLUENCE]).toEqual([{ cls: "private", cid: expect.any(String), owner: "payments" }]);
+    expect(srv.session()!.served).toEqual(new Set(["private"]));
   });
 
   it("anUnsafeSessionRunsAReadUnattestedAndRefusesAListedWrite", async () => {

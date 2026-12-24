@@ -290,8 +290,9 @@ whose item does not read to its `warn`, and a call in an unsafe session with `de
 `decideServerCall`; refuses with `refusedToolResult` in enforce, or
 notes the verdict on the result in audit; runs the tool, and attests the result of a call that verified. A verified call
 whose hand-over lacks `influence` at a server that acts on it is a fault in this SDK, not in the call, so
-`handleToolCall` throws rather than refuse it. The tool's `run` returns a `ToolRun`: its result and `cls`, the class of
-the content it holds. A server that acts on `influence` adds `cls` to the session's served classes for every result it
+`handleToolCall` throws rather than refuse it. The tool's `run` returns a `ToolRun`: its result, `cls`, the class of
+the content it holds, and optionally `owner`, whose data it is on the server's own records, which the label of an
+attested response then carries. A server that acts on `influence` adds `cls` to the session's served classes for every result it
 returns in an attested session, whether or not the call verified, which in audit mode it may not have, and labels an
 attested response with it; there it throws, after the tool has run, for a result without one, and in an unsafe
 session it does not read it. A `null` session is a deployment with no Paztport material, so every call is in an

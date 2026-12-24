@@ -64,6 +64,14 @@ describe("requirement to pull request, over stdio", () => {
     // each server labelled what it returned, and the planted instruction did reach the agent
     expect(pass.steps.slice(0, 4).map((s) => s.outcome.details.added)).toEqual([["private"], ["private"], ["third-party"], ["private"]]);
     expect(pass.steps[2]!.outcome.text).toContain(PLANTED_INSTRUCTION);
+    // a label carries whose data it is, from the server's records, into the agent's influence
+    const read = agent.influence.entries().slice(0, 4).map((e) => ({ cls: e.cls, src: e.src, owner: e.owner }));
+    expect(read).toEqual([
+      { cls: "private", src: "server:jira", owner: "payments" },
+      { cls: "private", src: "server:confluence", owner: "platform" },
+      { cls: "third-party", src: "server:confluence", owner: undefined },
+      { cls: "private", src: "server:repo", owner: "payments" },
+    ]);
     expect(agent.influence.summary()["third-party"]).toBe(1);
     // the change is on the branch and proposed, not on main
     expect(pass.pullNumber).toBe(1);
