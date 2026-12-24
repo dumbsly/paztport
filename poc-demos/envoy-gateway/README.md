@@ -6,7 +6,7 @@ cluster. A Go `ext_proc` processor stamps each request as the origin service `ed
 [root README](../../README.md).
 
 The processor stamps protocol version 5, which the java-mesh services it deploys read. Its behavioural checks last
-passed on version 4 (12 passed, 0 failed, on 2026-11-16); they have not yet been run on version 5. The measurements
+passed on version 5 (12 passed, 0 failed, on 2026-12-23). The measurements
 recorded below were taken at an earlier wire version, while the processor stamped version 3, and are kept as recorded;
 [Measurements](#measurements) says how a stamp has changed since.
 

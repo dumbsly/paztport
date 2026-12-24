@@ -172,8 +172,7 @@ with a clean copy, automatically, within seconds.
   policy does not list, an amount changed on the way, `audit` mode, and the
   responder's quarantine with its limit on how often it acts; a green run ends
   `32 passed, 0 failed` ([the scenarios](poc-demos/java-mesh/README.md#running-it)).
-  The checks last passed on version 4 of the protocol and have not yet been run on
-  version 5.
+  The checks last passed on version 5 of the protocol, on 2026-12-23.
 - Its cost is measured, on one host. Checking a request takes a few Ed25519
   verifications and SHA-256 hashes. In the
   [Java mesh](poc-demos/java-mesh/README.md#measurements), `enforce` adds about
@@ -689,8 +688,8 @@ Envoy calls over gRPC for each request through its external processing filter
 (`ext_proc`), and which its own Helm chart installs, stamps each request entering
 the gateway as the origin service `edge`; the Java mesh's `orders` and `payment`
 verify it. The processor is built on the Go SDK and stamps version 5. Its checks
-last passed on version 4 (12 passed, 0 failed, on 2026-11-16) and have not yet been
-run on version 5; the measurements below were made while it stamped version 3. Its
+last passed on version 5 (12 passed, 0 failed, on 2026-12-23); the measurements
+below were made while it stamped version 3. Its
 checks show that a chain a client sends is replaced at the edge, not believed, that a
 request sent around the edge is refused, and that a stamp
 taken from the processor is refused from any connection but Envoy's. Its
