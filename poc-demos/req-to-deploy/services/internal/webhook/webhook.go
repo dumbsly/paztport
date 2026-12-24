@@ -5,6 +5,10 @@
 // this is where a push becomes a request tree. It believes a delivery only by GitHub's own signature over the
 // body, made with the secret the two share, and only then calls ci to build the commit pushed. A delivery
 // without that signature starts nothing.
+//
+// GitHub holds no mesh certificate, so the endpoint is served over plain HTTP, on localhost in the demo: a limit
+// of the demo, where a real deployment would put TLS in front of it. The service's own call to ci is over mutual
+// TLS, as every mesh call is.
 package webhook
 
 import (

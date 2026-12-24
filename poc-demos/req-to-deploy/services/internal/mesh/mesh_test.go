@@ -45,8 +45,8 @@ func TestEachServiceLoadsTheMaterialOfTheCommittedPolicy(t *testing.T) {
 
 // TestAServiceDoesNotStartOnMaterialThatWouldFail refuses, at load, material with one fault: a private key
 // that is another service's, a pin that signed nothing, another service's proof bundle, an operation table
-// changed after the root was signed, a file that is missing, material past its notAfter, and no address for a
-// service it calls. No refusal quotes a key.
+// changed after the root was signed, a file that is missing, a TLS key that is missing or another certificate's,
+// material past its notAfter, and no address for a service it calls. No refusal quotes a key.
 func TestAServiceDoesNotStartOnMaterialThatWouldFail(t *testing.T) {
 	copyFile := func(t *testing.T, from, to string) {
 		t.Helper()
@@ -96,6 +96,14 @@ func TestAServiceDoesNotStartOnMaterialThatWouldFail(t *testing.T) {
 			if err := os.Remove(filepath.Join(m.PolicyDir, "root.json")); err != nil {
 				t.Fatal(err)
 			}
+		},
+		"no TLS key": func(t *testing.T, m *meshtest.Material, _ *mesh.Config) {
+			if err := os.Remove(filepath.Join(m.TLSDir(), "deployer.key")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"another service's TLS key": func(t *testing.T, m *meshtest.Material, _ *mesh.Config) {
+			copyFile(t, filepath.Join(m.TLSDir(), "ci.key"), filepath.Join(m.TLSDir(), "deployer.key"))
 		},
 		"material past its notAfter": func(_ *testing.T, _ *meshtest.Material, cfg *mesh.Config) {
 			cfg.Now = func() int64 { return meshtest.Now + 3600001 }

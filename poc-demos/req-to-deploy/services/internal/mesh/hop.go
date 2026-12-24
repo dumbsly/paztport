@@ -7,12 +7,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/intent"
 	"github.com/dumbsly/paztport/poc-sdks/go/paztporthttp"
@@ -35,9 +37,20 @@ type Hop struct {
 	stamper   *stamp.Stamper         // nil at an origin, which attests nothing
 	table     *policy.OperationTable // the service's own operations; nil at an origin
 	caller    *paztporthttp.Caller
+	identity  Identity
 	addresses map[string]string
-	client    *http.Client
+	clients   map[string]*http.Client // one for each service called, which checks that service's certificate
 	log       *slog.Logger
+
+	demo bool
+	mu   sync.Mutex
+	in   *Captured // the last request received, kept only where demo
+	out  *Captured // the last call sent, kept only where demo
+}
+
+// ServerTLS returns the TLS settings of the service's mesh listener: mutual TLS under the mesh's CA.
+func (h *Hop) ServerTLS() *tls.Config {
+	return h.identity.Server()
 }
 
 // Request is a verified request, as an operation is handed it.
@@ -55,12 +68,16 @@ type Request struct {
 type Answer struct {
 	Status int
 	Body   []byte
+	// Refused is the code under which an operation that refuses its request is logged, such as INTENT_DENIED;
+	// "" for an answer that is no refusal. It is for the operator's log and is never sent.
+	Refused string
 }
 
 // Denied is the answer of an operation that compared its request with the origin's facts and found a
 // difference: 403 {"reason":"INTENT_DENIED"}. It is the operation's own answer, so it is attested as any other.
 func Denied() Answer {
-	return Answer(paztporthttp.Refusal(http.StatusForbidden, reason.IntentDenied))
+	refusal := paztporthttp.Refusal(http.StatusForbidden, reason.IntentDenied)
+	return Answer{Status: refusal.Status, Body: refusal.Body, Refused: string(reason.IntentDenied)}
 }
 
 // Operation is one operation of the service's table, as the service implements it.
@@ -97,8 +114,9 @@ func (h *Hop) Handler(ops map[string]Operation) (http.Handler, error) {
 	}), nil
 }
 
-// serve verifies one request for the operation the table matches it to, runs that operation and attests its
-// answer. A request no operation matches is answered 404 before anything is verified.
+// serve verifies one request for the operation the table matches it to, as sent by the peer its client
+// certificate names, runs that operation and attests its answer. A request no operation matches is answered 404
+// before anything is verified.
 func (h *Hop) serve(w http.ResponseWriter, r *http.Request, ops map[string]Operation) {
 	// The table matches, and the stamp binds, the target as it was sent, nothing decoded.
 	path, query, _ := strings.Cut(r.RequestURI, "?")
@@ -115,11 +133,15 @@ func (h *Hop) serve(w http.ResponseWriter, r *http.Request, ops map[string]Opera
 	receiver := paztporthttp.Receiver{Name: h.service + "#" + name, Verifier: h.verifier, Stamper: h.stamper,
 		Operations: h.table}
 	req := paztporthttp.NewInboundRequest(r.Method, r.RequestURI, body, r.Header.Values)
-	accepted := receiver.Accept(r.Context(), req, nil, paztporthttp.ModeEnforce)
+	peer := peerOf(r)
+	accepted := receiver.Accept(r.Context(), req, &peer, paztporthttp.ModeEnforce)
 	if accepted.Refusal != nil {
 		h.refused(name, accepted)
-		Write(w, Answer(*accepted.Refusal))
+		Write(w, Answer{Status: accepted.Refusal.Status, Body: accepted.Refusal.Body})
 		return
+	}
+	if h.demo {
+		h.capture(&h.in, h.service, r.Method, r.RequestURI, body, req.Chain, req.Proof, req.Extensions)
 	}
 	op := ops[name]
 	request := Request{Body: body, Inbound: accepted.Inbound}
@@ -138,13 +160,17 @@ func (h *Hop) serve(w http.ResponseWriter, r *http.Request, ops map[string]Opera
 			if code == reason.IntentMismatch {
 				status = http.StatusBadRequest
 			}
-			h.log.Info("refused", "service", h.service, "operation", name, "reason", string(code))
-			Write(w, Answer(paztporthttp.Refusal(status, code)))
+			h.log.Info("refused", "service", h.service, "operation", name, "reason", string(code), "peer", peer.Svc)
+			refusal := paztporthttp.Refusal(status, code)
+			Write(w, Answer{Status: refusal.Status, Body: refusal.Body})
 			return
 		}
 		request.Facts = read.Facts
 	}
 	answer := op.Serve(r.Context(), request)
+	if answer.Refused != "" {
+		h.log.Info("refused", "service", h.service, "operation", name, "reason", answer.Refused, "peer", peer.Svc)
+	}
 	header, attested, err := accepted.Attest(answer.Status, answer.Body, nil)
 	if err != nil {
 		h.log.Error("the answer could not be attested", "service", h.service, "operation", name)
@@ -157,8 +183,8 @@ func (h *Hop) serve(w http.ResponseWriter, r *http.Request, ops map[string]Opera
 	Write(w, answer)
 }
 
-// refused logs a request verification refused: the code and, where the result names one, the suspect. It logs
-// nothing the request carries, which is its sender's to choose.
+// refused logs a request verification refused: the code and the suspect, which with a peer is the peer. It
+// logs nothing the request carries, which is its sender's to choose.
 func (h *Hop) refused(operation string, a paztporthttp.Accepted) {
 	if a.Result == nil {
 		h.log.Error("the nonce cache could not answer", "service", h.service, "operation", operation)
@@ -213,7 +239,7 @@ func (h *Hop) send(
 	ctx context.Context, service, method, target string, body []byte, sign func() (paztporthttp.Outbound, error),
 ) (Reply, error) {
 	base, ok := h.addresses[service]
-	if !ok {
+	if !ok || h.clients[service] == nil {
 		return Reply{}, fmt.Errorf("mesh: %s has no address for %s", h.service, service)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, base+target, bytes.NewReader(body))
@@ -234,7 +260,11 @@ func (h *Hop) send(
 	if len(body) > 0 {
 		req.Header.Set("Content-Type", wire.ContentType)
 	}
-	resp, err := h.client.Do(req)
+	if h.demo {
+		h.capture(&h.out, service, method, target, body, req.Header.Get(wire.Chain), req.Header.Get(wire.Proof),
+			req.Header.Get(wire.Extensions))
+	}
+	resp, err := h.clients[service].Do(req)
 	if err != nil {
 		return Reply{}, fmt.Errorf("mesh: the call to %s failed: %w", service, err)
 	}

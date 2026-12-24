@@ -15,8 +15,8 @@ import (
 )
 
 // TestTheServicesRunOnTheToolsMaterial has the Java keygen and policy tool make the mesh's material from the
-// committed policy, as the demo does before it starts the services as processes, and runs the two honest paths
-// and one refusal on it, on the system's clock.
+// committed policy, TLS identities included, as the demo does before it starts the services as processes, and
+// runs the two honest paths and one refusal on it, on the system's clock.
 //
 // It needs the two tool jars, built by mvn install in poc-sdks/java, and a Java that runs them: the one
 // PAZTPORT_JAVA names, or else java on the PATH. It skips without the jars or without any java, and when the
@@ -54,13 +54,14 @@ func TestTheServicesRunOnTheToolsMaterial(t *testing.T) {
 	}
 	dir := t.TempDir()
 	keysDir, madeDir := filepath.Join(dir, "keys"), filepath.Join(dir, "policy")
-	run("-jar", keygen, keysDir, "webhook", "ci", "approval", "deployer", "--org", "demo")
+	run("-jar", keygen, keysDir, "webhook", "ci", "approval", "deployer", "--tls-only", "agent", "--org", "demo")
 	run("-jar", policyTool, filepath.Join(policyDir, "paths.yaml"), keysDir, madeDir)
 
-	d := start(t, keysDir, madeDir, meshtest.Origins(t, policyDir), nil)
+	d := start(t, keysDir, madeDir, meshtest.Origins(t, policyDir), nil, false)
 	if status, body := d.push(commitA); status != http.StatusAccepted {
 		t.Fatalf("the webhook answered %d %s, want 202", status, body)
 	}
+	d.built(commitB)
 	id := d.approved(production(commitB))
 	swapped := production(commitB)
 	swapped.Digest = ci.DigestOf(commitA)
@@ -70,5 +71,14 @@ func TestTheServicesRunOnTheToolsMaterial(t *testing.T) {
 	if status, body := d.deploy(id, production(commitB)); status != http.StatusOK {
 		t.Fatalf("approval answered %d %s, want 200", status, body)
 	}
-	d.wantDeployments(staged(commitA), released(commitB))
+	d.wantDeployments(staged(commitA), staged(commitB), released(commitB))
+
+	// The services were not started for the demo, so they kept no request to hand out or send again.
+	if status, body := get(t, d.ciDemoURL+"/demo/last-request"); status != http.StatusNotFound {
+		t.Errorf("ci handed out %d %s, want 404", status, body)
+	}
+	if status, body := post(t, d.approvalDemoURL+"/demo/resend", nil, nil); status != http.StatusConflict {
+		t.Errorf("approval's resend answered %d %s, want 409", status, body)
+	}
+	d.wantDeployments(staged(commitA), staged(commitB), released(commitB))
 }

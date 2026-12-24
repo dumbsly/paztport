@@ -3,19 +3,27 @@
 
 // Package meshtest makes the mesh's policy material for tests, in process, from the policy the demo commits:
 // the routes of paths.yaml and the operation tables beside it. It writes what the keygen and the policy tool
-// write, in the same files, so the services under test load it as they load the tools' own.
+// write, in the same files, TLS identities under one CA included, so the services under test load it as they
+// load the tools' own.
 package meshtest
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/pem"
 	"fmt"
 	"maps"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dumbsly/paztport/poc-sdks/go/keys"
 	"github.com/dumbsly/paztport/poc-sdks/go/policy"
@@ -36,6 +44,14 @@ type Material struct {
 	Origins []string
 	// Keys are the services' private keys, by service.
 	Keys map[string]keys.Private
+
+	ca    *x509.Certificate
+	caKey *ecdsa.PrivateKey
+}
+
+// TLSDir returns the directory of the TLS identities, as the keygen lays it out.
+func (m *Material) TLSDir() string {
+	return filepath.Join(m.KeysDir, "tls")
 }
 
 // PolicyDir returns the directory of the mesh policy the demo commits, policies/mesh beside the module, found
@@ -70,6 +86,10 @@ func New(t testing.TB, from string) *Material {
 			t.Fatal(err)
 		}
 	}
+	if err := os.Mkdir(m.TLSDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m.newCA(t)
 	nodes := readPaths(t, filepath.Join(from, "paths.yaml"))
 	m.Origins = Origins(t, from)
 	services := map[string]string{}
@@ -80,6 +100,7 @@ func New(t testing.TB, from string) *Material {
 				m.Keys[svc] = genKey(t)
 				services[svc] = m.Keys[svc].Public().Text()
 				write(t, filepath.Join(m.KeysDir, svc+".key"), []byte(m.Keys[svc].Text()+"\n"))
+				m.Identity(t, svc)
 			}
 		}
 	}
@@ -156,6 +177,68 @@ func Origins(t testing.TB, from string) []string {
 		}
 	}
 	return origins
+}
+
+// newCA makes the mesh's CA and writes its certificate, tls/ca.crt.
+func (m *Material) newCA(t testing.TB) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "test CA"},
+		NotBefore:             time.Now().Add(-5 * time.Minute),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		MaxPathLenZero:        true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.ca, err = x509.ParseCertificate(der); err != nil {
+		t.Fatal(err)
+	}
+	m.caKey = key
+	write(t, filepath.Join(m.TLSDir(), "ca.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+// Identity issues a TLS identity called name under the mesh's CA and writes it, tls/<name>.crt and
+// tls/<name>.key: a certificate for a server and a client whose subject's common name is name, as the keygen
+// issues one to each service and to each name given it as --tls-only. A name issued twice gets a new identity.
+func (m *Material) Identity(t testing.TB, name string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serial, err := rand.Int(rand.Reader, big.NewInt(1<<62))
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: name},
+		DNSNames:     []string{name},
+		NotBefore:    time.Now().Add(-5 * time.Minute),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, m.ca, &key.PublicKey, m.caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(m.TLSDir(), name+".crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	write(t, filepath.Join(m.TLSDir(), name+".key"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8}))
 }
 
 // readPaths reads the routes of a paths.yaml that holds nothing but comments, the line "paths:" and one

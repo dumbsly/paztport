@@ -91,15 +91,37 @@ func (rec *recorder) exchanges() []exchange {
 	return slices.Clone(rec.seen)
 }
 
-// demo is the four services, running in process on material of the committed mesh policy.
+// logged collects what the services log, so a test can read it.
+type logged struct {
+	mu   sync.Mutex
+	text bytes.Buffer
+}
+
+func (l *logged) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(p)
+}
+
+func (l *logged) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
+}
+
+// demo is the four services, running in process on material of the committed mesh policy: ci and the deployer
+// behind mutual TLS, webhook's and approval's outside endpoints over plain HTTP, and each demo handler on a
+// plain listener of its own.
 type demo struct {
 	t                                         *testing.T
 	clock                                     *clock
 	keysDir, policyDir                        string
 	webhookURL, ciURL, approvalURL, deployURL string
+	ciDemoURL, approvalDemoURL, deployDemoURL string
 	ci                                        *ci.Service
 	deployer                                  *deployer.Service
 	atCI, atDeployer                          *recorder
+	log                                       *logged
 }
 
 // startDemo makes material from the committed policy and starts the four services on it, their clocks held at
@@ -109,21 +131,23 @@ func startDemo(t *testing.T) (*demo, *meshtest.Material) {
 	m := meshtest.New(t, meshtest.PolicyDir(t))
 	held := &clock{}
 	held.ms.Store(meshtest.Now)
-	d := start(t, m.KeysDir, m.PolicyDir, m.Origins, held.now)
+	d := start(t, m.KeysDir, m.PolicyDir, m.Origins, held.now, true)
 	d.clock = held
 	return d, m
 }
 
 // start starts the four services on the material in keysDir and policyDir, each loading its own as a process
-// would, in the order their addresses need: the deployer, then its callers.
-func start(t *testing.T, keysDir, policyDir string, origins []string, now func() int64) *demo {
+// would, in the order their addresses need: the deployer, then its callers. Where forDemo, they keep what the
+// demo's endpoints hand out.
+func start(t *testing.T, keysDir, policyDir string, origins []string, now func() int64, forDemo bool) *demo {
 	t.Helper()
-	d := &demo{t: t, keysDir: keysDir, policyDir: policyDir}
+	d := &demo{t: t, keysDir: keysDir, policyDir: policyDir, log: &logged{}}
 	load := func(role mesh.Role) *mesh.Hop {
 		hop, err := mesh.Load(role, mesh.Config{
 			KeysDir: keysDir, PolicyDir: policyDir, Origins: origins, Now: now,
 			Addresses: map[string]string{"ci": d.ciURL, "deployer": d.deployURL},
-			Log:       slog.New(slog.DiscardHandler),
+			Log:       slog.New(slog.NewTextHandler(d.log, nil)),
+			Demo:      forDemo,
 		})
 		if err != nil {
 			t.Fatalf("%s: %v", role.Service, err)
@@ -135,6 +159,23 @@ func start(t *testing.T, keysDir, policyDir string, origins []string, now func()
 		t.Cleanup(srv.Close)
 		return srv.URL
 	}
+	// A mesh listener: mutual TLS under the mesh's CA, with the service's own certificate.
+	serveMesh := func(h http.Handler, hop *mesh.Hop) string {
+		srv := httptest.NewUnstartedServer(h)
+		srv.TLS = hop.ServerTLS()
+		srv.StartTLS()
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	// Nothing a service logs holds a secret or a private key.
+	t.Cleanup(func() {
+		text := d.log.String()
+		for _, secret := range []string{webhookSecret, deployCredential} {
+			if strings.Contains(text, secret) {
+				t.Error("a service logged a secret")
+			}
+		}
+	})
 	must := func(h http.Handler, err error) http.Handler {
 		if err != nil {
 			t.Fatal(err)
@@ -143,32 +184,31 @@ func start(t *testing.T, keysDir, policyDir string, origins []string, now func()
 	}
 
 	var err error
-	if d.deployer, err = deployer.New(load(deployer.Role), []byte(deployCredential)); err != nil {
+	hop := load(deployer.Role)
+	if d.deployer, err = deployer.New(hop, []byte(deployCredential)); err != nil {
 		t.Fatal(err)
 	}
 	d.atDeployer = &recorder{next: must(d.deployer.Handler())}
-	d.deployURL = serve(d.atDeployer)
+	d.deployURL = serveMesh(d.atDeployer, hop)
+	d.deployDemoURL = serve(d.deployer.Demo())
 
-	d.ci = ci.New(load(ci.Role))
+	hop = load(ci.Role)
+	d.ci = ci.New(hop)
 	d.atCI = &recorder{next: must(d.ci.Handler())}
-	d.ciURL = serve(d.atCI)
+	d.ciURL = serveMesh(d.atCI, hop)
+	d.ciDemoURL = serve(d.ci.Demo())
 
 	d.webhookURL = serve(must(webhook.New(load(webhook.Role), []byte(webhookSecret))))
-	d.approvalURL = serve(approval.New(load(approval.Role)).Handler())
+	approvals := approval.New(load(approval.Role))
+	d.approvalURL = serve(approvals.Handler())
+	d.approvalDemoURL = serve(approvals.Demo())
 	return d
 }
 
-// post sends body to url with headers and returns the status and the body of the answer.
-func post(t *testing.T, url string, body []byte, headers map[string]string) (int, []byte) {
+// get reads url over plain HTTP and returns the status and the body of the answer.
+func get(t *testing.T, url string) (int, []byte) {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, value := range headers {
-		req.Header.Set(name, value)
-	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := http.Get(url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +218,47 @@ func post(t *testing.T, url string, body []byte, headers map[string]string) (int
 		t.Fatal(err)
 	}
 	return resp.StatusCode, answer
+}
+
+// post sends body to url with headers, over plain HTTP, and returns the status and the body of the answer.
+func post(t *testing.T, url string, body []byte, headers map[string]string) (int, []byte) {
+	t.Helper()
+	status, answer, err := postOver(http.DefaultClient, url, body, headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return status, answer
+}
+
+// postOver sends body to url with headers over client, and returns the status and the body of the answer, or
+// the error of a request that got none.
+func postOver(client *http.Client, url string, body []byte, headers map[string]string) (int, []byte, error) {
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	answer, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, answer, err
+}
+
+// as returns an HTTP client for the deployer that presents the TLS identity called name.
+func (d *demo) as(name string) *http.Client {
+	d.t.Helper()
+	identity, err := mesh.LoadIdentity(filepath.Join(d.keysDir, "tls"), name)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	client := identity.Client("deployer")
+	d.t.Cleanup(client.CloseIdleConnections)
+	return client
 }
 
 // toJSON returns v as JSON.
@@ -296,12 +377,35 @@ func (d *demo) callerOf(svc string, key keys.Private, origin bool, ext verify.Ex
 	}
 }
 
-// send sends the stamped call out to the deployer, with body, and returns the deployer's answer.
-func (d *demo) send(out paztporthttp.Outbound, target string, body []byte) (int, []byte) {
+// send sends the stamped call out to the deployer, with body, over the TLS identity called peer, and returns
+// the deployer's answer.
+func (d *demo) send(peer string, out paztporthttp.Outbound, target string, body []byte) (int, []byte) {
 	d.t.Helper()
 	headers := map[string]string{}
 	for _, h := range out.Headers {
 		headers[h.Name] = h.Value
 	}
-	return post(d.t, d.deployURL+target, body, headers)
+	status, answer, err := postOver(d.as(peer), d.deployURL+target, body, headers)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	return status, answer
+}
+
+// built pushes commit and fails the test unless it was built and its image put on staging.
+func (d *demo) built(commit string) {
+	d.t.Helper()
+	if status, body := d.push(commit); status != http.StatusAccepted {
+		d.t.Fatalf("the webhook answered %d %s, want 202", status, body)
+	}
+}
+
+// last returns the last exchange the recorder saw.
+func (rec *recorder) last(t *testing.T) exchange {
+	t.Helper()
+	seen := rec.exchanges()
+	if len(seen) == 0 {
+		t.Fatal("the service was sent no request")
+	}
+	return seen[len(seen)-1]
 }

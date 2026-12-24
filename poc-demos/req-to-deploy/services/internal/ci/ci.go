@@ -4,6 +4,9 @@
 // Package ci is the build service. Its one operation, build, is reached only on the route that starts at
 // webhook. It builds the commit it is sent and asks the deployer to put the image on staging, the one
 // deployment its route allows it.
+//
+// The service listens for the mesh alone, over mutual TLS. Started for the demo, it also serves, on a second,
+// plain listener, its builds and the last request it received, which the demo's stolen-key attack starts from.
 package ci
 
 import (
@@ -41,6 +44,30 @@ func New(hop *mesh.Hop) *Service {
 // Handler returns the service's HTTP handler, which serves the operations of its table.
 func (s *Service) Handler() (http.Handler, error) {
 	return s.hop.Handler(map[string]mesh.Operation{"build": {Serve: s.build}})
+}
+
+// Demo returns the demo's handler, served on a listener of its own, apart from the mesh's:
+//
+//	GET /demo/builds        the builds made so far
+//	GET /demo/last-request  the last request the service verified, as it arrived; 404 before the first
+func (s *Service) Demo() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /demo/builds", func(w http.ResponseWriter, _ *http.Request) {
+		builds := s.Builds()
+		if builds == nil {
+			builds = []Build{}
+		}
+		mesh.Write(w, mesh.JSON(http.StatusOK, builds))
+	})
+	mux.HandleFunc("GET /demo/last-request", func(w http.ResponseWriter, _ *http.Request) {
+		received, ok := s.hop.LastReceived()
+		if !ok {
+			mesh.Write(w, mesh.Failed(http.StatusNotFound, "no request has been received yet"))
+			return
+		}
+		mesh.Write(w, mesh.JSON(http.StatusOK, received))
+	})
+	return mux
 }
 
 // Builds returns the builds made so far, in order.

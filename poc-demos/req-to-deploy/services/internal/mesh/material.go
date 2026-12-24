@@ -34,26 +34,35 @@ type Role struct {
 
 // Config is what a deployment configures for one service.
 type Config struct {
-	// KeysDir is the directory the keygen writes: <service>.key, policy.pub and keyring.json.
+	// KeysDir is the directory the keygen writes: <service>.key, policy.pub and keyring.json, and under tls the
+	// service's certificate and key and the CA's certificate.
 	KeysDir string
 	// PolicyDir is the directory the policy tool writes: root.json, proofs-<service>.json and ops-<service>.json.
 	PolicyDir string
 	// Origins are the services that may start a request tree: the first node of each route the mesh allows.
 	Origins []string
-	// Addresses maps each service this one calls to its base URL, such as http://deployer:8080.
+	// Addresses maps each service this one calls to its base URL, such as https://127.0.0.1:8443. The host is
+	// where to connect; the certificate there must be the service's.
 	Addresses map[string]string
 	// Now is the clock, in milliseconds since the Unix epoch; nil is the system's.
 	Now func() int64
 	// Log takes one line for each request refused; nil is slog's default.
 	Log *slog.Logger
+	// Demo keeps the last request the service received and the last call it sent, for the demo's endpoints that
+	// stage an attack with them. It is off in any other use.
+	Demo bool
 }
+
+// RunWindowMs is how long after an origin's stamp a chain that starts with it is accepted, in milliseconds: 30
+// seconds, the Java mesh's setting. The call window, which bounds the last stamp's age, stays the spec's 5 seconds.
+const RunWindowMs = 30000
 
 // Load loads the material cfg names for the service role describes, checks it, and returns the service's hop.
 // A service must not start on material that would fail at its first request, so Load refuses a key, pin,
 // keyring, root, proof bundle or operation table that does not read; a keyring or root that does not verify
 // under the pin or is past its notAfter; a keyring that does not hold the private key's public half as this
 // service's key; a bundle that is another service's; and an operation table, its own or a receiver's, that
-// the signed root does not cover. No refusal quotes a key.
+// the signed root does not cover; and a TLS identity that does not load. No refusal quotes a key.
 func Load(role Role, cfg Config) (*Hop, error) {
 	now := cfg.Now
 	if now == nil {
@@ -83,13 +92,14 @@ func Load(role Role, cfg Config) (*Hop, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A request tree here is one request, so an origin stays usable for the call window alone.
+	// A request tree here is one request, which takes well under a second. An origin stays usable for RunWindowMs
+	// all the same, and the nonce cache remembers a key for as long as that origin can be presented.
 	pinned, err := verify.Pinned([]policy.KeyringFile{keyring}, []policy.Root{root}, pin, verify.Config{
 		AllowedOrigins: cfg.Origins,
-		Nonces:         verify.NewMemoryNonceCache(verify.NonceTTLFor(verify.CallMaxAgeMs, verify.CallMaxAgeMs)),
+		Nonces:         verify.NewMemoryNonceCache(verify.NonceTTLFor(verify.CallMaxAgeMs, RunWindowMs)),
 		Now:            now,
 		CallMaxAgeMs:   verify.CallMaxAgeMs,
-		RunMaxAgeMs:    verify.CallMaxAgeMs,
+		RunMaxAgeMs:    RunWindowMs,
 		Extensions:     ext,
 	})
 	if err != nil {
@@ -117,13 +127,19 @@ func Load(role Role, cfg Config) (*Hop, error) {
 		}
 		return t, nil
 	}
+	identity, err := LoadIdentity(filepath.Join(cfg.KeysDir, "tls"), role.Service)
+	if err != nil {
+		return nil, err
+	}
 	h := &Hop{
 		service:   role.Service,
 		intent:    role.Intent,
 		verifier:  verify.New(pinned),
+		identity:  identity,
 		addresses: cfg.Addresses,
-		client:    &http.Client{Timeout: 10 * time.Second},
+		clients:   map[string]*http.Client{},
 		log:       cfg.Log,
+		demo:      cfg.Demo,
 	}
 	if h.log == nil {
 		h.log = slog.Default()
@@ -139,6 +155,7 @@ func Load(role Role, cfg Config) (*Hop, error) {
 		if h.caller.Operations[service], err = table(service); err != nil {
 			return nil, err
 		}
+		h.clients[service] = identity.Client(service)
 	}
 	if !role.Origin {
 		own, err := table(role.Service)

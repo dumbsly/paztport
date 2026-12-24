@@ -4,7 +4,11 @@
 // Package deployer is the one service that holds the deploy credential. It has two operations. deployStaging
 // is reached on the route through ci. deployProd is reached only on the route that starts at approval, and
 // requires the facts a person approved: it compares the deployment it is asked for with them, and deploys
-// nothing when any differs.
+// nothing when any differs. Nor does it deploy to production an image it has not itself put on staging for the
+// same commit: what a person approves must be something the build produced.
+//
+// The service listens for the mesh alone, over mutual TLS. Started for the demo, it also lists its deployments
+// on a second, plain listener.
 package deployer
 
 import (
@@ -76,6 +80,20 @@ func (s *Service) Handler() (http.Handler, error) {
 	})
 }
 
+// Demo returns the demo's handler: GET /demo/deployments lists the deployments made so far, receipts included
+// and nothing secret. It is served on a listener of its own, apart from the mesh's.
+func (s *Service) Demo() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /demo/deployments", func(w http.ResponseWriter, _ *http.Request) {
+		deployments := s.Deployments()
+		if deployments == nil {
+			deployments = []Deployment{}
+		}
+		mesh.Write(w, mesh.JSON(http.StatusOK, deployments))
+	})
+	return mux
+}
+
 // Deployments returns the deployments made so far, in order.
 func (s *Service) Deployments() []Deployment {
 	s.mu.Lock()
@@ -90,6 +108,18 @@ func ReceiptOf(credential []byte, d Deployment) string {
 		mac.Write([]byte(field + "\n"))
 	}
 	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// staged reports whether the service has deployed the image digest to staging for commit.
+func (s *Service) staged(commit, digest string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, d := range s.deployments {
+		if d.Environment == Staging && d.Commit == commit && d.Digest == digest {
+			return true
+		}
+	}
+	return false
 }
 
 // deploy makes and records a deployment.
@@ -119,7 +149,9 @@ func (s *Service) deployStaging(_ context.Context, r mesh.Request) mesh.Answer {
 // deployProd deploys to production what a person approved, and nothing else. The request says what the
 // pipeline asks for now; the facts say what was approved, signed by approval and carried here unchanged. Each
 // value asked for must be the one approved, and the environment approved must be the one this operation deploys
-// to. The deployment is then made from the values compared, never from the body's bytes.
+// to. Then the image must be one this service put on staging for the same commit, which it does only for a
+// request that verified on ci's route: an approval of an image no build produced is refused, 409, though the
+// request and the facts agree. The deployment is made from the values compared, never from the body's bytes.
 func (s *Service) deployProd(_ context.Context, r mesh.Request) mesh.Answer {
 	var asked struct {
 		Requirement string `json:"requirement"`
@@ -142,6 +174,11 @@ func (s *Service) deployProd(_ context.Context, r mesh.Request) mesh.Answer {
 	}
 	if asked.Environment != Production {
 		return mesh.Denied()
+	}
+	if !s.staged(asked.Commit, asked.Digest) {
+		refusal := mesh.Failed(http.StatusConflict, "the image was not deployed to staging from a build of that commit")
+		refusal.Refused = "NOT_ON_STAGING"
+		return refusal
 	}
 	return s.deploy(Deployment{Environment: Production, Requirement: asked.Requirement, Commit: asked.Commit,
 		Digest: asked.Digest})

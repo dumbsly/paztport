@@ -11,8 +11,13 @@
 // its call to the deployer, and states what was approved as the facts. It does not compare the two itself: the
 // deployer, which holds the credential, does.
 //
-// None of the three endpoints is authenticated in this demo. A real one would know the pipeline by its identity
-// and the person by their sign-in.
+// The pipeline and the person's browser hold no mesh certificate, so the three endpoints are served over plain
+// HTTP, on a listener apart from the mesh, and none is authenticated: a limit of the demo. A real service would
+// know the pipeline by its identity and the person by their sign-in. The service's own calls to the deployer are
+// over mutual TLS, as every mesh call is.
+//
+// Started for the demo, the service also serves, on another listener, the last call it sent and an endpoint that
+// sends it again, which the demo's duplicate and wrong-peer attacks start from.
 package approval
 
 import (
@@ -77,6 +82,31 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /checks", s.open)
 	mux.HandleFunc("POST /checks/{id}/approve", s.approve)
 	mux.HandleFunc("POST /checks/{id}/deploy", s.deploy)
+	return mux
+}
+
+// Demo returns the demo's handler, served on a listener of its own:
+//
+//	GET  /demo/last-request  the last call the service sent the deployer, as it went; 404 before the first
+//	POST /demo/resend        sends that call again, unchanged, and answers with the deployer's status and body
+func (s *Service) Demo() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /demo/last-request", func(w http.ResponseWriter, _ *http.Request) {
+		sent, ok := s.hop.LastSent()
+		if !ok {
+			mesh.Write(w, mesh.Failed(http.StatusNotFound, "no call has been sent yet"))
+			return
+		}
+		mesh.Write(w, mesh.JSON(http.StatusOK, sent))
+	})
+	mux.HandleFunc("POST /demo/resend", func(w http.ResponseWriter, r *http.Request) {
+		answer, err := s.hop.Resend(r.Context())
+		if err != nil {
+			mesh.Write(w, mesh.Failed(http.StatusConflict, "no call could be sent again"))
+			return
+		}
+		mesh.Write(w, answer)
+	})
 	return mux
 }
 
@@ -170,7 +200,7 @@ func (s *Service) deploy(w http.ResponseWriter, r *http.Request) {
 
 // start calls the deployer's production operation with asked as the body and stated as the facts, and returns
 // the answer for the pipeline: 200 with the deployment when the deployer made it, and otherwise 502, with the
-// deployer's reason code where it gave one.
+// deployer's reason code or its own words where it gave either.
 func (s *Service) start(r *http.Request, asked, stated Deploy) mesh.Answer {
 	facts, err := intent.NewFacts(
 		intent.Str("requirement", stated.Requirement),
@@ -191,8 +221,12 @@ func (s *Service) start(r *http.Request, asked, stated Deploy) mesh.Answer {
 	}
 	var refusal struct {
 		Reason string `json:"reason"`
+		Error  string `json:"error"`
 	}
 	_ = json.Unmarshal(reply.Body, &refusal)
-	return mesh.JSON(http.StatusBadGateway, map[string]string{"error": "the deployment was not made",
-		"reason": refusal.Reason})
+	return mesh.JSON(http.StatusBadGateway, struct {
+		Error  string `json:"error"`
+		Reason string `json:"reason,omitempty"`
+		Detail string `json:"detail,omitempty"`
+	}{"the deployment was not made", refusal.Reason, refusal.Error})
 }
