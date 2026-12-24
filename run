@@ -25,8 +25,9 @@ Usage: ./run <command> [options]
   agents-mcp   Install the TypeScript SDK and the agents demo, set up demo keys, and start the demo page.
   test         The link, Java import and review path checks, the Java SDK and Java demo suites, a check
                of what the built jars carry, the TypeScript type checks and the TypeScript SDK and demo
-               suites, then gofmt, go vet, staticcheck and the Go SDK's suite, and gofmt, go vet, staticcheck,
-               the race-checked suite and the third-party list of the Envoy Gateway processor. No model.
+               suites, then gofmt, go vet, staticcheck and the Go SDK's suite, gofmt, go vet, staticcheck,
+               the race-checked suite and the third-party list of the Envoy Gateway processor, and the same
+               four checks of the req-to-deploy services. No model.
   test --container
                The same, in a container, so that only Docker and git are needed on the host: builds the image
                of the toolchains (poc-sdks/scripts/test.Dockerfile, cached after the first time), streams in
@@ -184,6 +185,18 @@ test_processor() (
   bash third-party.sh check
 )
 
+# The req-to-deploy services' checks: formatting, vet, staticcheck, then their tests under the race detector.
+# One test has the Java tools make the material, so it is given the JDK that runs them.
+test_req_to_deploy_services() (
+  cd poc-demos/req-to-deploy/services
+  local unformatted
+  unformatted="$(gofmt -l .)"
+  [ -z "$unformatted" ] || { printf 'gofmt would change:\n%s\n' "$unformatted"; exit 1; }
+  go vet ./...
+  staticcheck ./...
+  PAZTPORT_JAVA="$maven_java" go test -count=1 -race ./...
+)
+
 cmd_java_mesh() {
   need_java
   need_docker
@@ -332,6 +345,7 @@ cmd_test() {
   (cd poc-demos/req-to-deploy && npm test)
   PAZTPORT_JAVA_KEYRING="$test_keys/keyring.json" test_go
   test_processor
+  test_req_to_deploy_services
   echo "all suites passed"
 }
 
