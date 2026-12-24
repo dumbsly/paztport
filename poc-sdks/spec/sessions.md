@@ -390,6 +390,9 @@ An unsafe session is graded trust, not a refusal. In it:
 - The server does not verify calls, and does not attest results.
 - Every tool in `disabled` is refused with `UNSAFE_SESSION`; every other tool runs, ungated. A server's default
   list SHOULD hold every write tool: a tool left off it runs with no influence rule at all.
+- A server that acts on `influence` refuses a write into its trusted records with `UNSAFE_SESSION`, whether or not
+  its tool is in `disabled` ([influence.md](influence.md#over-mcp)). Which records a call writes can depend on its
+  arguments, so the reply's `disabled` cannot list every such call: a client learns of this refusal from the call.
 - A client that acts on influence counts every result as `local-untrusted`
   ([influence.md](influence.md#content-labels)).
 
@@ -406,7 +409,9 @@ The server decides each call in this order, verifying it only in an attested ses
    ([influence.md](influence.md#entries)).
 3. In an attested session, a write the server guards is decided by the extensions it acts on
    ([influence.md](influence.md#over-mcp) says how influence decides one). Anything else is allowed.
-4. In an unsafe session, or with no session, the tools in `disabled` are refused (`UNSAFE_SESSION`).
+4. In an unsafe session, or with no session, the tools in `disabled` are refused (`UNSAFE_SESSION`), and so is a
+   write that an extension the server acts on never allows there: for influence, a write into the server's trusted
+   records ([influence.md](influence.md#over-mcp)).
 
 A refusal is a result with `isError: true` and `_meta["paztport/verdict"]` the token of `{ "reason": <code> }`, and
 the tool does not run. An audit-mode server runs the call anyway, and its verdict adds `"audit": true`. A server

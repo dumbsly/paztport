@@ -272,7 +272,9 @@ when both of these hold:
   since, such as the responses to its own calls.
 
 `private` and `public` entries, and owners, do not count either way: they say whose data the request read, not who
-steered it. A request that fails the rule MAY still be served, but the record MUST NOT be written from it.
+steered it. A request that fails the rule MAY still be served, but the record MUST NOT be written from it. Over
+MCP a tool call cannot be served in part, so the call is refused, and an audit-mode server is the one exception to
+the MUST NOT ([Over MCP](#over-mcp)).
 
 | Chain passed the live order at this hop, every stamp naming `influence` | Influence holds `third-party` or `local-untrusted` | The record |
 |---|---|---|
@@ -313,7 +315,8 @@ decided by the owner-aware rule over what the handler read, as wherever nothing 
 written from the call. Listing a tool or endpoint in `disabled` remains the way to keep it out of unsafe sessions
 (tools in [sessions.md](sessions.md#unsafe-sessions), endpoints in [Over HTTP](sessions.md#over-http)). An MCP server
 decides a guarded write only for a call that verified ([sessions.md](sessions.md#the-server-decision)), so it decides
-none in an unsafe session, and in audit mode it notes a call that failed verification with the first failure's code and
+none in an unsafe session, where it refuses a write into its trusted records outright ([Over MCP](#over-mcp)), and in
+audit mode it notes a call that failed verification with the first failure's code and
 does not reach the decision: the second row is for HTTP services, whose handlers apply the rules, and the third row's
 MCP case says only that nothing is handed on.
 
@@ -335,8 +338,31 @@ then the owner-aware rule, over the client's influence, the items handed on from
 a call that failed verification too. The served classes only add facts: a client that fails to record a `private` or
 `third-party` label can't launder it past the rule. A served class carries no owner, so it counts as unknown.
 
+**A write into the server's trusted records.** A server that acts on `influence` decides a write into its own
+[trusted records](#trusted-records), once the call has verified in an attested session, by the trusted-records rule
+over the same influence as a public write: the items handed on from the call's blocks, plus every class the server
+has served in this session. The call is refused (`INFLUENCE_DENIED`) unless every stamp of the chain names
+`influence` and that influence holds no `third-party` and no `local-untrusted` content. The server MUST decide which
+of its records a call writes from what it would itself write, with the call's arguments resolved as it applies them,
+never from what the call says of itself: a path is judged as the file it lands on. A call that writes both to a
+public destination and into trusted records MUST pass both rules.
+
+A call in an unsafe session, or made before any handshake, never qualifies ([Trusted records](#trusted-records)),
+so there a server that acts on `influence` refuses a write into its trusted records with `UNSAFE_SESSION`, whether
+or not its tool is in `disabled` ([sessions.md](sessions.md#unsafe-sessions)).
+
 An MCP server in audit mode runs every call and notes its verdict, `INFLUENCE_DENIED` and `INFLUENCE_MISMATCH`
-included, as for every code ([Modes and refusals](verification.md#modes-and-refusals)).
+included, as for every code ([Modes and refusals](verification.md#modes-and-refusals)). That holds for a write into
+its trusted records too, in an attested session and an unsafe one alike: a tool call runs whole or not at all, so
+an audit-mode MCP server does not protect its trusted records. It notes the write it would have refused.
+
+`v5.json` pins the decision in `influence.trustedWrite`. A write into trusted records is allowed where every stamp
+names `influence` and the entries are `private` and `public` ones, someone else's `private` data among them; and
+refused where an entry is `third-party` or `local-untrusted`, though the `private` data beside it is the destination
+owner's own, where a block is a pass-along block or an origin's does not name `influence`, and where the server
+served a `third-party` class the client did not record. A call that is also a public write is refused where either
+rule refuses it. An item that is not an entry is `INFLUENCE_MISMATCH` before the rule, and with nothing handed on
+the rule reads the classes served.
 
 **The client's local gate** ([MCP profile](README.md#the-mcp-profile)) applies the owner-aware rule to its own
 tools' writes into a folder whose destination is `public`, over the session's classes plus `private` when the call
