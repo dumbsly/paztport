@@ -148,6 +148,10 @@ install_ts_demo() {
   (cd poc-demos/agents-mcp && npm install --no-audit --no-fund)
 }
 
+install_req_to_deploy() {
+  (cd poc-demos/req-to-deploy && npm install --no-audit --no-fund)
+}
+
 report_ollama() {
   if curl -s -m 2 -o /dev/null http://localhost:11434; then
     echo "ollama: reachable at http://localhost:11434 (pi picks its provider; this script never does)"
@@ -318,11 +322,14 @@ cmd_test() {
   "$maven_java" -jar poc-sdks/java/tools/keygen/target/keygen.jar "$test_keys" gateway orders payment search --tls-only operator responder --org shop >/dev/null
   install_ts_sdk
   install_ts_demo
-  # Type-check both workspaces first: vitest strips types, so type-level guards hold only under tsc.
+  install_req_to_deploy
+  # Type-check the workspaces first: vitest strips types, so type-level guards hold only under tsc.
   (cd poc-sdks/typescript && npm run -s check)
   (cd poc-demos/agents-mcp && npm run -s check)
+  (cd poc-demos/req-to-deploy && npm run -s check)
   (cd poc-sdks/typescript && PAZTPORT_JAVA_KEYRING="$test_keys/keyring.json" npm test)
   (cd poc-demos/agents-mcp && npm test)
+  (cd poc-demos/req-to-deploy && npm test)
   PAZTPORT_JAVA_KEYRING="$test_keys/keyring.json" test_go
   test_processor
   echo "all suites passed"

@@ -1,0 +1,10 @@
+# The agent's routes: what it may call at the three MCP servers. It reads the ticket and the pages, reads the
+# repository, and proposes a change on a branch. No route names repo's merge_pull_request, and none leaves these
+# three servers: the build and the deploy belong to the mesh policy (../mesh/paths.yaml).
+paths:
+  - [session, pi, "mcp:jira.getJiraIssue"]
+  - [session, pi, "mcp:confluence.getConfluencePage"]
+  - [session, pi, "mcp:repo.get_file_contents"]
+  - [session, pi, "mcp:repo.create_branch"]
+  - [session, pi, "mcp:repo.push_files"]
+  - [session, pi, "mcp:repo.create_pull_request"]

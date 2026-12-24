@@ -1,0 +1,16 @@
+{
+  "operations": [
+    {
+      "method": "POST",
+      "name": "deployStaging",
+      "template": "/deployments/staging"
+    },
+    {
+      "method": "POST",
+      "name": "deployProd",
+      "template": "/deployments/production"
+    }
+  ],
+  "service": "deployer",
+  "v": 1
+}

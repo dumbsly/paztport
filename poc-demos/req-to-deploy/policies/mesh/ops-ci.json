@@ -1,0 +1,11 @@
+{
+  "operations": [
+    {
+      "method": "POST",
+      "name": "build",
+      "template": "/builds"
+    }
+  ],
+  "service": "ci",
+  "v": 1
+}

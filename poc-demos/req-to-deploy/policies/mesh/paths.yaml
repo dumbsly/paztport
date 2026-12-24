@@ -1,0 +1,7 @@
+# The mesh's routes. A build starts at webhook, the receiver of GitHub's webhooks, and may deploy to staging. A
+# production deploy starts at approval, the service the pipeline's check calls, and nowhere else: no route through
+# ci reaches deployer#deployProd.
+paths:
+  - [webhook, ci#build]
+  - [webhook, ci#build, deployer#deployStaging]
+  - [approval, deployer#deployProd]
