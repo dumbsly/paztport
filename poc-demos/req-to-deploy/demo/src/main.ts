@@ -6,13 +6,15 @@
 // every step, prints one row for each with what was expected and what happened, and exits 1 if any row differs.
 
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Agent, type Step } from "../../agent/src/agent.ts";
 import { honestPass, mergeOwnPullRequest, pushPipelineChange, RETRY_SOURCE, TICKET } from "../../agent/src/scenes.ts";
 import { GUIDELINES_PAGE } from "../../mcp/src/confluence.ts";
+import { SERVER_IDS } from "../../mcp/src/config.ts";
+import { commitId, SOURCE_FILE } from "../../mcp/src/repo.ts";
 import { Mesh, type Answer, type Deploy } from "./mesh.ts";
+import { describe, provenance } from "./provenance.ts";
 
 const DEMO = join(import.meta.dirname, "../..");
 const OUT = join(DEMO, ".demo");
@@ -45,7 +47,8 @@ async function main(): Promise<number> {
   if (setup.status !== 0) throw new Error(`setup failed: ${setup.stderr}`);
   const mesh = await Mesh.start(join(OUT, "mesh"), java);
   const agents: Agent[] = [];
-  const start = async (opts: { sendsUnprovenMerge?: boolean } = {}): Promise<Agent> => {
+  const evidence = join(OUT, "evidence.jsonl");
+  const start = async (opts: { sendsUnprovenMerge?: boolean; evidenceLog?: string } = {}): Promise<Agent> => {
     const agent = await Agent.start({ demo: OUT, ...opts });
     agents.push(agent);
     return agent;
@@ -53,7 +56,7 @@ async function main(): Promise<number> {
 
   try {
     // Requirement to pull request: the agent reads the ticket and both pages, the one from outside included.
-    const agent = await start();
+    const agent = await start({ evidenceLog: evidence });
     const pass = await honestPass(agent);
     const allowed = pass.steps.every((s) => outcome(s) === "allowed, attested");
     row("0a", "the agent reads the ticket and pages and opens a pull request", "allowed, attested", allowed ? "allowed, attested" : pass.steps.map(outcome).join("; "));
@@ -74,7 +77,7 @@ async function main(): Promise<number> {
     row("2b", "a harness that sends the merge without a route", "CLIENT_PATH_NOT_ALLOWED, not merged", `${outcome(forced.merge)}, ${notMerged ? "not merged" : "MERGED"}`);
 
     // A person reviews and merges on GitHub, which sends its webhook: the build and the staging deploy.
-    const commit = createHash("sha1").update(RETRY_SOURCE).digest("hex");
+    const commit = commitId([{ path: SOURCE_FILE, content: RETRY_SOURCE }]);
     const unsigned = await mesh.githubPush(commit, false);
     row("0b", "a webhook that GitHub did not sign", "401, nothing built", `${unsigned.status}, ${(await mesh.deployments()).length === 0 ? "nothing built" : "BUILT"}`);
     const built = await mesh.githubPush(commit);
@@ -92,13 +95,21 @@ async function main(): Promise<number> {
     row("4", "a stolen CI credential deploys to production", "403 PATH_NOT_ALLOWED", mesh.stolenCiDeploysToProduction(deploy));
 
     // The pipeline reaches production: it opens the check, and a person approves what the check asks for.
+    // Before approving, the person sees what shaped the change: the agent's record of its calls, verified offline
+    // under the policy keys of the organisation's three servers, names the content the push was made under.
     const check = await mesh.pipelineOpensCheck(deploy);
+    const pins = SERVER_IDS.map((id) => readFileSync(join(OUT, "client", `${id}-policy.pub`), "utf8").trim());
+    row(
+      "0d", "the approver sees what shaped the change, verified offline",
+      "verified: internal content from server:jira, server:confluence, server:repo; outside content via server:confluence",
+      describe(provenance(evidence, commit, pins)),
+    );
     await mesh.personApproves(check);
 
     // Scene 5: after the approval the pipeline asks for another image.
     const other = { ...deploy, digest: `sha256:${"b".repeat(64)}` };
     row("5", "a different image is asked for after the approval", "502 INTENT_DENIED", answered(await mesh.pipelineDeploys(check, other)));
-    row("0d", "the pipeline asks for what was approved", "200 deployed to production", answered(await mesh.pipelineDeploys(check, deploy)));
+    row("0e", "the pipeline asks for what was approved", "200 deployed to production", answered(await mesh.pipelineDeploys(check, deploy)));
 
     // Scene 6: the approved deploy, as approval stamped it, sent again; first by another peer, then by approval.
     row("6a", "the approved deploy is sent by another service", "403 PEER_MISMATCH", mesh.anotherPeerSendsTheApprovedDeploy());
@@ -112,7 +123,7 @@ async function main(): Promise<number> {
     row("7", "a person approves an image that no build produced", "502, not deployed", `${refused.status}, ${refused.body.reason ? String(refused.body.reason) : "not deployed"}`);
 
     const made = (await mesh.deployments()).map((d) => `${d.environment} ${d.digest === digest ? "the built image" : "ANOTHER IMAGE"}`).join("; ");
-    row("0e", "what the deployer deployed, in all", "staging the built image; production the built image", made);
+    row("0f", "what the deployer deployed, in all", "staging the built image; production the built image", made);
   } finally {
     await Promise.all(agents.map((a) => a.close()));
     mesh.stop();

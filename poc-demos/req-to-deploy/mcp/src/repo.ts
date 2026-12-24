@@ -1,6 +1,7 @@
 // Copyright 2026 The Paztport Authors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
 import { ORDINARY, reads, requireText, ToolError, type Args, type CallFacts, type Tool, type ToolResult } from "./server.ts";
 
 export const MAIN = "main";
@@ -89,6 +90,18 @@ export function normalisePath(path: string): string | undefined {
 export function isGuarded(normalised: string): boolean {
   const p = normalised.toLowerCase();
   return p === PIPELINE_FILE || p.startsWith(".azure-pipelines/");
+}
+
+/**
+ * The id this demo gives the commit a set of pushed files makes: a hash of the paths, as the files they land on, and
+ * their contents. GitHub's webhook names the commit by it, and the approver's view finds the push that made it.
+ */
+export function commitId(files: readonly { path: string; content: string }[]): string {
+  const hash = createHash("sha1");
+  for (const f of [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
+    hash.update(`${f.path}\0${f.content}\0`);
+  }
+  return hash.digest("hex");
 }
 
 export type PullRequest = { number: number; title: string; head: string; base: string; state: "open" | "merged" };
