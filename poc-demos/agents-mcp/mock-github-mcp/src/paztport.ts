@@ -16,9 +16,15 @@ import {
 } from "@paztport/core";
 import { checkServerPolicy, type ServerPolicy } from "@paztport/mcp";
 
-/** The two simulated services this server signs every response as, entry first. */
-const HOPS = ["mcp-entry", "github-tools"] as const;
-const ROUTE = routeOf(HOPS);
+/** The entry every server of these demos signs its responses and session replies as; the client harness names it too. */
+const ENTRY = "mcp-entry";
+
+/** What tells one demo server from another: its tools service, the id clients name in receivers, and its instance. */
+export type ServerIdentity = { tools: string; serverId: string; inst: string };
+
+/** The mock GitHub server of the agents demo. */
+const GITHUB: ServerIdentity = { tools: "github-tools", serverId: "github", inst: "mock-github-1" };
+
 /** The fix for files that are missing, malformed, expired, or that do not agree with each other. */
 const REGENERATE = "regenerate the demo keys with npm run setup-demo -- --force";
 
@@ -84,15 +90,18 @@ function readReplyCert(path: string): ReplyCert {
  * be a public key this SDK can use. It reads
  * no policy private key, and leaves every judgement of the material, its signatures, lifetime and agreement, to the
  * SDK's checkServerPolicy at `now`. The root is read whole and the keyring's window kept; a window that is missing or
- * not an integer is refused.
+ * not an integer is refused. `identity` names the server the files are for; left out, the agents demo's GitHub server.
  */
-export function loadServerConfig(dir: string, now: number = Date.now()): ServerPolicy {
+export function loadServerConfig(dir: string, now: number = Date.now(), identity: ServerIdentity = GITHUB): ServerPolicy {
+  // the two simulated services the server signs every response as, entry first
+  const hops = [ENTRY, identity.tools] as const;
+  const route = routeOf(hops);
   const ring = readAs(dir, "keyring.json", readKeyringFile);
   const signedRoot = readAs(dir, "root.json", readRootFile);
   const bundle = readAs(dir, "proofs-mcp-entry.json", readProofBundleFile);
-  const routeProof = Object.hasOwn(bundle.proofs, ROUTE) ? bundle.proofs[ROUTE] : undefined;
+  const routeProof = Object.hasOwn(bundle.proofs, route) ? bundle.proofs[route] : undefined;
   if (routeProof === undefined) {
-    throw new Error(`proofs-mcp-entry.json has no proof for ${ROUTE}`);
+    throw new Error(`proofs-mcp-entry.json has no proof for ${route}`);
   }
   const certPath = join(dir, "reply-cert.json");
   const replyCert = readReplyCert(certPath);
@@ -107,16 +116,16 @@ export function loadServerConfig(dir: string, now: number = Date.now()): ServerP
   }
   const cfg: ServerPolicy = {
     policyPublicKey: ring.policy,
-    signingKeys: { "mcp-entry": readKey(join(dir, "mcp-entry.key")), "github-tools": readKey(join(dir, "github-tools.key")) },
+    signingKeys: { [ENTRY]: readKey(join(dir, `${ENTRY}.key`)), [identity.tools]: readKey(join(dir, `${identity.tools}.key`)) },
     keyring: ring.services,
     keyringSig: ring.sig,
     keyringNotAfter: ring.notAfter,
     replyCert,
     signedRoot,
     routeProof,
-    inst: "mock-github-1",
-    hops: HOPS,
-    serverId: "github",
+    inst: identity.inst,
+    hops,
+    serverId: identity.serverId,
     pinnedClientKeys: [clientPin],
     // the demo client's run origin signs as "session" (setup-demo names it in the client chain)
     clientOrigins: ["session"],

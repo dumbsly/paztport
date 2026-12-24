@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["test", "vitest.config.ts"]
+  "include": ["mcp/src", "agent/src", "scripts", "test", "vitest.config.ts"]
 }
