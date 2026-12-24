@@ -80,10 +80,14 @@ export type ReasonCode =
   | "INFLUENCE_MISMATCH"
   /**
    * No check of the live order: the every-stamp rule or the owner-aware rule refused a public write, in a server's
-   * decision on a call or in the client's local gate.
+   * decision on a call or in the client's local gate, or the trusted-records rule refused an MCP server's write into
+   * its trusted records.
    */
   | "INFLUENCE_DENIED"
-  /** No check of the live order: in an unsafe session, the call reached an endpoint or tool disabled there. 403. */
+  /**
+   * No check of the live order: in an unsafe session, the call reached an endpoint or tool disabled there (403), or
+   * would have written a trusted record of an MCP server that acts on influence.
+   */
   | "UNSAFE_SESSION"
   /** No check of the live order: the client's local gate refused a path or program outside the signed rules. */
   | "SCOPE_DENIED"

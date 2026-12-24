@@ -93,7 +93,7 @@ describe("loadServerConfig", () => {
     expect(reply.serverKeyringNotAfter).toBe(cfg.keyringNotAfter);
     // the response is attested by handleToolCall, the one place that records the class it serves
     const params = client.callParams(CALL.name, CALL.args, [], { rid: CALL.rid, callId: CALL.callId });
-    const out = await srv.handleToolCall(params, { isWrite: false, publicDestination: false }, "enforce", () => ({ result: RESULT, cls: "public" }));
+    const out = await srv.handleToolCall(params, { isWrite: false, publicDestination: false, trustedRecord: false }, "enforce", () => ({ result: RESULT, cls: "public" }));
     expect(out.verdict).toBe("OK");
     expect(srv.session()!.served).toEqual(new Set(["public"]));
     const v = client.verify(out.result, { rid: CALL.rid, callId: CALL.callId }, reply.serverKeyring, reply.serverRoot!);

@@ -14,8 +14,8 @@ certificates, which the JDK signs.
 `paztport-core` implements protocol version 5 as the [spec](../spec/README.md) defines it, with no transport. It
 replays `spec/vectors/v5.json` but the sections that belong to the
 [MCP profile](../spec/README.md#the-mcp-profile) (`recordedLocalStep`, `responseAttestation`, `sessionParams`,
-`sessionResult`, `bindMcpCall` and `bindResult`), `influence.response`, and the `influence.request` cases whose
-`served` is not empty, which record the extension over MCP; `json.json` but its `jcs` section and the MCP profile's
+`sessionResult`, `bindMcpCall` and `bindResult`), `influence.response`, `influence.trustedWrite`, and the
+`influence.request` cases whose `served` is not empty, which record the extension over MCP; `json.json` but its `jcs` section and the MCP profile's
 `bindings` (`toolsCall`, `result` and `localTool`); and `events.json` and `ed25519.json` in full.
 `paztport-http` speaks version 5 over HTTP and replays `spec/vectors/http-v5.json`, every section, and the `http`
 cases of `json.json`'s `bindings`. `paztport-spring` is the Spring Boot starter over `paztport-http`.
@@ -241,9 +241,9 @@ names it, so the verifier carries influence's items without reading them.
 `v5.json`'s member `influence` pins these functions: its replay calls
 `InfluenceEntry.parse` (`entries`), `ContentLabel.parse` (`labels`),
 `InfluenceRule` (`rule`), `Influence.decide` (the `request` cases whose `served` is
-empty) and `Influence.recordedCallReason` (`recordedCall`). `influence.response` and
-the `request` cases whose `served` is not empty are the extension over MCP, which Java
-does not implement.
+empty) and `Influence.recordedCallReason` (`recordedCall`). `influence.response`,
+`influence.trustedWrite` and the `request` cases whose `served` is not empty are the
+extension over MCP, which Java does not implement.
 
 ### The extension `intent`
 

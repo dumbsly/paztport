@@ -356,13 +356,17 @@ included, as for every code ([Modes and refusals](verification.md#modes-and-refu
 its trusted records too, in an attested session and an unsafe one alike: a tool call runs whole or not at all, so
 an audit-mode MCP server does not protect its trusted records. It notes the write it would have refused.
 
-`v5.json` pins the decision in `influence.trustedWrite`. A write into trusted records is allowed where every stamp
+The decision is made before the tool runs, for a public write and a trusted record alike, so it reads what the call
+held when it arrived and what the server served before it, not what the tool reads while it runs. A tool that reads
+content and writes from it in one call is not judged on that read.
+
+`v5.json` pins the decision on a call that verified in `influence.trustedWrite`. A write into trusted records is allowed where every stamp
 names `influence` and the entries are `private` and `public` ones, someone else's `private` data among them; and
 refused where an entry is `third-party` or `local-untrusted`, though the `private` data beside it is the destination
 owner's own, where a block is a pass-along block or an origin's does not name `influence`, and where the server
 served a `third-party` class the client did not record. A call that is also a public write is refused where either
 rule refuses it. An item that is not an entry is `INFLUENCE_MISMATCH` before the rule, and with nothing handed on
-the rule reads the classes served.
+the record is not written ([What the rules read](#what-the-rules-read)).
 
 **The client's local gate** ([MCP profile](README.md#the-mcp-profile)) applies the owner-aware rule to its own
 tools' writes into a folder whose destination is `public`, over the session's classes plus `private` when the call

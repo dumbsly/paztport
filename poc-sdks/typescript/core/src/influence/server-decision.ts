@@ -3,7 +3,7 @@
 
 import type { StampItems } from "../verify/extensions.ts";
 import type { InfluenceClass } from "./influence.ts";
-import { guardedWriteRefused, type InfluenceFact } from "./influence-rule.ts";
+import { guardedWriteRefused, shapedOnlyByTrusted, type InfluenceFact } from "./influence-rule.ts";
 import { readRequestInfluence } from "./request.ts";
 
 /**
@@ -21,14 +21,23 @@ function contextInfluence(request: readonly InfluenceFact[], served: Iterable<In
  * The server decision, steps 2 and 3), given `stamps`, the items the verifier handed on under `influence`, one entry
  * per stamp in chain order. First every item must read as an entry: one that does not gives readRequestInfluence's
  * code, with the signer of the first block holding one, for the operator's log, since the code names no one. Only
- * then is a write to a public destination decided, by the every-stamp rule and then the owner-aware rule over the
- * entries and the classes `served` in the session (spec influence.md, Over MCP); anything else is allowed.
+ * then are the call's writes decided, over the entries and the classes `served` in the session (spec influence.md,
+ * Over MCP): a write into the server's trusted records by the trusted-records rule, which a chain must have been
+ * handed on, every stamp of it name influence and no untrusted content be held to pass; a write to a public
+ * destination by the every-stamp rule and then the owner-aware rule. With no stamp handed on a public write is
+ * decided over what the server served, and a trusted record is never written (What the rules read). A call that is both must pass both: today the first rule refuses whatever the second does, and
+ * both are applied so that neither depends on the other staying so. Anything else is allowed.
  */
 export function decideVerifiedCall(
   stamps: readonly StampItems[],
   opts: {
     isWrite: boolean;
     publicDestination: boolean;
+    /**
+     * Whether the call writes into the server's trusted records: the server's own word, from what it would write
+     * with the call's arguments resolved as it applies them. Such a call is a write whatever `isWrite` says.
+     */
+    trustedRecord: boolean;
     /** Every class of a result this server has returned in the session, verified or not. */
     served: Iterable<InfluenceClass>;
     destinationOwner?: string;
@@ -38,10 +47,23 @@ export function decideVerifiedCall(
   if (!read.reads) {
     return { verdict: read.reason, signer: read.signer };
   }
-  if (!opts.isWrite || !opts.publicDestination) {
+  const publicWrite = (opts.isWrite || opts.trustedRecord) && opts.publicDestination;
+  if (!opts.trustedRecord && !publicWrite) {
     return { verdict: "OK" };
   }
   const facts = contextInfluence(read.entries, opts.served);
-  const refused = guardedWriteRefused(read.everyStampNames, facts, opts.destinationOwner);
+  const refused =
+    (opts.trustedRecord && !(stamps.length > 0 && read.everyStampNames && shapedOnlyByTrusted(facts))) ||
+    (publicWrite && guardedWriteRefused(read.everyStampNames, facts, opts.destinationOwner));
   return { verdict: refused ? "INFLUENCE_DENIED" : "OK" };
+}
+
+/**
+ * The decision of a server that acts on influence on a call it did not verify because the session is unsafe or
+ * there is none (spec influence.md, Over MCP): such a call never qualifies to write a trusted record, so a write
+ * into the server's trusted records is refused, whether or not its tool is disabled when unsafe. Anything else is
+ * left to the server's gate (decideServerCall).
+ */
+export function decideUnattestedCall(opts: { trustedRecord: boolean }): "OK" | "UNSAFE_SESSION" {
+  return opts.trustedRecord ? "UNSAFE_SESSION" : "OK";
 }

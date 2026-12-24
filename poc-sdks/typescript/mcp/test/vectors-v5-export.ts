@@ -63,6 +63,12 @@ const NONCHARACTER_CASE = "a call id holding a noncharacter";
 /** The influence.request cases whose hop's block only requires influence, as the verifier hands it on. */
 const PASS_ALONG = "a pass-along block (as the hand-over gives it: items null)";
 const PASS_ALONG_WRITE = `${PASS_ALONG}, a write`;
+/** The influence.trustedWrite case the owner-aware rule would allow as a public write. */
+const TRUSTED_WRITE_OWN_DATA = "untrusted content and the destination owner's own private data";
+/** The influence.trustedWrite case with nothing handed on, which a public write's rules would allow. */
+const TRUSTED_WRITE_NO_STAMPS = "no stamps";
+/** The influence.trustedWrite case only the classes the server served refuse. */
+const TRUSTED_WRITE_SERVED = "a third-party class served that the client did not record";
 /** The recordedLocalStep cases whose hop's block is the empty block, its origin's holding a private entry. */
 const PRIVATE_ORIGIN_EMPTY_HOP = "a write into a public folder, a private entry in the origin's block and the hop's block empty";
 /** The responseAttestation case whose token writes the attestation's members out of JCS order (see checkTokens). */
@@ -186,13 +192,17 @@ const ABOUT =
   "`write` whether the call writes to a public destination; `stamps` [] is nothing handed on (influence.md, What " +
   "the rules read), where the every-stamp rule has no stamp to read and does not refuse, and everyStampNames is " +
   "recorded true; an item that does not read as an entry is INFLUENCE_MISMATCH before any rule, and everyStampNames " +
-  "is then null; response, {name, reason, stamps, src, resultHash, expected: {entries}}, the entries a client that " +
+  "is then null; trustedWrite, {name, stamps, served, publicWrite, destinationOwner, expected: {reason}}, what such " +
+  "a server decides for a verified call that writes into its trusted records, by the trusted-records rule over the " +
+  "same stamps and served classes, and by the public write's rules too where `publicWrite` is true; with `stamps` [] " +
+  "no chain was handed on and the record is never written; " +
+  "response, {name, reason, stamps, src, resultHash, expected: {entries}}, the entries a client that " +
   "acts on influence adds for a response over MCP: the case hands the core check's result `reason` and `stamps`, what the " +
   "response's blocks hold under influence, one per stamp, both to the implementation, which takes labels only when " +
   "the reason is OK (for a result no check ran on, as in an unsafe session, `reason` is null, and `stamps` then " +
   "null); and recordedCall, in recordedCall's shape, at a verifier that acts on influence and reads the " +
   "items once the offline order gives OK, before a call is held to its session's limits. " +
-  "response, and the request cases whose `served` is not empty, record the MCP rule (every block of an MCP response " +
+  "response, trustedWrite, and the request cases whose `served` is not empty, record the MCP rule (every block of an MCP response " +
   "chain names influence; the classes an MCP server served in its session), so they are for an implementation that " +
   "acts on influence and implements the MCP profile; entries, labels, rule, recordedCall and the request cases " +
   "whose `served` is [] are the extension's alone. " +
@@ -693,6 +703,7 @@ function influenceSection(run: {
   const [THIRD_PARTY, PRIVATE_ALICE] = run.SESSION_ENTRIES as [Item, Item];
   const PRIVATE_BOB = { cls: "private", src: "github:acme/app#7", h: "h3", owner: "bob" };
   const PUBLIC = { cls: "public", src: "web:docs.example.org", h: "h4" };
+  const LOCAL_UNTRUSTED = { cls: "local-untrusted", src: "local:notes.txt", h: "h5" };
 
   // An item on a request's block, read as an entry (influence.md, Entries).
   const entryCase = (name: string, item: JsonValue, reads: boolean) => {
@@ -775,7 +786,7 @@ function influenceSection(run: {
       destinationOwner: o.destinationOwner === undefined ? "alice" : o.destinationOwner,
     };
     const decided = decideVerifiedCall(stamps, {
-      isWrite: c.write, publicDestination: c.write, served: c.served,
+      isWrite: c.write, publicDestination: c.write, trustedRecord: false, served: c.served,
       ...(c.destinationOwner === null ? {} : { destinationOwner: c.destinationOwner }),
     });
     const read = readRequestInfluence(stamps);
@@ -823,6 +834,47 @@ function influenceSection(run: {
     requestCase("no stamps, the classes served refusing it", [], { served: ["third-party", "private"] }, denied),
   ];
 
+  // What an attested MCP server that acts on influence decides for a call that writes into its trusted records
+  // (influence.md, Over MCP): the trusted-records rule over the items handed on and the classes it served, and the
+  // public write's rules too where `publicWrite` says the call is also one.
+  const trustedWriteCase = (
+    name: string, stamps: StampItems[], o: { served?: InfluenceFact["cls"][]; publicWrite?: boolean; destinationOwner?: string },
+    reason: "OK" | "INFLUENCE_DENIED" | "INFLUENCE_MISMATCH",
+  ) => {
+    const c = { name, stamps, served: o.served ?? [], publicWrite: o.publicWrite ?? false, destinationOwner: o.destinationOwner ?? "alice" };
+    const decided = decideVerifiedCall(stamps, {
+      isWrite: true, publicDestination: c.publicWrite, trustedRecord: true, served: c.served, destinationOwner: c.destinationOwner,
+    });
+    check(`influence trusted write ${name}`, decided.verdict, reason);
+    return { ...c, expected: { reason } };
+  };
+  const trustedWrite = [
+    trustedWriteCase("every stamp names it and no entry", hop([]), {}, "OK"),
+    // whose data the call read does not count, only who steered it
+    trustedWriteCase("private and public entries, someone else's private data among them", hop([PRIVATE_BOB, PRIVATE_ALICE, PUBLIC]), {}, "OK"),
+    trustedWriteCase("a third-party entry", hop([THIRD_PARTY]), {}, "INFLUENCE_DENIED"),
+    trustedWriteCase("a local-untrusted entry", hop([LOCAL_UNTRUSTED]), {}, "INFLUENCE_DENIED"),
+    // the owner-aware rule would allow a public write of this: the trusted-records rule does not read owners
+    trustedWriteCase(TRUSTED_WRITE_OWN_DATA, hop([THIRD_PARTY, PRIVATE_ALICE]), {}, "INFLUENCE_DENIED"),
+    trustedWriteCase("a pass-along block (as the hand-over gives it: items null)", hop(null), {}, "INFLUENCE_DENIED"),
+    trustedWriteCase(
+      "an origin block that does not name it, the caller's entries trusted",
+      [{ svc: "session", items: null }, { svc: "pi", items: [PRIVATE_ALICE, PUBLIC] }], {}, "INFLUENCE_DENIED",
+    ),
+    // a served class only adds facts: a client that did not record what it was served cannot launder it
+    trustedWriteCase(TRUSTED_WRITE_SERVED, hop([]), { served: ["third-party"] }, "INFLUENCE_DENIED"),
+    trustedWriteCase("private and public classes served, no entry", hop([]), { served: ["private", "public"] }, "OK"),
+    trustedWriteCase("also a public write, nothing untrusted and someone else's private data", hop([PRIVATE_BOB]), { publicWrite: true }, "OK"),
+    trustedWriteCase(
+      "also a public write, untrusted content and the destination owner's own private data",
+      hop([THIRD_PARTY, PRIVATE_ALICE]), { publicWrite: true }, "INFLUENCE_DENIED",
+    ),
+    trustedWriteCase("an item that is not an entry", hop([run.A_LABEL]), {}, "INFLUENCE_MISMATCH"),
+    // nothing handed on: no chain passed the live order here, so the record is never written, though a public
+    // write with no stamps is decided over what the server served (influence.request, "no stamps")
+    trustedWriteCase(TRUSTED_WRITE_NO_STAMPS, [], {}, "INFLUENCE_DENIED"),
+  ];
+
   // What a caller that acts on influence adds for a response over MCP: `reason` is the core check's result, and
   // `stamps` what the response's blocks hold under influence, one per stamp, as the hand-over gives it on OK.
   const SRC = "server:github";
@@ -860,7 +912,7 @@ function influenceSection(run: {
     "OK", "INFLUENCE_MISMATCH", "INFLUENCE_MISMATCH", "OUTSIDE_SESSION",
   ]);
 
-  return { entries: entryItems, labels, rule, request, response, recordedCall: [run.recordedCall] };
+  return { entries: entryItems, labels, rule, request, trustedWrite, response, recordedCall: [run.recordedCall] };
 }
 
 export function buildVectors(): Record<string, unknown> {

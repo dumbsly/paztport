@@ -190,7 +190,8 @@ operation in an `rcv`.
   its calls carry. Only an attested session whose reply lists every required name lets it make calls, unless the
   requirement's `continueWithout` switch is set, and then its calls carry no `requires` for a name it could not get.
 - **The server's gate.** `decideServerCall` is the gate no extension decides: in an unsafe session, or with no
-  handshake yet, the tools disabled when unsafe are refused, and every other call is allowed.
+  handshake yet, the tools disabled when unsafe are refused, and every other call is allowed. A server that acts on
+  `influence` first refuses there a write into its trusted records (`decideUnattestedCall`, below).
   `sanitiseVerdictReason` makes a server's refusal reason safe to show, since it reaches the model.
 - **Stamping names.** `mintOrigin` takes the origin name as `svc`, which the policy and its receivers' allowed
   origins must carry too, and the block the origin commits to. `mintOrigin` and `stampToolCall` refuse a signing
@@ -219,7 +220,11 @@ package's exports imports from it, so the core's verifier carries influence's it
 - **The server's decision.** `decideVerifiedCall(stamps, opts)` is the decision of a server that acts on
   `influence` on a call that verified in an attested session: first every item must read as an entry
   (`INFLUENCE_MISMATCH`), then a write to a public destination is decided by `guardedWriteRefused` over the entries
-  and the classes the server served in the session (`INFLUENCE_DENIED`); anything else is allowed.
+  and the classes the server served in the session (`INFLUENCE_DENIED`), and a write into the server's trusted
+  records, which the server names with the fact `trustedRecord`, by the trusted-records rule over the same: every
+  stamp names `influence` and `shapedOnlyByTrusted` holds. Anything else is allowed. `decideUnattestedCall` is such a
+  server's decision in an unsafe session, or with none: a write into its trusted records is refused
+  (`UNSAFE_SESSION`), whatever the tools disabled when unsafe.
 - **What a response adds.** `labelOf` reads one item as a label: an object with exactly a known `cls` and a string
   `cid`, and an optional non-empty string `owner`, or it throws. `responseEntries(reason, stamps, src, resultHash)`
   turns a response over MCP into the entries a client that acts on `influence` adds: when the response check gave
@@ -281,7 +286,8 @@ item check and the decision on a guarded write, the label and `requires` on a re
 Without `influence` it attests with empty blocks, and past verification decides only by the unsafe-session list.
 `handleToolCall`, which a server calls for each `tools/call`, checks the call's chain in an attested session; at a
 server that acts on `influence`, decides a call that verified with `decideVerifiedCall`, sending the signer of a block
-whose item does not read to its `warn`; then applies `decideServerCall`; refuses with `refusedToolResult` in enforce, or
+whose item does not read to its `warn`, and a call in an unsafe session with `decideUnattestedCall`; then applies
+`decideServerCall`; refuses with `refusedToolResult` in enforce, or
 notes the verdict on the result in audit; runs the tool, and attests the result of a call that verified. A verified call
 whose hand-over lacks `influence` at a server that acts on it is a fault in this SDK, not in the call, so
 `handleToolCall` throws rather than refuse it. The tool's `run` returns a `ToolRun`: its result and `cls`, the class of

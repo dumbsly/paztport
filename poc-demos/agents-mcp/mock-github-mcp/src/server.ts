@@ -75,7 +75,8 @@ export function createGithubServer(opts: GithubServerOptions): { handle(message:
   async function callTool(name: string, params: Record<string, unknown>): Promise<CallToolResult> {
     const tool = tools.get(name)!;
     const args = isObject(params.arguments) ? params.arguments : {};
-    const facts = { isWrite: tool.kind === "write", publicDestination: isPublic(state, args) };
+    // This mock keeps no trusted records: none of its tools writes one.
+    const facts = { isWrite: tool.kind === "write", publicDestination: isPublic(state, args), trustedRecord: false };
     const sess = mode !== "off" ? server?.session() : undefined;
     const execute = (): { result: CallToolResult; detail: ReturnType<GithubTool["run"]> } => {
       const detail = tool.run(state, args);

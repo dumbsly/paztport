@@ -260,7 +260,7 @@ the two sides first open a **session**, exchanging their signed roots and keyrin
 The session is **attested** when the side that receives the calls pinned the
 sender's policy key in advance, the sender's root and keyring verify under it, and
 both sides' are current; otherwise it is **unsafe**, and the receiving side verifies
-nothing and serves only what it has not disabled. Between organisations the
+nothing, serves only what it has not disabled and writes no trusted record from a call. Between organisations the
 receiving side is the **partner**, and in an attested session the sender's last
 internal service, its **egress**, puts one stamp of its own in place of the internal
 chain, so the partner never sees the internal route.
@@ -593,7 +593,8 @@ fails in any other. The receiving side opens an attested session only when the
 sender's policy key is one it pinned in advance, the sender's root and keyring
 verify under that key, and both sides' roots and keyrings are current. Otherwise the
 session is unsafe: graded trust, not a refusal, in which the receiving side verifies
-nothing, refuses what it lists as disabled (`UNSAFE_SESSION`) and serves the rest
+nothing, refuses what it lists as disabled (`UNSAFE_SESSION`) and serves the rest,
+writing no trusted record from a call
 ([status](poc-sdks/spec/sessions.md#status),
 [unsafe sessions](poc-sdks/spec/sessions.md#unsafe-sessions)).
 

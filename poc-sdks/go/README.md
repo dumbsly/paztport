@@ -11,8 +11,8 @@ an extension and the owner-aware rule, sessions, responder events, and version 5
 over HTTP in `paztporthttp`, its receiver, caller, partner and egress. It builds
 one signature suite, `ed25519`. It replays `spec/vectors/v5.json` but for
 the [MCP profile](../spec/README.md#the-mcp-profile)'s sections,
-`influence.response`, and the `influence.request` cases whose `served` is not
-empty; `json.json` but for `jcs` and its MCP bindings; and `http-v5.json`,
+`influence.response`, `influence.trustedWrite`, and the `influence.request`
+cases whose `served` is not empty; `json.json` but for `jcs` and its MCP bindings; and `http-v5.json`,
 `events.json`, `intent.json` and `ed25519.json` in full. In
 `http-v5.json`'s `operations.receive` the test plays the embedder: the receiver
 does not work out which operation a request is for, so the test gives it the

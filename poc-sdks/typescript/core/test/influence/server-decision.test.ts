@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { JsonValue } from "../../src/encoding/json.ts";
 import type { InfluenceClass, InfluenceEntry } from "../../src/influence/influence.ts";
-import { decideVerifiedCall } from "../../src/influence/server-decision.ts";
+import { decideUnattestedCall, decideVerifiedCall } from "../../src/influence/server-decision.ts";
 import type { StampItems } from "../../src/verify/extensions.ts";
 
 const entry = (cls: InfluenceClass, owner?: string): InfluenceEntry =>
@@ -16,7 +16,11 @@ const LABEL: JsonValue = { cls: "private", cid: "c1" };
 const named = (...items: JsonValue[]): StampItems[] => [{ svc: "session", items: [] }, { svc: "pi", items }];
 
 const write = (stamps: StampItems[], over: Partial<Parameters<typeof decideVerifiedCall>[1]> = {}) =>
-  decideVerifiedCall(stamps, { isWrite: true, publicDestination: true, served: [], ...over }).verdict;
+  decideVerifiedCall(stamps, { isWrite: true, publicDestination: true, trustedRecord: false, served: [], ...over }).verdict;
+
+/** A write into the server's trusted records that goes to no public destination. */
+const record = (stamps: StampItems[], over: Partial<Parameters<typeof decideVerifiedCall>[1]> = {}) =>
+  decideVerifiedCall(stamps, { isWrite: true, publicDestination: false, trustedRecord: true, served: [], ...over }).verdict;
 
 describe("decideVerifiedCall", () => {
   it("theRequestsInfluenceAloneDecides", () => {
@@ -57,7 +61,7 @@ describe("decideVerifiedCall", () => {
     expect(write([], { served: ["private", "third-party"] })).toBe("INFLUENCE_DENIED");
   });
   it("anItemThatIsNotAnEntryIsInfluenceMismatchNamingItsSigner", () => {
-    const opts = { isWrite: true, publicDestination: true, served: [] };
+    const opts = { isWrite: true, publicDestination: true, trustedRecord: false, served: [] };
     expect(decideVerifiedCall(named(entry("third-party"), LABEL), opts))
       .toEqual({ verdict: "INFLUENCE_MISMATCH", signer: "pi" });
     // a read too: the items are checked before the rule, whatever the call does
@@ -66,7 +70,57 @@ describe("decideVerifiedCall", () => {
   it("theItemCheckComesBeforeTheEveryStampRule", () => {
     // the block before the bad item does not name influence, which alone would refuse the write
     const stamps: StampItems[] = [{ svc: "session", items: null }, { svc: "pi", items: [LABEL] }];
-    expect(decideVerifiedCall(stamps, { isWrite: true, publicDestination: true, served: [] }))
+    expect(decideVerifiedCall(stamps, { isWrite: true, publicDestination: true, trustedRecord: false, served: [] }))
       .toEqual({ verdict: "INFLUENCE_MISMATCH", signer: "pi" });
+  });
+  it("aTrustedRecordIsWrittenOnlyWhereNothingUntrustedShapedTheCall", () => {
+    expect(record(named())).toBe("OK");
+    // private and public content, and owners, do not count either way
+    expect(record(named(entry("private", "bob"), entry("public")))).toBe("OK");
+    expect(record(named(entry("third-party")))).toBe("INFLUENCE_DENIED");
+    expect(record(named(entry("local-untrusted")))).toBe("INFLUENCE_DENIED");
+    // the owner-aware rule would allow this public write: the destination owner's own data beside untrusted content
+    const own = named(entry("third-party"), entry("private", "alice"));
+    expect(write(own, { destinationOwner: "alice" })).toBe("OK");
+    expect(record(own, { destinationOwner: "alice" })).toBe("INFLUENCE_DENIED");
+  });
+  it("aTrustedRecordNeedsEveryStampToNameInfluence", () => {
+    const passAlong: StampItems[] = [{ svc: "session", items: [] }, { svc: "pi", items: null }];
+    expect(record(passAlong)).toBe("INFLUENCE_DENIED");
+    expect(record([{ svc: "session", items: null }, { svc: "pi", items: [entry("public")] }])).toBe("INFLUENCE_DENIED");
+  });
+  it("anUntrustedClassTheServerServedRefusesATrustedRecord", () => {
+    expect(record(named(), { served: ["private", "public"] })).toBe("OK");
+    expect(record(named(), { served: ["third-party"] })).toBe("INFLUENCE_DENIED");
+  });
+  it("aTrustedRecordIsNeverWrittenWhereNothingWasHandedOn", () => {
+    // no chain passed the live order here, so the call never qualifies, though a public write is decided over
+    // what the server served
+    expect(record([])).toBe("INFLUENCE_DENIED");
+    expect(record([], { served: ["public"] })).toBe("INFLUENCE_DENIED");
+    expect(write([])).toBe("OK");
+  });
+  it("aTrustedRecordWriteIsDecidedWhateverIsWriteSays", () => {
+    expect(record(named(entry("third-party")), { isWrite: false })).toBe("INFLUENCE_DENIED");
+  });
+  it("aCallThatIsBothWritesMustPassBothRules", () => {
+    const both = (stamps: StampItems[], destinationOwner: string) =>
+      record(stamps, { publicDestination: true, destinationOwner });
+    // Whatever refuses a public write refuses a trusted record too (a stamp that does not name influence, or
+    // untrusted content), so no input shows the public rule refusing alone. The second case, which the owner-aware
+    // rule allows, shows the trusted-records rule is not skipped for a call that is also a public write.
+    expect(both(named(entry("private", "bob")), "alice")).toBe("OK");
+    expect(both(named(entry("third-party"), entry("private", "alice")), "alice")).toBe("INFLUENCE_DENIED");
+    expect(both(named(entry("third-party"), entry("private", "bob")), "alice")).toBe("INFLUENCE_DENIED");
+  });
+  it("anItemThatIsNotAnEntryComesBeforeTheTrustedRecordsRule", () => {
+    expect(record(named(LABEL))).toBe("INFLUENCE_MISMATCH");
+  });
+});
+
+describe("decideUnattestedCall", () => {
+  it("aTrustedRecordIsNeverWrittenFromACallThatWasNotVerified", () => {
+    expect(decideUnattestedCall({ trustedRecord: true })).toBe("UNSAFE_SESSION");
+    expect(decideUnattestedCall({ trustedRecord: false })).toBe("OK");
   });
 });

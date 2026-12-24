@@ -884,7 +884,7 @@ describe("call check", () => {
     const meta = params._meta as Record<string, unknown>;
     const values = Object.fromEntries(Object.entries(meta).map(([k, v]) => [k, k === META_CALL_ID ? v : readToken(v as string)]));
     expect(srv.checkCall({ ...params, _meta: values })).toMatchObject({ reason: "CHAIN_MISSING", caller: "", handOver: null });
-    const out = await srv.handleToolCall({ ...params, _meta: values }, { isWrite: false, publicDestination: false }, "enforce", () => ({ result: RESULT, cls: "public" }));
+    const out = await srv.handleToolCall({ ...params, _meta: values }, { isWrite: false, publicDestination: false, trustedRecord: false }, "enforce", () => ({ result: RESULT, cls: "public" }));
     expect(out).toMatchObject({ verdict: "CHAIN_MISSING", ran: false, verified: null });
     // the tokens themselves verify
     expect(srv.checkCall(params).reason).toBe("OK");
@@ -962,8 +962,8 @@ describe("call check", () => {
 });
 
 describe("handleToolCall", () => {
-  const READ = { isWrite: false, publicDestination: false };
-  const PUBLIC_WRITE = { isWrite: true, publicDestination: true };
+  const READ = { isWrite: false, publicDestination: false, trustedRecord: false };
+  const PUBLIC_WRITE = { isWrite: true, publicDestination: true, trustedRecord: false };
   const ARGS = { owner: "o", repo: "r" };
   /** Private content and third-party content together: a public write is refused. */
   const TAINTED_PRIVATE: InfluenceEntry[] = [
@@ -1088,6 +1088,109 @@ describe("handleToolCall", () => {
     expect(none).toMatchObject({ verdict: "OK", ran: true });
   });
 
+  describe("a write into the server's trusted records", () => {
+    // update_file is in no disabled list: the trusted-records rule alone decides it.
+    const RECORD = { isWrite: true, publicDestination: false, trustedRecord: true };
+    const UNTRUSTED: InfluenceEntry[] = [{ cls: "third-party", src: "server:confluence", h: "h1" }];
+    const counting = () => {
+      const seen: string[] = [];
+      return { seen, run: ({ verdict }: { verdict: string }) => (seen.push(verdict), { result: RESULT, cls: "public" as const }) };
+    };
+
+    it("runsWhereNothingUntrustedShapedTheCall", async () => {
+      const { srv, client } = open(["update_file"]);
+      const trusted: InfluenceEntry[] = [{ cls: "private", src: "server:jira", h: "h1", owner: "someone-else" }];
+      const { seen, run } = counting();
+      const out = await srv.handleToolCall(client.callParams("update_file", ARGS, trusted), RECORD, "enforce", run);
+      expect(seen).toEqual(["OK"]);
+      expect(out).toMatchObject({ verdict: "OK", ran: true, verified: { reason: "OK" } });
+    });
+
+    it("isRefusedWhereUntrustedContentShapedTheCallThoughTheDestinationIsNotPublic", async () => {
+      const { srv, client } = open(["update_file"]);
+      const { seen, run } = counting();
+      const out = await srv.handleToolCall(client.callParams("update_file", ARGS, UNTRUSTED), RECORD, "enforce", run);
+      expect(seen).toEqual([]);
+      expect(out).toMatchObject({ verdict: "INFLUENCE_DENIED", ran: false, verified: { reason: "OK" } });
+      // the same call writing no trusted record runs: the fact, not the tool, is what the rule reads
+      const plain = await srv.handleToolCall(
+        client.callParams("update_file", ARGS, UNTRUSTED, { rid: "r-2", callId: "c-2" }), { ...RECORD, trustedRecord: false }, "enforce", run,
+      );
+      expect(plain).toMatchObject({ verdict: "OK", ran: true });
+    });
+
+    it("isRefusedByAnUntrustedClassTheServerServedThatTheClientDidNotRecord", async () => {
+      const { srv, client } = open(["list_issues", "update_file"]);
+      await srv.handleToolCall(client.callParams("list_issues", ARGS, [], { rid: "r-1", callId: "c-1" }), READ, "enforce", () => ({ result: RESULT, cls: "third-party" }));
+      const { seen, run } = counting();
+      const out = await srv.handleToolCall(client.callParams("update_file", ARGS, [], { rid: "r-2", callId: "c-2" }), RECORD, "enforce", run);
+      expect(seen).toEqual([]);
+      expect(out).toMatchObject({ verdict: "INFLUENCE_DENIED", ran: false });
+    });
+
+    it("auditRunsItAndNotesTheRefusal", async () => {
+      const { srv, client } = open(["update_file"]);
+      const { seen, run } = counting();
+      const out = await srv.handleToolCall(client.callParams("update_file", ARGS, UNTRUSTED), RECORD, "audit", run);
+      expect(seen).toEqual(["INFLUENCE_DENIED"]);
+      expect(out).toMatchObject({ verdict: "INFLUENCE_DENIED", ran: true });
+      expect(verdictOf(out.result)).toEqual({ reason: "INFLUENCE_DENIED", audit: true });
+    });
+
+    it("isRefusedInAnUnsafeSessionThoughItsToolIsNotDisabled", async () => {
+      expect(RULES.disabledWhenUnsafe).not.toContain("update_file");
+      const { srv, client } = open(["update_file"], false);
+      expect(srv.session()!.status).toBe("unsafe");
+      const { seen, run } = counting();
+      const out = await srv.handleToolCall(client.callParams("update_file", ARGS, []), RECORD, "enforce", run);
+      expect(seen).toEqual([]);
+      expect(out).toMatchObject({ verdict: "UNSAFE_SESSION", ran: false, verified: null });
+      // the same tool writing no trusted record runs ungated there
+      const plain = await srv.handleToolCall(client.callParams("update_file", ARGS, []), { ...RECORD, trustedRecord: false }, "enforce", run);
+      expect(plain).toMatchObject({ verdict: "OK", ran: true });
+      // audit notes it and runs the call
+      const audited = await srv.handleToolCall(client.callParams("update_file", ARGS, []), RECORD, "audit", run);
+      expect(audited).toMatchObject({ verdict: "UNSAFE_SESSION", ran: true });
+      expect(verdictOf(audited.result)).toEqual({ reason: "UNSAFE_SESSION", audit: true });
+    });
+
+    it("isRefusedBeforeAnyHandshake", async () => {
+      const srv = new McpServerSession(serverConfig(), RULES, ACTS, Date.now);
+      const { seen, run } = counting();
+      const out = await srv.handleToolCall({ name: "update_file", arguments: ARGS }, RECORD, "enforce", run);
+      expect(seen).toEqual([]);
+      expect(out).toMatchObject({ verdict: "UNSAFE_SESSION", ran: false });
+    });
+
+    it("isNotReadByAServerThatDoesNotActOnInfluenceOrHasNoPaztportMaterial", async () => {
+      // trusted records are the influence extension's: a server that does not act on it applies neither refusal
+      const srv = new McpServerSession(serverConfig(), RULES, NO_EXTENSIONS, Date.now);
+      const run = () => ({ result: RESULT });
+      const before = await srv.handleToolCall({ name: "update_file", arguments: ARGS }, RECORD, "enforce", run);
+      expect(before).toMatchObject({ verdict: "OK", ran: true });
+      const none = await handleToolCall(null, RULES, { name: "update_file", arguments: ARGS }, RECORD, "enforce", run);
+      expect(none).toMatchObject({ verdict: "OK", ran: true });
+      // nor in a session it opened, attested or unsafe, with untrusted content in the call's block
+      for (const withRoot of [true, false]) {
+        const client = makeClient({ tools: ["update_file"], withRoot });
+        const reply = handshake(srv, client.request());
+        client.acceptReply(reply, reply.serverPolicyKey);
+        expect(srv.session()!.status).toBe(withRoot ? "attested" : "unsafe");
+        const out = await srv.handleToolCall(client.callParams("update_file", ARGS, UNTRUSTED), RECORD, "enforce", run);
+        expect(out).toMatchObject({ verdict: "OK", ran: true });
+      }
+    });
+
+    it("auditNotesACallThatFailedVerificationWithItsCodeAndDoesNotReachTheRule", async () => {
+      const { srv, client } = open(["update_file"]);
+      const params = client.callParams("update_file", ARGS, UNTRUSTED);
+      const { seen, run } = counting();
+      const out = await srv.handleToolCall({ ...params, arguments: { owner: "x" } }, RECORD, "audit", run);
+      expect(seen).toEqual(["BINDING_MISMATCH"]);
+      expect(out).toMatchObject({ verdict: "BINDING_MISMATCH", ran: true, verified: null });
+    });
+  });
+
   it("aFailedChainIsRefusedInEnforceAndNeverAttested", async () => {
     const { srv, client } = open(["list_issues"]);
     const params = client.callParams("list_issues", ARGS, []);
@@ -1156,7 +1259,7 @@ describe("handleToolCall", () => {
 });
 
 describe("a server's extensions", () => {
-  const PUBLIC_WRITE = { isWrite: true, publicDestination: true };
+  const PUBLIC_WRITE = { isWrite: true, publicDestination: true, trustedRecord: false };
   const ARGS = { owner: "o", repo: "r" };
   const meta = (r: object): Record<string, any> => (r as { _meta?: Record<string, any> })._meta ?? {};
   const run = () => ({ result: RESULT, cls: "public" as const });
@@ -1232,7 +1335,7 @@ describe("a server's extensions", () => {
     const params = client.callParams("list_issues", ARGS, [], {
       blocks: [influenceBlock([]), makeBlock({ [INFLUENCE]: [] }, ["example"])],
     });
-    const out = await srv.handleToolCall(params, { isWrite: false, publicDestination: false }, "enforce", run);
+    const out = await srv.handleToolCall(params, { isWrite: false, publicDestination: false, trustedRecord: false }, "enforce", run);
     expect(out).toMatchObject({ verdict: "EXTENSION_REQUIRED", ran: false, verified: null });
   });
 
@@ -1263,7 +1366,7 @@ describe("a server's extensions", () => {
   it("aServerThatActsOnInfluenceThrowsForAResultWithNoClass", async () => {
     const { srv, client } = open();
     const params = client.callParams("list_issues", ARGS, []);
-    await expect(srv.handleToolCall(params, { isWrite: false, publicDestination: false }, "enforce", () => ({ result: RESULT })))
+    await expect(srv.handleToolCall(params, { isWrite: false, publicDestination: false, trustedRecord: false }, "enforce", () => ({ result: RESULT })))
       .rejects.toThrow("a server that acts on influence needs the class of every result");
   });
 

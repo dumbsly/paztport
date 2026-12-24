@@ -85,7 +85,7 @@ read and open one.
 | `nonce` | string | 16 fresh random bytes from the server, base64url. |
 | `sess` | string | [The session id](#the-session-id). |
 | `status` | `"attested"` or `"unsafe"` | See [Status](#status). |
-| `disabled` | array of strings | The tools refused in this session: the server's unsafe-session list when `status` is `"unsafe"`, and `[]` when it is `"attested"`. |
+| `disabled` | array of strings | The tools refused in this session whatever a call's arguments: the server's unsafe-session list when `status` is `"unsafe"`, and `[]` when it is `"attested"`. |
 | `extensions` | array of strings | The extensions the server acts on: [extension names](wire.md#blocks), sorted by their UTF-16 code units, with no name twice, and `[]` for none. Present whatever the `status`. |
 | `sig` | string | The signature over the reply's other fields: by the entry service's key in the entry-key form, by the server policy key in the policy-key form. |
 
@@ -388,8 +388,8 @@ name. The last five are unsafe.
 An unsafe session is graded trust, not a refusal. In it:
 
 - The server does not verify calls, and does not attest results.
-- Every tool in `disabled` is refused with `UNSAFE_SESSION`; every other tool runs, ungated. A server's default
-  list SHOULD hold every write tool: a tool left off it runs with no influence rule at all.
+- Every tool in `disabled` is refused with `UNSAFE_SESSION`; every other tool runs, ungated but for the next
+  point. A server's default list SHOULD hold every write tool: a tool left off it runs with no influence rule.
 - A server that acts on `influence` refuses a write into its trusted records with `UNSAFE_SESSION`, whether or not
   its tool is in `disabled` ([influence.md](influence.md#over-mcp)). Which records a call writes can depend on its
   arguments, so the reply's `disabled` cannot list every such call: a client learns of this refusal from the call.

@@ -90,7 +90,7 @@ answers.
 
 | File | Covers | Replayed by |
 |---|---|---|
-| [`v5.json`](#v5json) | Version 5: key texts, stamps and blocks, the live and offline verifiers and sessions, the [MCP profile](#the-mcp-profile), and the extension `influence` in its member `influence` | Written and replayed by TypeScript (`@paztport/core` for the session id, the prompt and response bindings, the block commitment and the Merkle tree, and `@paztport/mcp` for the rest). Replayed by Java (`paztport-core`) and by Go (`poc-sdks/go`, its protocol packages) for every section but the MCP profile's, `influence.response` and the `influence.request` cases whose `served` is not empty. |
+| [`v5.json`](#v5json) | Version 5: key texts, stamps and blocks, the live and offline verifiers and sessions, the [MCP profile](#the-mcp-profile), and the extension `influence` in its member `influence` | Written and replayed by TypeScript (`@paztport/core` for the session id, the prompt and response bindings, the block commitment and the Merkle tree, and `@paztport/mcp` for the rest). Replayed by Java (`paztport-core`) and by Go (`poc-sdks/go`, its protocol packages) for every section but the MCP profile's, `influence.response`, `influence.trustedWrite` and the `influence.request` cases whose `served` is not empty. |
 | [`http-v5.json`](#http-v5json) | Version 5 over HTTP | Written and replayed by Java (`paztport-http`), every section, and replayed by Go (`poc-sdks/go`), every section: `paztporthttp` and its two packages, and `policy` for `operations` but its `receive` cases, and `influence` for `boundaryInfluence`. The TypeScript SDK does not speak HTTP and does not replay it. |
 | [`events.json`](#eventsjson) | Responder events | Written and replayed by Java (`paztport-core`), and replayed by TypeScript (`@paztport/core`) and Go (`poc-sdks/go`). |
 | [`intent.json`](#intentjson) | The extension `intent`: reading an item, and checks P1 and P2 ([intent.md](intent.md#the-receivers-part)) | Written and replayed by Java (`paztport-core`), and replayed by Go (`poc-sdks/go`). The TypeScript SDK does not implement `intent` and does not replay it. |
@@ -120,9 +120,9 @@ sections that hold blocks use made-up extensions, `example` among them, and name
 an implementation with no extension's rules passes them, since the core never reads an item, and a `responseAttestation`
 case expects the core's reason alone. An implementation that acts on `influence` MUST also pass `influence`'s `entries`,
 `labels`, `rule` and `recordedCall`, and the `request` cases whose `served` is empty, which are the extension's alone.
-`influence.response`, and the `request` cases whose `served` is not empty, record the extension over MCP: what a client
-adds for a response whose every stamp is the server's, and what a server decides with the classes it served in its
-session. They belong to the MCP profile as well as to the extension, and an implementation MUST pass them if it acts on
+`influence.response`, `influence.trustedWrite`, and the `request` cases whose `served` is not empty, record the
+extension over MCP: what a client adds for a response whose every stamp is the server's, what a server decides for a
+write into its trusted records, and what it decides with the classes it served in its session. They belong to the MCP profile as well as to the extension, and an implementation MUST pass them if it acts on
 `influence` and implements the MCP profile. One that implements the MCP profile acts on `influence`, since its local
 steps do: a recorded local step's check reads the entries in its blocks, and derives the gate's verdict again under
 their classes ([verification.md](verification.md#offline-verification), [influence.md](influence.md#over-mcp)). So it
@@ -437,9 +437,10 @@ cd poc-sdks/typescript && node mcp/test/vectors-v5-export.ts --write
   prompt and response bindings, the Merkle tree, and the MCP profile's `tools/call` and result bindings.
 - `influence`: the extension's own sections, each cited where [influence.md](influence.md) states its rule:
   `entries` and `labels`, whether an item reads as an entry or a label; `rule`, the owner-aware rule's truth table;
-  `request`, what an attested MCP server that acts on `influence` decides from the items handed on; `response`,
-  the entries a client that acts on it adds for a response over MCP; and `recordedCall`, recorded calls at a verifier
-  that acts on it. `response`, and the `request` cases whose `served` is not empty, belong to the MCP profile as well
+  `request`, what an attested MCP server that acts on `influence` decides from the items handed on; `trustedWrite`,
+  what it decides for a call that writes into its trusted records; `response`, the entries a client that acts on it
+  adds for a response over MCP; and `recordedCall`, recorded calls at a verifier that acts on it. `response`,
+  `trustedWrite`, and the `request` cases whose `served` is not empty, belong to the MCP profile as well
   ([Conformance](#conformance)).
 
 Beside the form above, `v5.json` carries these members. `blocks` is null where `blocksToken` is null (no token received,

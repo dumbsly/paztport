@@ -680,9 +680,9 @@ relies on every recorded time. No edit to a record moves a `notAfter`, because t
 | `RULES_MISMATCH` | offline only | A recorded local step ([MCP profile](README.md#the-mcp-profile)) whose signed `rulesHash` is not the client's. |
 | `VERDICT_MISMATCH` | offline only | A recorded local step ([MCP profile](README.md#the-mcp-profile)) whose decision, re-derived from the signed rules, differs from the one it signed. |
 | `CLIENT_PATH_NOT_ALLOWED` | server decision | An MCP server's name ([MCP profile](README.md#the-mcp-profile)) for `PATH_NOT_ALLOWED` against the client's policy. |
-| `UNSAFE_SESSION` | server decision | The tool is disabled in an unsafe session. |
+| `UNSAFE_SESSION` | server decision | The tool is disabled in an unsafe session, or the call would write a trusted record there ([influence.md](influence.md#over-mcp)). |
 | `INFLUENCE_MISMATCH` | extension, live and offline | Its extension refused an item on a request's block that does not read ([influence.md](influence.md#entries)). |
-| `INFLUENCE_DENIED` | extension | Its extension refused a public write, at a service or in the client's local gate: [the every-stamp rule](influence.md#the-every-stamp-rule) or [the owner-aware rule](influence.md#the-owner-aware-rule). |
+| `INFLUENCE_DENIED` | extension | Its extension refused a public write, at a service or in the client's local gate: [the every-stamp rule](influence.md#the-every-stamp-rule) or [the owner-aware rule](influence.md#the-owner-aware-rule). At an MCP server also a write into its trusted records: [the trusted-records rule](influence.md#over-mcp). |
 | `INTENT_MISMATCH` | extension, live | Its extension refused the items handed over under it, which do not read, or, at a partner, any item under it ([intent.md](intent.md#the-receivers-part)). |
 | `INTENT_MISSING` | extension | Its extension refused a request that lacks, in a verified hand-over, a fact the handler requires ([intent.md](intent.md#the-receivers-part), [a request that did not verify](intent.md#a-request-that-did-not-verify)). |
 | `INTENT_DENIED` | extension | The receiving application compared its request with the facts of its extension and refused ([intent.md](intent.md#the-receivers-part)). |

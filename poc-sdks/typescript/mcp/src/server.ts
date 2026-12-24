@@ -9,6 +9,7 @@ import {
   commitBlock,
   commitProof,
   decideServerCall,
+  decideUnattestedCall,
   decideVerifiedCall,
   decode,
   describeNotAfter,
@@ -135,6 +136,12 @@ export type ToolCallFacts = {
   publicDestination: boolean;
   /** The destination's owner, when the influence rule is owner-aware. */
   destinationOwner?: string;
+  /**
+   * Whether the call writes into the server's trusted records (spec influence.md, Trusted records): decided from
+   * what the server would itself write, with the arguments resolved as it applies them, never from what the call
+   * says of itself. Read only by a server that acts on influence.
+   */
+  trustedRecord: boolean;
 };
 
 /** The two modes the protocol defines: a refusal is enforced, or only noted on a result that runs anyway. */
@@ -325,7 +332,8 @@ function resultClass(extensions: ExtensionSettings, cls: InfluenceClass | undefi
  * attested session the call's chain is verified (checkCall), and a call that fails is refused with its code. A server
  * that acts on influence then decides a call that verified by decideVerifiedCall, over the items handed on under
  * `influence`, the facts given and the session's served classes: an item that does not read is INFLUENCE_MISMATCH,
- * and the signer of its block goes to the server's `warn`, since the code names no one. Then decideServerCall applies
+ * and the signer of its block goes to the server's `warn`, since the code names no one. In an unsafe session, or with
+ * none, such a server refuses a write into its trusted records (decideUnattestedCall). Then decideServerCall applies
  * the unsafe-session gate. In enforce a verdict other than OK gives an `isError` result carrying the verdict token of
  * `{reason}` and `run` is not called; in audit `run` is called anyway and its result carries the verdict token of
  * `{reason, audit: true}`. `run` gets the verdict and returns the result, with the class of its content (`ToolRun`).
@@ -362,6 +370,7 @@ export async function handleToolCall<R extends Record<string, unknown> & { _meta
       const decided = decideVerifiedCall(stamps, {
         isWrite: facts.isWrite,
         publicDestination: facts.publicDestination,
+        trustedRecord: facts.trustedRecord,
         served: sess?.served ?? [],
         ...(facts.destinationOwner !== undefined ? { destinationOwner: facts.destinationOwner } : {}),
       });
@@ -370,6 +379,9 @@ export async function handleToolCall<R extends Record<string, unknown> & { _meta
       }
       verdict = decided.verdict;
     }
+  }
+  if (verdict === "OK" && !attested && actsOnInfluence) {
+    verdict = decideUnattestedCall({ trustedRecord: facts.trustedRecord });
   }
   if (verdict === "OK") {
     verdict = decideServerCall({ tool: name, attested, disabledWhenUnsafe: rules.disabledWhenUnsafe });

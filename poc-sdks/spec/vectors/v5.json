@@ -1,5 +1,5 @@
 {
-  "about": "Paztport version 5 conformance vectors. Every case carries all of its inputs; keys and policies are named and defined in this file. Each key is in the suite ed25519: its private key is the PKCS#8 DER 302e020100300506032b657004220420 || seed, where seed = SHA-256(utf8(\"paztport-v3-vector-key:\" + name)), and its public key is the SPKI DER export; each is written as its key text, ed25519. then the base64url of those bytes. otherKeys holds, by name, key texts that are not this file's keys: some well formed and unusable, in a suite no implementation builds (mldsa44) or in ed25519 with bytes that are not a key, and two malformed, each a key with no suite; a case that names a key takes it from keys, as its pub, or from otherKeys. Where an otherKeys text holds a vector key's own bytes under another suite name, a case checked under it carries that vector key's Ed25519 signature, and the cases are of two kinds: one signed over the bytes that name the other suite, which an implementation that tried the bytes as an Ed25519 key under the key's own suite line would verify, and one, whose name ends \"signed as ed25519\" or says its object is the signed or genuine one, over the bytes that name ed25519, which an implementation that dropped the key's suite name, or compared keys as bytes, would. Each fails such an implementation. keyText gives, for each text, whether it is well formed, and for one that is, its suite and whether an implementation that builds only ed25519 can use it as a public key; prev gives, for a stamp's sig, the prev of the stamp after it. signingBytes gives each stamp's signed bytes under a key of the suite `suite`. Each policy is a Merkle tree of depth 8 whose routes fill the first leaves in the order its routes list them. Its rootId is \"v\" + the first 12 hex digits of SHA-256(utf8(its routes joined by newline)), each route's leaf salt is the first 16 bytes of SHA-256(utf8(\"paztport-v3-vector-salt:\" + route)), and the leaf hash in each slot i after the routes, up to 2^depth − 1, is SHA-256(utf8(\"paztport-v3-vector-pad:\" + rootId + \":\" + i)), taken as it is, not hashed as a leaf; mesh-second, below, derives its rootId and salts with a seed as well. A handshake nonce labelled l is the first 16 bytes of SHA-256(utf8(\"paztport-v3-vector-nonce:\" + l)), base64url: every request's nonce is labelled client, and every reply's server. The v3 in these seed strings is historical: version 3's vectors used them, and keeping them keeps every key and policy unchanged. This placement and rootId derivation are for the vectors only; real builds use random slots and a random rootId. Ed25519 is deterministic, so the file is reproduced byte for byte. The core sections use a made-up extension, example, name influence only as an opaque second name, and need no extension's rules. recordedLocalStep, responseAttestation, sessionParams, sessionResult, bindMcpCall and bindResult belong to the MCP profile. Of these only recordedLocalStep needs the influence extension's rules, since the client's local gate decides by them: a step's blocks carry influence entries, which the verifier reads (INFLUENCE_MISMATCH) and under whose classes it derives the gate's verdict again, by the owner-aware rule alone, since every stamp of a step is the client's own. Every other section that needs them is in the top-level member influence. blocks.read reads each token as blocks: expected is OK with the blocks read, or REFUSED; blocks.commit gives a block's JCS text and its stamp's ext. Each verify and offline case, each call of a recordedCall case, and each recordedLocalStep case's step, carries `blocksToken`, the token the verifier reads, null when no token was received, which is one empty block per stamp, and `blocks`, the token's readable value. `blocks` is null where there is no token, and in the two verify cases whose token does not read as an array: \"a blocks token holding null, every ext empty\", whose token is the JCS of null, and \"a blocks token that does not read\", whose token is not canonical bytes and has no readable value. The verify case \"a block with a member blocks do not have\" carries its readable value, an array whose second element is no block. On each verify, offline, recordedCall and responseAttestation case, `actsOn` is the extensions the verifier acts on, and `allowedExtensions` the names it carries, null for unset, which carries any name. A verify or offline case's expected is {reason, suspectSvc, suspectInst, handOver}: handOver is null unless the reason is OK, and then has one member per name in actsOn, each an array of {svc, items}, one per stamp in chain order, items null where the stamp's block does not name the extension. A verify case runs the live verifier `uses` times against one nonce cache of nonceTtlMs and expects the last result; each use is sent by `peer`, or, in a case with `peers` in place of `peer`, by peers[i] for use i (null: no peer); in a case with `proofRoutes` beside `proofRoute`, use i receives the proof of proofRoutes[i], and proofRoute is the last of them. A verify or offline case with `proofToken` received that token in place of a policy's proof, its readable value in `proof`; the token is its value's JCS but in the verify case \"a proof token whose members are not in JCS order\", whose token writes the members rootId, dirs, leafSalt, siblings, and the verify case and the offline case \"a proof token that is not base64url\", whose token holds a character base64url does not and whose proof is null. Where a verify, offline, responseAttestation or recordedLocalStep case has `keySpent`, it says whether the case's nonce key is spent once the case has run. A verify case's key is its `nonceKey`: a replay asks its nonce cache for that key once, after the last use, at the case's `now`, and keySpent is whether the cache had seen it. A responseAttestation case's key is the JCS of [call.rid, call.callId, \"resp\"], asked of its nonce cache in the same way. An offline case's key is its `nonceKey`, and a recordedLocalStep case's the JCS of [step.rid, step.callId, \"local\"]: keySpent is whether the record set's spent keys hold it after the case, and `seen` never holds it in a case that states keySpent. No case refused at check 8b spends its key. A chain's stamps each hold `proof`: the stamp whose rcv ends the route commits to the proof the case receives unless its name says otherwise, and an earlier stamp's is never compared. Its policyNotAfter is the earlier of the latest notAfter of the keyrings and the latest notAfter of the roots the verifier pins (one of each: the earlier of the two), which `now` must not pass. An offline case runs the offline verifier once: `recordedTs.last` is the recorded time of the last stamp, `rid` the record's rid, `prompt` the run's recorded prompt, and callMaxAgeMs and runMaxAgeMs the age limits; a null recordedTs is a record with no time, and a null limit is one not configured, which is absent, never 0; there is no peer, clock or nonce TTL, and `seen` is the set of nonce keys already spent in the record set. A policy's proof is looked up by `proofRoute` (null: no proof). A nonce key, in `nonceKey` and `seen`, is the JCS text of its array of strings, each string written as RFC 8785 writes strings. The verify case \"a call id holding a noncharacter\"'s nonceKey, and the responseAttestation case of that name's call.callId, hold the noncharacter U+FFFF written as itself, as json.json already does, which a strict reader refuses, so a replay reads this file's own structure with any JSON reader, and only the tokens with the reader under test. A sessionReply case is the client's check of `reply` at `now`, against `pin` and `serverEntry`, with the extensions it `requires` ([] when absent); offline the same reply opened an attested session exactly when the check gives ATTESTED or EXTENSION_REQUIRED, since step 5 is live only. A sessionRequirement case is what a client that requires the extensions `requires` may do after the handshake: `check` is the reply's check (null for a JSON-RPC error, Method not found among them, or a timeout), `listed` the reply's extensions ([] when it did not read) and `continueWithout` its switch; expected says whether it makes calls and the `requires` its calls carry. A sessionStatus case is the server's status for `request` at `now`, against its own `serverRoot` and `serverKeyring` (whose notAfter is its window), its policy key `serverPolicyKey` and the client policy keys `pinned`. A sessionRequest case is a request as received, its bytes in `requestToken`, read by the server: `expected` is OK for a well-formed request, MALFORMED for one it refuses (JSON-RPC -32602, HTTP 400 INVALID_PARAMS), and NO_SESSION for one that reads and opens no session (a JSON-RPC error other than -32601, HTTP 400 NO_SESSION). A recordedLocalStep case is a recorded local step: its `step` (the call's `tool`, `callId` and `input`; the gate's decision, `resolved`, `verdict`, `routeAllowed` and `rulesHash`, recorded together as `decisionToken`; `rid`, `now`, the chain, `proofRoute`, and the blocks, unless the case's name says otherwise the origin's naming influence with [] and the hop's holding the session's entries), checked against its `client` (`keyring` by name, `policy`'s root, their windows `rootNotAfter` and `keyringNotAfter`, and `rules`), its `signers`, its `run` (prompt and start times) and `seen`; expected is the reason, and the verdict the step signed when it verifies, else null. A responseAttestation case is a response as the client receives it: `attestationToken` (its readable value `attestation`, one block per stamp of the response chain unless the case's name says otherwise), the `result` it answers, the `call` (`rid`, `callId`, `receiver`), the client's `actsOn` and `allowedExtensions`, and the `server` its stamps are checked against; the client checks it once at `now`, check 9c included, and expected is the reason, RID_MISMATCH for a call whose rid is not the first stamp's, before the chain is checked. The attestationToken of \"an attestation whose members are not in JCS order\" writes the members chain, proof, blocks, resultHash, out of JCS order; every other is its value's JCS. A sessionParams case is paztport/session's params as the server reads them (OK, or INVALID_PARAMS for JSON-RPC -32602), and a sessionResult case its result as the client reads it (OK, or MALFORMED_REPLY); the OK results carry the reply of the sessionReply case \"entry-key form attested\". The sections fixedInputs, deriveSessionId, bindPrompt, bindResponse, merkle, bindMcpCall and bindResult, which follow sessionRequest, pin the primitives the cases above rely on, each with its inputs: fixedInputs are `length` consecutive bytes from `start`, base64url, which deriveSessionId's cases name, a root signature among them that is 63 bytes, since the session id takes the hash of a root signature of any length; the prompt and response bindings; merkle, a tree of its own (depth 8, rootId merkle-vector) whose leaf hashes, node, root, proofs and proof headers (the base64url of each proof's JCS bytes) are recorded as the library computes them, and whose padding hashes are recorded as given, not derived; and the MCP profile's tools/call and result bindings, bindMcpCall and bindResult. The member influence, last, holds: entries and labels, {name, item, reads}, whether the item reads as an entry on a request's block or as a label on a response's; rule, the owner-aware rule's truth table {name, influence, destinationOwner, refused}, with a null owner unknown; request, {name, stamps, served, write, destinationOwner, expected: {reason, everyStampNames}}, what an attested MCP server that acts on influence decides from the items handed on under influence: `stamps` holds them, one {svc, items} per stamp, items null where the block does not name influence (a pass-along block and an origin's among them), `served` is the classes the server served in the session and `write` whether the call writes to a public destination; `stamps` [] is nothing handed on (influence.md, What the rules read), where the every-stamp rule has no stamp to read and does not refuse, and everyStampNames is recorded true; an item that does not read as an entry is INFLUENCE_MISMATCH before any rule, and everyStampNames is then null; response, {name, reason, stamps, src, resultHash, expected: {entries}}, the entries a client that acts on influence adds for a response over MCP: the case hands the core check's result `reason` and `stamps`, what the response's blocks hold under influence, one per stamp, both to the implementation, which takes labels only when the reason is OK (for a result no check ran on, as in an unsafe session, `reason` is null, and `stamps` then null); and recordedCall, in recordedCall's shape, at a verifier that acts on influence and reads the items once the offline order gives OK, before a call is held to its session's limits. response, and the request cases whose `served` is not empty, record the MCP rule (every block of an MCP response chain names influence; the classes an MCP server served in its session), so they are for an implementation that acts on influence and implements the MCP profile; entries, labels, rule, recordedCall and the request cases whose `served` is [] are the extension's alone. A verify or offline case may pin several keyrings and roots: `keyrings` ([{keyring, notAfter}], in place of `keyring`) and `roots` ([{policy, notAfter}], which pin those policies' roots), where `policy` then names only where the case's proof comes from; in an offline case a member without a notAfter has no window. A case's one `keyring`, or `policy`'s root when it has no `roots`, is a single member whose window is the case's policyNotAfter in a verify case and none in an offline case, and two `roots` naming one policy are its root and a renewal of it. The policy mesh-second is a second tree over mesh's routes, whose rootId and salts the vectors derive from the seed `second` as well as the routes (rootId = \"v\" + first 12 hex of SHA-256(utf8(routes joined by newline + newline + \"#second\")), salt = the first 16 bytes of SHA-256(utf8(\"paztport-v3-vector-salt:second:\" + route))); mesh-relabelled holds mesh's proofs with their rootId set to mesh-second's, over mesh's root. Cases may be added; a recorded answer changes only with a protocol change.",
+  "about": "Paztport version 5 conformance vectors. Every case carries all of its inputs; keys and policies are named and defined in this file. Each key is in the suite ed25519: its private key is the PKCS#8 DER 302e020100300506032b657004220420 || seed, where seed = SHA-256(utf8(\"paztport-v3-vector-key:\" + name)), and its public key is the SPKI DER export; each is written as its key text, ed25519. then the base64url of those bytes. otherKeys holds, by name, key texts that are not this file's keys: some well formed and unusable, in a suite no implementation builds (mldsa44) or in ed25519 with bytes that are not a key, and two malformed, each a key with no suite; a case that names a key takes it from keys, as its pub, or from otherKeys. Where an otherKeys text holds a vector key's own bytes under another suite name, a case checked under it carries that vector key's Ed25519 signature, and the cases are of two kinds: one signed over the bytes that name the other suite, which an implementation that tried the bytes as an Ed25519 key under the key's own suite line would verify, and one, whose name ends \"signed as ed25519\" or says its object is the signed or genuine one, over the bytes that name ed25519, which an implementation that dropped the key's suite name, or compared keys as bytes, would. Each fails such an implementation. keyText gives, for each text, whether it is well formed, and for one that is, its suite and whether an implementation that builds only ed25519 can use it as a public key; prev gives, for a stamp's sig, the prev of the stamp after it. signingBytes gives each stamp's signed bytes under a key of the suite `suite`. Each policy is a Merkle tree of depth 8 whose routes fill the first leaves in the order its routes list them. Its rootId is \"v\" + the first 12 hex digits of SHA-256(utf8(its routes joined by newline)), each route's leaf salt is the first 16 bytes of SHA-256(utf8(\"paztport-v3-vector-salt:\" + route)), and the leaf hash in each slot i after the routes, up to 2^depth − 1, is SHA-256(utf8(\"paztport-v3-vector-pad:\" + rootId + \":\" + i)), taken as it is, not hashed as a leaf; mesh-second, below, derives its rootId and salts with a seed as well. A handshake nonce labelled l is the first 16 bytes of SHA-256(utf8(\"paztport-v3-vector-nonce:\" + l)), base64url: every request's nonce is labelled client, and every reply's server. The v3 in these seed strings is historical: version 3's vectors used them, and keeping them keeps every key and policy unchanged. This placement and rootId derivation are for the vectors only; real builds use random slots and a random rootId. Ed25519 is deterministic, so the file is reproduced byte for byte. The core sections use a made-up extension, example, name influence only as an opaque second name, and need no extension's rules. recordedLocalStep, responseAttestation, sessionParams, sessionResult, bindMcpCall and bindResult belong to the MCP profile. Of these only recordedLocalStep needs the influence extension's rules, since the client's local gate decides by them: a step's blocks carry influence entries, which the verifier reads (INFLUENCE_MISMATCH) and under whose classes it derives the gate's verdict again, by the owner-aware rule alone, since every stamp of a step is the client's own. Every other section that needs them is in the top-level member influence. blocks.read reads each token as blocks: expected is OK with the blocks read, or REFUSED; blocks.commit gives a block's JCS text and its stamp's ext. Each verify and offline case, each call of a recordedCall case, and each recordedLocalStep case's step, carries `blocksToken`, the token the verifier reads, null when no token was received, which is one empty block per stamp, and `blocks`, the token's readable value. `blocks` is null where there is no token, and in the two verify cases whose token does not read as an array: \"a blocks token holding null, every ext empty\", whose token is the JCS of null, and \"a blocks token that does not read\", whose token is not canonical bytes and has no readable value. The verify case \"a block with a member blocks do not have\" carries its readable value, an array whose second element is no block. On each verify, offline, recordedCall and responseAttestation case, `actsOn` is the extensions the verifier acts on, and `allowedExtensions` the names it carries, null for unset, which carries any name. A verify or offline case's expected is {reason, suspectSvc, suspectInst, handOver}: handOver is null unless the reason is OK, and then has one member per name in actsOn, each an array of {svc, items}, one per stamp in chain order, items null where the stamp's block does not name the extension. A verify case runs the live verifier `uses` times against one nonce cache of nonceTtlMs and expects the last result; each use is sent by `peer`, or, in a case with `peers` in place of `peer`, by peers[i] for use i (null: no peer); in a case with `proofRoutes` beside `proofRoute`, use i receives the proof of proofRoutes[i], and proofRoute is the last of them. A verify or offline case with `proofToken` received that token in place of a policy's proof, its readable value in `proof`; the token is its value's JCS but in the verify case \"a proof token whose members are not in JCS order\", whose token writes the members rootId, dirs, leafSalt, siblings, and the verify case and the offline case \"a proof token that is not base64url\", whose token holds a character base64url does not and whose proof is null. Where a verify, offline, responseAttestation or recordedLocalStep case has `keySpent`, it says whether the case's nonce key is spent once the case has run. A verify case's key is its `nonceKey`: a replay asks its nonce cache for that key once, after the last use, at the case's `now`, and keySpent is whether the cache had seen it. A responseAttestation case's key is the JCS of [call.rid, call.callId, \"resp\"], asked of its nonce cache in the same way. An offline case's key is its `nonceKey`, and a recordedLocalStep case's the JCS of [step.rid, step.callId, \"local\"]: keySpent is whether the record set's spent keys hold it after the case, and `seen` never holds it in a case that states keySpent. No case refused at check 8b spends its key. A chain's stamps each hold `proof`: the stamp whose rcv ends the route commits to the proof the case receives unless its name says otherwise, and an earlier stamp's is never compared. Its policyNotAfter is the earlier of the latest notAfter of the keyrings and the latest notAfter of the roots the verifier pins (one of each: the earlier of the two), which `now` must not pass. An offline case runs the offline verifier once: `recordedTs.last` is the recorded time of the last stamp, `rid` the record's rid, `prompt` the run's recorded prompt, and callMaxAgeMs and runMaxAgeMs the age limits; a null recordedTs is a record with no time, and a null limit is one not configured, which is absent, never 0; there is no peer, clock or nonce TTL, and `seen` is the set of nonce keys already spent in the record set. A policy's proof is looked up by `proofRoute` (null: no proof). A nonce key, in `nonceKey` and `seen`, is the JCS text of its array of strings, each string written as RFC 8785 writes strings. The verify case \"a call id holding a noncharacter\"'s nonceKey, and the responseAttestation case of that name's call.callId, hold the noncharacter U+FFFF written as itself, as json.json already does, which a strict reader refuses, so a replay reads this file's own structure with any JSON reader, and only the tokens with the reader under test. A sessionReply case is the client's check of `reply` at `now`, against `pin` and `serverEntry`, with the extensions it `requires` ([] when absent); offline the same reply opened an attested session exactly when the check gives ATTESTED or EXTENSION_REQUIRED, since step 5 is live only. A sessionRequirement case is what a client that requires the extensions `requires` may do after the handshake: `check` is the reply's check (null for a JSON-RPC error, Method not found among them, or a timeout), `listed` the reply's extensions ([] when it did not read) and `continueWithout` its switch; expected says whether it makes calls and the `requires` its calls carry. A sessionStatus case is the server's status for `request` at `now`, against its own `serverRoot` and `serverKeyring` (whose notAfter is its window), its policy key `serverPolicyKey` and the client policy keys `pinned`. A sessionRequest case is a request as received, its bytes in `requestToken`, read by the server: `expected` is OK for a well-formed request, MALFORMED for one it refuses (JSON-RPC -32602, HTTP 400 INVALID_PARAMS), and NO_SESSION for one that reads and opens no session (a JSON-RPC error other than -32601, HTTP 400 NO_SESSION). A recordedLocalStep case is a recorded local step: its `step` (the call's `tool`, `callId` and `input`; the gate's decision, `resolved`, `verdict`, `routeAllowed` and `rulesHash`, recorded together as `decisionToken`; `rid`, `now`, the chain, `proofRoute`, and the blocks, unless the case's name says otherwise the origin's naming influence with [] and the hop's holding the session's entries), checked against its `client` (`keyring` by name, `policy`'s root, their windows `rootNotAfter` and `keyringNotAfter`, and `rules`), its `signers`, its `run` (prompt and start times) and `seen`; expected is the reason, and the verdict the step signed when it verifies, else null. A responseAttestation case is a response as the client receives it: `attestationToken` (its readable value `attestation`, one block per stamp of the response chain unless the case's name says otherwise), the `result` it answers, the `call` (`rid`, `callId`, `receiver`), the client's `actsOn` and `allowedExtensions`, and the `server` its stamps are checked against; the client checks it once at `now`, check 9c included, and expected is the reason, RID_MISMATCH for a call whose rid is not the first stamp's, before the chain is checked. The attestationToken of \"an attestation whose members are not in JCS order\" writes the members chain, proof, blocks, resultHash, out of JCS order; every other is its value's JCS. A sessionParams case is paztport/session's params as the server reads them (OK, or INVALID_PARAMS for JSON-RPC -32602), and a sessionResult case its result as the client reads it (OK, or MALFORMED_REPLY); the OK results carry the reply of the sessionReply case \"entry-key form attested\". The sections fixedInputs, deriveSessionId, bindPrompt, bindResponse, merkle, bindMcpCall and bindResult, which follow sessionRequest, pin the primitives the cases above rely on, each with its inputs: fixedInputs are `length` consecutive bytes from `start`, base64url, which deriveSessionId's cases name, a root signature among them that is 63 bytes, since the session id takes the hash of a root signature of any length; the prompt and response bindings; merkle, a tree of its own (depth 8, rootId merkle-vector) whose leaf hashes, node, root, proofs and proof headers (the base64url of each proof's JCS bytes) are recorded as the library computes them, and whose padding hashes are recorded as given, not derived; and the MCP profile's tools/call and result bindings, bindMcpCall and bindResult. The member influence, last, holds: entries and labels, {name, item, reads}, whether the item reads as an entry on a request's block or as a label on a response's; rule, the owner-aware rule's truth table {name, influence, destinationOwner, refused}, with a null owner unknown; request, {name, stamps, served, write, destinationOwner, expected: {reason, everyStampNames}}, what an attested MCP server that acts on influence decides from the items handed on under influence: `stamps` holds them, one {svc, items} per stamp, items null where the block does not name influence (a pass-along block and an origin's among them), `served` is the classes the server served in the session and `write` whether the call writes to a public destination; `stamps` [] is nothing handed on (influence.md, What the rules read), where the every-stamp rule has no stamp to read and does not refuse, and everyStampNames is recorded true; an item that does not read as an entry is INFLUENCE_MISMATCH before any rule, and everyStampNames is then null; trustedWrite, {name, stamps, served, publicWrite, destinationOwner, expected: {reason}}, what such a server decides for a verified call that writes into its trusted records, by the trusted-records rule over the same stamps and served classes, and by the public write's rules too where `publicWrite` is true; with `stamps` [] no chain was handed on and the record is never written; response, {name, reason, stamps, src, resultHash, expected: {entries}}, the entries a client that acts on influence adds for a response over MCP: the case hands the core check's result `reason` and `stamps`, what the response's blocks hold under influence, one per stamp, both to the implementation, which takes labels only when the reason is OK (for a result no check ran on, as in an unsafe session, `reason` is null, and `stamps` then null); and recordedCall, in recordedCall's shape, at a verifier that acts on influence and reads the items once the offline order gives OK, before a call is held to its session's limits. response, trustedWrite, and the request cases whose `served` is not empty, record the MCP rule (every block of an MCP response chain names influence; the classes an MCP server served in its session), so they are for an implementation that acts on influence and implements the MCP profile; entries, labels, rule, recordedCall and the request cases whose `served` is [] are the extension's alone. A verify or offline case may pin several keyrings and roots: `keyrings` ([{keyring, notAfter}], in place of `keyring`) and `roots` ([{policy, notAfter}], which pin those policies' roots), where `policy` then names only where the case's proof comes from; in an offline case a member without a notAfter has no window. A case's one `keyring`, or `policy`'s root when it has no `roots`, is a single member whose window is the case's policyNotAfter in a verify case and none in an offline case, and two `roots` naming one policy are its root and a renewal of it. The policy mesh-second is a second tree over mesh's routes, whose rootId and salts the vectors derive from the seed `second` as well as the routes (rootId = \"v\" + first 12 hex of SHA-256(utf8(routes joined by newline + newline + \"#second\")), salt = the first 16 bytes of SHA-256(utf8(\"paztport-v3-vector-salt:second:\" + route))); mesh-relabelled holds mesh's proofs with their rootId set to mesh-second's, over mesh's root. Cases may be added; a recorded answer changes only with a protocol change.",
   "keys": {
     "session": {
       "pub": "ed25519.MCowBQYDK2VwAyEAb0m5BDnl3LzmednUhwMpU9Oc58beN-Saat_c5CTamcY",
@@ -32410,6 +32410,334 @@
         "expected": {
           "reason": "INFLUENCE_DENIED",
           "everyStampNames": true
+        }
+      }
+    ],
+    "trustedWrite": [
+      {
+        "name": "every stamp names it and no entry",
+        "stamps": [
+          {
+            "svc": "session",
+            "items": []
+          },
+          {
+            "svc": "pi",
+            "items": []
+          }
+        ],
+        "served": [],
+        "publicWrite": false,
+        "destinationOwner": "alice",
+        "expected": {
+          "reason": "OK"
+        }
+      },
+      {
+        "name": "private and public entries, someone else's private data among them",
+        "stamps": [
+          {
+            "svc": "session",
+            "items": []
+          },
+          {
+            "svc": "pi",
+            "items": [
+              {
+                "cls": "private",
+                "src": "github:acme/app#7",
+                "h": "h3",
+                "owner": "bob"
+              },
+              {
+                "cls": "private",
+                "src": "github:acme/app#42",
+                "h": "h1",
+                "cid": "cid-1",
+                "owner": "alice"
+              },
+              {
+                "cls": "public",
+                "src": "web:docs.example.org",
+                "h": "h4"
+              }
+            ]
+          }
+        ],
+        "served": [],
+        "publicWrite": false,
+        "destinationOwner": "alice",
+        "expected": {
+          "reason": "OK"
+        }
+      },
+      {
+        "name": "a third-party entry",
+        "stamps": [
+          {
+            "svc": "session",
+            "items": []
+          },
+          {
+            "svc": "pi",
+            "items": [
+              {
+                "cls": "third-party",
+                "src": "web:example.com",
+                "h": "h2"
+              }
+            ]
+          }
+        ],
+        "served": [],
+        "publicWrite": false,
+        "destinationOwner": "alice",
+        "expected": {
+          "reason": "INFLUENCE_DENIED"
+        }
+      },
+      {
+        "name": "a local-untrusted entry",
+        "stamps": [
+          {
+            "svc": "session",
+            "items": []
+          },
+          {
+            "svc": "pi",
+            "items": [
+              {
+                "cls": "local-untrusted",
+                "src": "local:notes.txt",
+                "h": "h5"
+              }
+            ]
+          }
+        ],
+        "served": [],
+        "publicWrite": false,
+        "destinationOwner": "alice",
+        "expected": {
+          "reason": "INFLUENCE_DENIED"
+        }
+      },
+      {
+        "name": "untrusted content and the destination owner's own private data",
+        "stamps": [
+          {
+            "svc": "session",
+            "items": []
+          },
+          {
+            "svc": "pi",
+            "items": [
+              {
+                "cls": "third-party",
+                "src": "web:example.com",
+                "h": "h2"
+              },
+              {
+                "cls": "private",
+                "src": "github:acme/app#42",
+                "h": "h1",
+                "cid": "cid-1",
+                "owner": "alice"
+              }
+            ]
+          }
+        ],
+        "served": [],
+        "publicWrite": false,
+        "destinationOwner": "alice",
+        "expected": {
+          "reason": "INFLUENCE_DENIED"
+        }
+      },
+      {
+        "name": "a pass-along block (as the hand-over gives it: items null)",
+        "stamps": [
+          {
+            "svc": "session",
+            "items": []
+          },
+          {
+            "svc": "pi",
+            "items": null
+          }
+        ],
+        "served": [],
+        "publicWrite": false,
+        "destinationOwner": "alice",
+        "expected": {
+          "reason": "INFLUENCE_DENIED"
+        }
+      },
+      {
+        "name": "an origin block that does not name it, the caller's entries trusted",
+        "stamps": [
+          {
+            "svc": "session",
+            "items": null
+          },
+          {
+            "svc": "pi",
+            "items": [
+              {
+                "cls": "private",
+                "src": "github:acme/app#42",
+                "h": "h1",
+                "cid": "cid-1",
+                "owner": "alice"
+              },
+              {
+                "cls": "public",
+                "src": "web:docs.example.org",
+                "h": "h4"
+              }
+            ]
+          }
+        ],
+        "served": [],
+        "publicWrite": false,
+        "destinationOwner": "alice",
+        "expected": {
+          "reason": "INFLUENCE_DENIED"
+        }
+      },
+      {
+        "name": "a third-party class served that the client did not record",
+        "stamps": [
+          {
+            "svc": "session",
+            "items": []
+          },
+          {
+            "svc": "pi",
+            "items": []
+          }
+        ],
+        "served": [
+          "third-party"
+        ],
+        "publicWrite": false,
+        "destinationOwner": "alice",
+        "expected": {
+          "reason": "INFLUENCE_DENIED"
+        }
+      },
+      {
+        "name": "private and public classes served, no entry",
+        "stamps": [
+          {
+            "svc": "session",
+            "items": []
+          },
+          {
+            "svc": "pi",
+            "items": []
+          }
+        ],
+        "served": [
+          "private",
+          "public"
+        ],
+        "publicWrite": false,
+        "destinationOwner": "alice",
+        "expected": {
+          "reason": "OK"
+        }
+      },
+      {
+        "name": "also a public write, nothing untrusted and someone else's private data",
+        "stamps": [
+          {
+            "svc": "session",
+            "items": []
+          },
+          {
+            "svc": "pi",
+            "items": [
+              {
+                "cls": "private",
+                "src": "github:acme/app#7",
+                "h": "h3",
+                "owner": "bob"
+              }
+            ]
+          }
+        ],
+        "served": [],
+        "publicWrite": true,
+        "destinationOwner": "alice",
+        "expected": {
+          "reason": "OK"
+        }
+      },
+      {
+        "name": "also a public write, untrusted content and the destination owner's own private data",
+        "stamps": [
+          {
+            "svc": "session",
+            "items": []
+          },
+          {
+            "svc": "pi",
+            "items": [
+              {
+                "cls": "third-party",
+                "src": "web:example.com",
+                "h": "h2"
+              },
+              {
+                "cls": "private",
+                "src": "github:acme/app#42",
+                "h": "h1",
+                "cid": "cid-1",
+                "owner": "alice"
+              }
+            ]
+          }
+        ],
+        "served": [],
+        "publicWrite": true,
+        "destinationOwner": "alice",
+        "expected": {
+          "reason": "INFLUENCE_DENIED"
+        }
+      },
+      {
+        "name": "an item that is not an entry",
+        "stamps": [
+          {
+            "svc": "session",
+            "items": []
+          },
+          {
+            "svc": "pi",
+            "items": [
+              {
+                "cls": "private",
+                "cid": "cid-1",
+                "owner": "alice"
+              }
+            ]
+          }
+        ],
+        "served": [],
+        "publicWrite": false,
+        "destinationOwner": "alice",
+        "expected": {
+          "reason": "INFLUENCE_MISMATCH"
+        }
+      },
+      {
+        "name": "no stamps",
+        "stamps": [],
+        "served": [],
+        "publicWrite": false,
+        "destinationOwner": "alice",
+        "expected": {
+          "reason": "INFLUENCE_DENIED"
         }
       }
     ],

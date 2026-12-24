@@ -271,7 +271,7 @@ describe("known-answer vectors, version 5", () => {
       keyring: 19, root: 14, verify: 139, offline: 31, recordedHandshake: 24, recordedCall: 8, recordedLocalStep: 34,
       responseAttestation: 26, sessionParams: 9, sessionResult: 7, replyCert: 13, sessionReply: 74, sessionRequirement: 18,
       sessionStatus: 16, sessionRequest: 16, deriveSessionId: 5,
-      "influence.entries": 17, "influence.labels": 9, "influence.rule": 13, "influence.request": 14, "influence.response": 9,
+      "influence.entries": 17, "influence.labels": 9, "influence.rule": 13, "influence.trustedWrite": 13, "influence.request": 14, "influence.response": 9,
       "influence.recordedCall": 1,
     });
   });
@@ -638,7 +638,7 @@ describe("known-answer vectors, version 5", () => {
   });
 
   // Everything that needs the influence extension's rules, under one member.
-  it.each(["entries", "labels", "rule", "request", "response", "recordedCall"])("influence.%s section", (section) => {
+  it.each(["entries", "labels", "rule", "request", "trustedWrite", "response", "recordedCall"])("influence.%s section", (section) => {
     expect(committed.influence[section].length).toBeGreaterThan(0);
   });
   const influenceCases = (section: string): [string, any][] =>
@@ -656,10 +656,17 @@ describe("known-answer vectors, version 5", () => {
   // every stamp names influence.
   it.each(influenceCases("request"))("influence request %s", (_n, c: any) => {
     const owner = c.destinationOwner === null ? {} : { destinationOwner: c.destinationOwner };
-    const opts = { isWrite: c.write, publicDestination: c.write, served: c.served, ...owner };
+    const opts = { isWrite: c.write, publicDestination: c.write, trustedRecord: false, served: c.served, ...owner };
     const decided = decideVerifiedCall(c.stamps, opts);
     const read = readRequestInfluence(c.stamps);
     expect({ reason: decided.verdict, everyStampNames: read.reads ? read.everyStampNames : null }).toEqual(c.expected);
+  });
+  // The server's decision on a verified call that writes into its trusted records.
+  it.each(influenceCases("trustedWrite"))("influence trusted write %s", (_n, c: any) => {
+    const decided = decideVerifiedCall(c.stamps, {
+      isWrite: true, publicDestination: c.publicWrite, trustedRecord: true, served: c.served, destinationOwner: c.destinationOwner,
+    });
+    expect(decided.verdict).toBe(c.expected.reason);
   });
   it.each(influenceCases("response"))("influence response %s", (_n, c: any) => {
     expect(responseEntries(c.reason, c.stamps ?? undefined, c.src, c.resultHash)).toEqual(c.expected.entries);
@@ -689,6 +696,9 @@ describe("known-answer vectors, version 5", () => {
     ["influence.response", "a result no check ran on, as in an unsafe session"],
     ["influence.recordedCall", "items under influence, at a verifier that acts on it"],
     ["influence.request", "an origin block that does not name it, the caller's entries trusted, a write"],
+    ["influence.trustedWrite", "untrusted content and the destination owner's own private data"],
+    ["influence.trustedWrite", "a third-party class served that the client did not record"],
+    ["influence.trustedWrite", "no stamps"],
     ["recordedLocalStep", "a write into a public folder, a private entry in the origin's block and the hop's block empty, signed as allowed"],
     ["sessionRequirement", "a Method not found answer (-32601)"],
     ["sessionRequirement", "a Method not found answer (-32601), with the switch"],
